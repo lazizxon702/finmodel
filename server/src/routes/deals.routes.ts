@@ -24,7 +24,8 @@ import {
   normalizeUzPhone,
   type CommissionRuleItem,
 } from '../services/calculation.service';
-import { getPayoutTolerance, notifyStaleDealsOncePerDay, storeProviderProblem, warehouseImeiProblem } from '../services/dealChecks.service';
+import { entryImeiProblem, getPayoutTolerance, notifyStaleDealsOncePerDay, storeProviderProblem, warehouseImeiProblem } from '../services/dealChecks.service';
+import { productEntryProblem } from '../services/productCatalog';
 import { ensureOperatorRecord } from '../services/team.service';
 import { APPROVED_ONLY, dealScopeWhere, isScopedRole } from '../services/access.service';
 import {
@@ -1701,6 +1702,17 @@ router.post('/', authenticateToken, denyViewer, async (req: AuthRequest, res: Re
       if (!reason) return res.status(400).json({ error: missing, code: 'REQUIRED_FIELDS', overridable: user.role === Role.ADMIN });
       overrides.push({ rule: missing, reason });
     }
+    // Tovar katalogdan, telefonda rang va xotira; yozilgan IMEI darhol tekshiriladi (egasi, 29.11.2026 — 3-vazifa).
+    // Erkin nom ("Boshqa") — faqat admin, sabab bilan.
+    for (const [err, code] of [
+      [productEntryProblem(products.items), 'PRODUCT_RULE'],
+      [await entryImeiProblem(prisma, null, products.items), 'IMEI_RULE'],
+    ] as const) {
+      if (!err) continue;
+      const reason = overrideReasonOf(user.role, body);
+      if (!reason) return res.status(400).json({ error: err, code, overridable: user.role === Role.ADMIN });
+      overrides.push({ rule: err, reason });
+    }
     // Do'kon — provayder juftligi (egasi, 23.11.2026)
     const pairErr = await storeProviderProblem(prisma, store, provider);
     if (pairErr) {
@@ -2029,6 +2041,20 @@ router.put('/:id', authenticateToken, denyViewer, async (req: AuthRequest, res: 
     const putPhone2 = given('customerPhone2')
       ? normalizeUzPhone(body.customerPhone2) || cleanCustomerText(body.customerPhone2)
       : existing.customerPhone2;
+
+    // Tovarlar almashsa: yangi/o'zgargan qatorlar katalog qoidasiga, yangi IMEI'lar formatga va takrorga tekshiriladi (29.11.2026)
+    if (products.items) {
+      const prevImeis = existing.items.flatMap((i: any) => [i.imei1, i.imei2]).concat([existing.imeiBarcode, existing.imei2]).filter(Boolean) as string[];
+      for (const [err, code] of [
+        [productEntryProblem(products.items, existing.items.length ? existing.items : [{ productName: existing.productName, color: existing.color, storageGb: existing.storageGb }]), 'PRODUCT_RULE'],
+        [await entryImeiProblem(prisma, id, products.items, prevImeis), 'IMEI_RULE'],
+      ] as const) {
+        if (!err) continue;
+        const reason = overrideReasonOf(user.role, body);
+        if (!reason) return res.status(400).json({ error: err, code, overridable: user.role === Role.ADMIN });
+        putOverrides.push({ rule: err, reason });
+      }
+    }
 
     // Omborga qabul (holat "Omborda" bo'lsa yoki omborda turgan chekning tovarlari almashsa): IMEI majburiy
     const finalStatus = existing.saleId ? existing.status : newStatus || existing.status;

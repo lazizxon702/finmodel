@@ -88,7 +88,7 @@ describe.skipIf(!LOCAL)('Bitimlar API (lokal baza)', () => {
     calculatedAmount: 3_500_000,
     // Admin uchun diskont chegarasini chetlab o'tish sababi (boshqa rollarda e'tiborsiz)
     overrideReason: 'integratsion sinov',
-    productName: 'Test telefon',
+    productName: 'Noutbuk Test',
     ...extra,
   });
 
@@ -208,7 +208,7 @@ describe.skipIf(!LOCAL)('Bitimlar API (lokal baza)', () => {
     expect(d.dateYmd).toBe(DAY);
     expect(d.dateTimeLabel.startsWith('03.02.2001 ')).toBe(true);
     expect(d.items).toHaveLength(1);
-    expect(d.items[0]).toMatchObject({ position: 0, productName: 'Test telefon', quantity: 1 });
+    expect(d.items[0]).toMatchObject({ position: 0, productName: 'Noutbuk Test', quantity: 1 });
     expect(d.checkExpense).toBeNull();
     expect(await prisma.ddsTransaction.count({ where: { dealId: d.id } })).toBe(0);
   });
@@ -583,20 +583,69 @@ describe.skipIf(!LOCAL)('Bitimlar API (lokal baza)', () => {
     const noImei = await toWh({});
     expect(noImei.status).toBe(400);
     expect(noImei.data.code).toBe('IMEI_RULE');
-    const badLuhn = await toWh({ items: [{ productName: 'Test telefon', imei1: '490154203237519' }] });
+    const badLuhn = await toWh({ items: [{ productName: 'Noutbuk Test', imei1: '490154203237519' }] });
     expect(badLuhn.data.error).toMatch(/nazorat raqami/);
-    const ok = await toWh({ items: [{ productName: 'Test telefon', imei1: '490154203237518' }] });
+    const ok = await toWh({ items: [{ productName: 'Noutbuk Test', imei1: '490154203237518' }] });
     expect(ok.status).toBe(200);
 
     const b = await api('opA', 'POST', '/api/deals', dealBody({ contractNumber: `${TAG}-imei-b` }));
     const again = await api('admin', 'PUT', `/api/deals/${b.data.id}`, {
       status: 'IN_WAREHOUSE',
       statusChangeReason: 'qabul',
-      items: [{ productName: 'Test telefon', imei1: '490154203237518' }],
+      items: [{ productName: 'Noutbuk Test', imei1: '490154203237518' }],
     });
     expect(again.status).toBe(400);
     expect(again.data.error).toMatch(/allaqachon/);
     for (const id of [a.data.id, b.data.id]) expect((await api('admin', 'DELETE', `/api/deals/${id}`)).status).toBe(200);
+  });
+
+  it("tovar kiritish cheklovi: katalogdan nom, telefonda rang+xotira, yozilgan IMEI darhol tekshiriladi; admin sabab bilan o'tkazadi", async () => {
+    // Har ishga tushishda yangi, Luhn bo'yicha to'g'ri IMEI
+    const luhnImei = () => {
+      const body = '35' + String(Date.now()).slice(-8) + String(Math.floor(Math.random() * 1e4)).padStart(4, '0');
+      let sum = 0;
+      for (let i = 0; i < 14; i++) {
+        let d = Number(body[13 - i]);
+        if (i % 2 === 0) { d *= 2; if (d > 9) d -= 9; }
+        sum += d;
+      }
+      return body + String((10 - (sum % 10)) % 10);
+    };
+    const imei = luhnImei();
+    const post = (items: unknown[], extra: Record<string, unknown> = {}, who: 'opA' | 'admin' = 'opA') =>
+      api(who, 'POST', '/api/deals', dealBody({ contractNumber: `${TAG}-prod-${Math.random()}`, productName: undefined, items, ...extra }));
+
+    const junk = await post([{ productName: '17 pro max' }]);
+    expect(junk.status).toBe(400);
+    expect(junk.data).toMatchObject({ code: 'PRODUCT_RULE', overridable: false });
+    const noSpecs = await post([{ productName: 'iPhone 17 Pro Max', color: '', storageGb: '' }]);
+    expect(noSpecs.data.code).toBe('PRODUCT_RULE');
+    expect(noSpecs.data.error).toMatch(/xotira va rang/);
+    const emptyCat = await post([{ productName: 'Noutbuk -' }]);
+    expect(emptyCat.data.code).toBe('PRODUCT_RULE');
+    const badImei = await post([{ productName: 'iPhone 17 Pro Max 256GB Silver', color: 'Silver', storageGb: '256GB', imei1: '12345' }]);
+    expect(badImei.data.code).toBe('IMEI_RULE');
+
+    const ok = await post([{ productName: 'iPhone 17 Pro Max 256GB Silver', color: 'Silver', storageGb: '256GB', imei1: imei }]);
+    expect(ok.status).toBe(201);
+    const dup = await post([{ productName: 'Kir mashina LG', imei1: imei }]);
+    expect(dup.data.code).toBe('IMEI_RULE');
+    expect(dup.data.error).toMatch(/allaqachon/);
+
+    // Tahrir: o'zgarmagan eski nom tekshirilmaydi; yangi noto'g'ri qator rad etiladi
+    await prisma.dealItem.updateMany({ where: { dealId: ok.data.id }, data: { productName: 'eski nom' } });
+    const keep = await api('opA', 'PUT', `/api/deals/${ok.data.id}`, { items: [{ productName: 'eski nom', color: 'Silver', storageGb: '256GB', imei1: imei }] });
+    expect(keep.status).toBe(200);
+    const addJunk = await api('opA', 'PUT', `/api/deals/${ok.data.id}`, { items: [{ productName: 'eski nom', color: 'Silver', storageGb: '256GB', imei1: imei }, { productName: '-' }] });
+    expect(addJunk.data.code).toBe('PRODUCT_RULE');
+
+    // Admin: erkin nom faqat sabab bilan
+    const adminNoReason = await post([{ productName: 'Maxsus tovar' }], { overrideReason: undefined }, 'admin');
+    expect(adminNoReason.data).toMatchObject({ code: 'PRODUCT_RULE', overridable: true });
+    const adminOk = await post([{ productName: 'Maxsus tovar' }], {}, 'admin');
+    expect(adminOk.status).toBe(201);
+
+    for (const id of [ok.data.id, adminOk.data.id]) expect((await api('admin', 'DELETE', `/api/deals/${id}`)).status).toBe(200);
   });
 
   it("Trust bitimi: tasdiqlangach Trust daftariga DEBT (to'liq limit) tushadi; trustDebtAmount (daromad) 16%, limit o'zgarsa yangilanadi, o'chirilsa yo'qoladi", async () => {

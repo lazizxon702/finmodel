@@ -83,6 +83,39 @@ export async function warehouseImeiProblem(
   return null;
 }
 
+/**
+ * Chek kiritishda yozilgan IMEI'lar (egasi, 29.11.2026 — 3-vazifa): IMEI majburiy EMAS (tovar hali olinmagan bo'lishi mumkin),
+ * lekin yozilgan bo'lsa darhol tekshiriladi — 15 raqam + Luhn, shu chekda ikki marta yo'q, boshqa chekda yo'q.
+ * `previousImeis` (tahrir) — chekda avvaldan turgan IMEI'lar qayta tekshirilmaydi.
+ */
+export async function entryImeiProblem(
+  db: Db,
+  dealId: string | null,
+  items: { productName?: string | null; imei1?: string | null; imei2?: string | null }[],
+  previousImeis: string[] = []
+): Promise<string | null> {
+  const old = new Set(previousImeis.map((s) => String(s ?? '').trim()).filter(Boolean));
+  const fresh: string[] = [];
+  for (const it of items) {
+    for (const v of [it.imei1, it.imei2]) {
+      const s = String(v ?? '').trim();
+      if (!s || old.has(s)) continue;
+      const p = imeiProblem(s);
+      if (p) return `${it.productName || 'Tovar'}: ${p}`;
+      fresh.push(s);
+    }
+  }
+  const all = items.flatMap((i) => [i.imei1, i.imei2]).map((s) => String(s ?? '').trim()).filter(Boolean);
+  const dup = all.find((s, i) => all.indexOf(s) !== i);
+  if (dup) return `IMEI ${dup} shu chekda ikki marta yozilgan`;
+  const conflicts = await findImeiConflicts(db, fresh, dealId);
+  if (conflicts.length) {
+    const c = conflicts[0];
+    return `IMEI ${c.imei} allaqachon ${c.dealNumbers.map((n) => '#' + n).join(', ')} chekda bor — takror bo'lishi mumkin emas`;
+  }
+  return null;
+}
+
 /** Juftlik tekshiruvi yoqilganmi (egasi boshlang'ich ro'yxatni tasdiqlagach admin yoqadi) */
 export const STORE_PROVIDER_CHECK_KEY = 'store_provider_check';
 export async function isStoreProviderCheckOn(db: Db = prisma): Promise<boolean> {

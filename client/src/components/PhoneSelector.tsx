@@ -1,11 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Plus } from 'lucide-react';
-import { PHONE_CATALOG, STANDARD_STORAGES, PhoneModelItem } from '../constants/phoneModels';
+import { PHONE_CATALOG, PRODUCT_CATEGORIES, STANDARD_STORAGES, PhoneModelItem } from '../constants/phoneModels';
+import { useAuth } from '../context/AuthContext';
 import { useTranslation } from '../context/LanguageContext';
 import { cn } from '../lib/cn';
 import { controlClass } from './ui';
 
-type Brand = 'apple' | 'samsung' | 'other';
+// category — telefon bo'lmagan tovar turi ("Noutbuk", "Kir mashina" ...) + model matni;
+// other — erkin nom: FAQAT admin (egasi, 29.11.2026 — 3-vazifa); boshqalarda faqat eski chekni ochganda ko'rinadi
+type Brand = 'apple' | 'samsung' | 'category' | 'other';
 
 interface PhoneSelectorProps {
   /** To'liq mahsulot nomi ("iPhone 16 Pro 256GB Black") yoki faqat model nomi */
@@ -19,6 +22,7 @@ interface PhoneSelectorProps {
     color: string;
     storageGb: string;
     isValid: boolean;
+    missing: string[];
   }) => void;
 }
 
@@ -27,6 +31,7 @@ interface SelectorState {
   series: string;
   model: PhoneModelItem | null;
   customModel: string;
+  category: string;
   color: string;
   customColor: boolean;
   storage: string;
@@ -48,6 +53,18 @@ function stripSuffix(text: string, suffix: string): string {
 
 const sameIn = (list: string[], value: string) => list.find((x) => norm(x) === norm(value));
 
+/** Nom boshidagi tovar turi (serverdagi productCategoryOf bilan bir xil) */
+function categoryOf(name: string): { label: string; rest: string } | null {
+  const raw = name.trim().replace(/\s+/g, ' ');
+  const n = raw.toLowerCase();
+  const sorted = [...PRODUCT_CATEGORIES].sort((a, b) => b.label.length - a.label.length);
+  for (const c of sorted) {
+    const l = c.label.toLowerCase();
+    if (n === l || n.startsWith(l + ' ')) return { label: c.label, rest: raw.slice(c.label.length).trim() };
+  }
+  return null;
+}
+
 /**
  * Saqlangan qiymatdan tanlov holatini tiklaydi. Maqsad: tahrir oynasi ochilganda eski bitimning
  * mahsulot nomi o'zgarib ketmasligi (katalogda yo'q nom "Boshqa" bo'limiga aynan o'zi bilan tushadi).
@@ -64,6 +81,7 @@ function resolveInitial(value: string, initialColor: string, initialStorage: str
       series: APPLE_SERIES[0] || '',
       model: null,
       customModel: '',
+      category: '',
       color,
       customColor: false,
       storage,
@@ -102,6 +120,7 @@ function resolveInitial(value: string, initialColor: string, initialStorage: str
       series: model.series,
       model,
       customModel: '',
+      category: '',
       color: knownColor || color,
       customColor: Boolean(color) && !knownColor,
       storage: knownStorage || storage,
@@ -111,11 +130,13 @@ function resolveInitial(value: string, initialColor: string, initialStorage: str
 
   const knownStorage = storage ? sameIn(STANDARD_STORAGES, storage) : undefined;
   const knownColor = color ? sameIn(DEFAULT_COLORS, color) : undefined;
+  const cat = categoryOf(rest);
   return {
-    brand: 'other',
+    brand: cat ? 'category' : 'other',
     series: APPLE_SERIES[0] || '',
     model: null,
-    customModel: rest,
+    customModel: cat ? cat.rest : rest,
+    category: cat ? cat.label : '',
     color: knownColor || color,
     customColor: Boolean(color) && !knownColor,
     storage: knownStorage || storage,
@@ -140,24 +161,43 @@ export const PhoneSelector: React.FC<PhoneSelectorProps> = ({
   onChange,
 }) => {
   const { t } = useTranslation();
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'ADMIN';
   const [state, setState] = useState<SelectorState>(() => resolveInitial(initialValue, initialColor, initialStorage));
   const patch = (updates: Partial<SelectorState>) => setState((prev) => ({ ...prev, ...updates }));
 
-  const { brand, series, model, customModel, color, customColor, storage, customStorage } = state;
+  const { brand, series, model, customModel, category, color, customColor, storage, customStorage } = state;
+  // Ochilgandagi holat: eski chekdagi erkin nom admin bo'lmaganga ham ko'rinib tursin (o'zgarmasa server tekshirmaydi)
+  const [startedFree] = useState(brand === 'other');
+  const categoryPhone = Boolean(PRODUCT_CATEGORIES.find((c) => c.label === category)?.phone);
 
   const result = useMemo(() => {
-    const modelName = brand === 'other' ? customModel.trim() : model?.name || '';
+    const modelName =
+      brand === 'other'
+        ? customModel.trim()
+        : brand === 'category'
+          ? (category ? [category, customModel.trim()].filter(Boolean).join(' ') : '')
+          : model?.name || '';
     const finalColor = color.trim();
     const finalStorage = storage.trim();
+    const specsRequired = brand === 'apple' || brand === 'samsung' || (brand === 'category' && categoryPhone);
+    const modelText = customModel.replace(/[^\p{L}\p{N}]/gu, '');
+    const missing: string[] = [];
+    if (brand === 'category' && !category) missing.push(t('phone.need_category'));
+    else if ((brand === 'category' || brand === 'other') && (modelText.length < 2 || !/\p{L}/u.test(modelText))) missing.push(t('phone.need_model'));
+    else if ((brand === 'apple' || brand === 'samsung') && !model) missing.push(t('phone.need_model'));
+    if (specsRequired && !finalStorage) missing.push(t('phone.need_storage'));
+    if (specsRequired && !finalColor) missing.push(t('phone.need_color'));
     return {
       productName: modelName ? [modelName, finalStorage, finalColor].filter(Boolean).join(' ') : '',
       brand,
       modelName,
       color: finalColor,
       storageGb: finalStorage,
-      isValid: Boolean(modelName && finalColor && finalStorage),
+      isValid: missing.length === 0,
+      missing,
     };
-  }, [brand, model, customModel, color, storage]);
+  }, [brand, model, customModel, category, categoryPhone, color, storage, t]);
 
   // Ota komponentga faqat qiymat HAQIQATAN o'zgarganda xabar beramiz — ochilishning o'zi
   // saqlangan mahsulot nomini qayta yozib yubormasligi uchun.
@@ -190,7 +230,7 @@ export const PhoneSelector: React.FC<PhoneSelectorProps> = ({
 
   const changeBrand = (next: Brand) => {
     if (next === brand) return;
-    if (next === 'other') {
+    if (next === 'other' || next === 'category') {
       patch({ brand: next, model: null });
       return;
     }
@@ -209,7 +249,8 @@ export const PhoneSelector: React.FC<PhoneSelectorProps> = ({
   const brands: { value: Brand; label: string }[] = [
     { value: 'apple', label: 'Apple iPhone' },
     { value: 'samsung', label: 'Samsung Galaxy' },
-    { value: 'other', label: t('phone.other_brand') },
+    { value: 'category', label: t('phone.category_brand') },
+    ...(isAdmin || startedFree ? [{ value: 'other' as Brand, label: t('phone.free_brand') }] : []),
   ];
 
   return (
@@ -219,7 +260,7 @@ export const PhoneSelector: React.FC<PhoneSelectorProps> = ({
         <div className={stepLabel}>
           <span>{t('phone.brand_select')}</span>
         </div>
-        <div className="grid grid-cols-3 gap-1.5">
+        <div className={cn('grid gap-1.5', brands.length > 3 ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3')}>
           {brands.map((b) => (
             <button
               key={b.value}
@@ -252,7 +293,31 @@ export const PhoneSelector: React.FC<PhoneSelectorProps> = ({
           </div>
         )}
 
-        {brand !== 'other' && (
+        {brand === 'category' && (
+          <div className="mt-2 space-y-2">
+            <div className="flex flex-wrap gap-1.5">
+              {PRODUCT_CATEGORIES.map((c) => {
+                const selected = category === c.label;
+                return (
+                  <button key={c.label} type="button" aria-pressed={selected} onClick={() => patch({ category: c.label })} className={chip(selected)}>
+                    {selected && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
+                    {c.label}
+                  </button>
+                );
+              })}
+            </div>
+            <input
+              type="text"
+              value={customModel}
+              onChange={(e) => patch({ customModel: e.target.value })}
+              placeholder={t('phone.category_model_placeholder')}
+              aria-label={t('phone.category_model_placeholder')}
+              className={controlClass}
+            />
+          </div>
+        )}
+
+        {(brand === 'apple' || brand === 'samsung') && (
           <div className="mt-2 flex flex-wrap gap-1.5">
             {brandModels.map((m) => {
               const selected = model?.id === m.id;
@@ -283,7 +348,7 @@ export const PhoneSelector: React.FC<PhoneSelectorProps> = ({
       {/* 2. Xotira */}
       <div>
         <div className={stepLabel}>
-          <span>{t('phone.storage_select')}</span>
+          <span>{t('phone.storage_select')}{brand === 'category' && !categoryPhone ? ` (${t('common.optional')})` : ''}</span>
           <span className="truncate text-fg-muted">{storage}</span>
         </div>
         <div className="flex flex-wrap gap-1.5">
@@ -326,7 +391,7 @@ export const PhoneSelector: React.FC<PhoneSelectorProps> = ({
       {/* 3. Rang */}
       <div>
         <div className={stepLabel}>
-          <span>{t('phone.color_select')}</span>
+          <span>{t('phone.color_select')}{brand === 'category' && !categoryPhone ? ` (${t('common.optional')})` : ''}</span>
           <span className="truncate text-fg-muted">{color}</span>
         </div>
         <div className="flex flex-wrap gap-1.5">
@@ -374,6 +439,12 @@ export const PhoneSelector: React.FC<PhoneSelectorProps> = ({
           {result.productName || t('dealsPage.phone_not_selected')}
         </span>
       </div>
+      {result.missing.length > 0 && (
+        <p role="status" className="text-xs font-medium text-warning">
+          {t('phone.missing', { list: result.missing.join(', ') })}
+        </p>
+      )}
+      {brand === 'other' && <p className="text-xs text-fg-muted">{t('phone.free_hint')}</p>}
     </div>
   );
 };

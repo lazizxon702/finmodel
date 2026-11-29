@@ -1,0 +1,250 @@
+/**
+ * Tovar katalogi (egasi, 29.11.2026 — 3-vazifa "tovar urishdagi xatoliklar uchun cheklov").
+ * Telefon modellari klientdagi client/src/constants/phoneModels.ts bilan AYNAN BIR XIL bo'lishi shart
+ * (tests/product.catalog.test.ts tekshiradi) — modelni ikkala faylga birga qo'shing.
+ */
+export interface PhoneModelItem {
+  id: string;
+  name: string;
+  series: string;
+  brand: 'apple' | 'samsung' | 'other';
+  colors: string[];
+  storages: string[];
+  rams?: string[];
+}
+
+export const PHONE_CATALOG: PhoneModelItem[] = [
+  // iPhone 16 Series
+  {
+    id: 'ip-16e',
+    name: 'iPhone 16e',
+    series: 'iPhone 16 Series',
+    brand: 'apple',
+    colors: ['Black', 'White'],
+    storages: ['128GB', '256GB', '512GB'],
+  },
+  {
+    id: 'ip-16',
+    name: 'iPhone 16',
+    series: 'iPhone 16 Series',
+    brand: 'apple',
+    colors: ['Black', 'White', 'Pink', 'Teal', 'Ultramarine'],
+    storages: ['128GB', '256GB', '512GB'],
+  },
+  {
+    id: 'ip-16-plus',
+    name: 'iPhone 16 Plus',
+    series: 'iPhone 16 Series',
+    brand: 'apple',
+    colors: ['Black', 'White', 'Pink', 'Teal', 'Ultramarine'],
+    storages: ['128GB', '256GB', '512GB'],
+  },
+  {
+    id: 'ip-16-pro',
+    name: 'iPhone 16 Pro',
+    series: 'iPhone 16 Series',
+    brand: 'apple',
+    colors: ['Black Titanium', 'White Titanium', 'Natural Titanium', 'Desert Titanium'],
+    storages: ['128GB', '256GB', '512GB', '1TB'],
+  },
+  {
+    id: 'ip-16-promax',
+    name: 'iPhone 16 Pro Max',
+    series: 'iPhone 16 Series',
+    brand: 'apple',
+    colors: ['Black Titanium', 'White Titanium', 'Natural Titanium', 'Desert Titanium'],
+    storages: ['256GB', '512GB', '1TB'],
+  },
+
+  // iPhone 17 Series
+  {
+    id: 'ip-17e',
+    name: 'iPhone 17e',
+    series: 'iPhone 17 Series',
+    brand: 'apple',
+    colors: ['Black', 'White', 'Soft Pink'],
+    storages: ['256GB', '512GB'],
+  },
+  {
+    id: 'ip-17',
+    name: 'iPhone 17',
+    series: 'iPhone 17 Series',
+    brand: 'apple',
+    colors: ['Black', 'White', 'Mist Blue', 'Sage', 'Lavender'],
+    storages: ['256GB', '512GB'],
+  },
+  {
+    id: 'ip-air',
+    name: 'iPhone Air',
+    series: 'iPhone 17 Series',
+    brand: 'apple',
+    colors: ['Sky Blue', 'Light Gold', 'Cloud White', 'Space Black'],
+    storages: ['256GB', '512GB', '1TB'],
+  },
+  {
+    id: 'ip-17-pro',
+    name: 'iPhone 17 Pro',
+    series: 'iPhone 17 Series',
+    brand: 'apple',
+    colors: ['Silver', 'Cosmic Orange', 'Deep Blue'],
+    storages: ['256GB', '512GB', '1TB'],
+  },
+  {
+    id: 'ip-17-promax',
+    name: 'iPhone 17 Pro Max',
+    series: 'iPhone 17 Series',
+    brand: 'apple',
+    colors: ['Silver', 'Cosmic Orange', 'Deep Blue'],
+    storages: ['256GB', '512GB', '1TB', '2TB'],
+  },
+
+  // iPhone 18 Series
+  {
+    id: 'ip-18-pro',
+    name: 'iPhone 18 Pro',
+    series: 'iPhone 18 Series',
+    brand: 'apple',
+    colors: ['Black', 'Silver', 'Glacier', 'Burgundy'],
+    storages: ['256GB', '512GB', '1TB', '2TB'],
+  },
+  {
+    id: 'ip-18-promax',
+    name: 'iPhone 18 Pro Max',
+    series: 'iPhone 18 Series',
+    brand: 'apple',
+    colors: ['Black', 'Silver', 'Glacier', 'Burgundy'],
+    storages: ['256GB', '512GB', '1TB', '2TB'],
+  },
+
+  // Samsung Galaxy Series
+  {
+    id: 'sam-a18',
+    name: 'Samsung Galaxy A18',
+    series: 'Galaxy A Series',
+    brand: 'samsung',
+    colors: ['Black', 'Silver', 'Blue'],
+    storages: ['128GB', '256GB'],
+    rams: ['4GB', '6GB', '8GB'],
+  },
+  {
+    id: 'sam-a57',
+    name: 'Samsung Galaxy A57 5G',
+    series: 'Galaxy A Series',
+    brand: 'samsung',
+    colors: ['Awesome Navy', 'Awesome Gray', 'Awesome Lilac', 'Awesome Icyblue'],
+    storages: ['128GB', '256GB', '512GB'],
+    rams: ['8GB'],
+  },
+  {
+    id: 'sam-s26',
+    name: 'Samsung Galaxy S26',
+    series: 'Galaxy S26 Series',
+    brand: 'samsung',
+    colors: ['Cobalt Violet', 'Black', 'White', 'Sky Blue', 'Pink Gold', 'Silver Shadow'],
+    storages: ['256GB', '512GB'],
+    rams: ['12GB'],
+  },
+  {
+    id: 'sam-s26-ultra',
+    name: 'Samsung Galaxy S26 Ultra',
+    series: 'Galaxy S26 Series',
+    brand: 'samsung',
+    colors: ['Cobalt Violet', 'Black', 'White', 'Sky Blue', 'Pink Gold', 'Silver Shadow'],
+    storages: ['256GB', '512GB', '1TB'],
+    rams: ['12GB', '16GB'],
+  },
+];
+
+
+/**
+ * Telefon bo'lmagan tovar turlari (egasi, 29.11.2026). Tovar nomi "<Tur> <model>" ko'rinishida saqlanadi,
+ * masalan "Noutbuk MacBook Air M3", "Kir mashina LG". `phone: true` — rang va xotira ham majburiy.
+ * Klientdagi PRODUCT_CATEGORIES bilan bir xil bo'lishi shart.
+ */
+export interface ProductCategory {
+  label: string;
+  phone?: boolean;
+}
+export const PRODUCT_CATEGORIES: ProductCategory[] = [
+  { label: 'Telefon', phone: true },
+  { label: 'Noutbuk' },
+  { label: 'Planshet' },
+  { label: 'Smart soat' },
+  { label: 'Quloqchin' },
+  { label: "O'yin pristavkasi" },
+  { label: 'Televizor' },
+  { label: 'Kir mashina' },
+  { label: 'Muzlatgich' },
+  { label: 'Konditsioner' },
+  { label: 'Kofe mashinka' },
+  { label: 'Atir' },
+];
+
+const norm = (s: unknown) => String(s ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+
+/** Nom boshidagi katalog modeli (eng uzun mos keladigani) yoki null */
+export function catalogPhoneOf(productName: string): PhoneModelItem | null {
+  const n = norm(productName);
+  let best: PhoneModelItem | null = null;
+  for (const m of PHONE_CATALOG) {
+    const mn = norm(m.name);
+    if ((n === mn || n.startsWith(mn + ' ')) && (!best || m.name.length > best.name.length)) best = m;
+  }
+  return best;
+}
+
+/** Nom boshidagi tovar turi va undan keyingi model matni */
+export function productCategoryOf(productName: string): { category: ProductCategory; rest: string } | null {
+  const raw = String(productName ?? '').trim().replace(/\s+/g, ' ');
+  const n = raw.toLowerCase();
+  for (const c of [...PRODUCT_CATEGORIES].sort((a, b) => b.label.length - a.label.length)) {
+    const l = c.label.toLowerCase();
+    if (n === l || n.startsWith(l + ' ')) return { category: c, rest: raw.slice(c.label.length).trim() };
+  }
+  return null;
+}
+
+/**
+ * Bitta tovar qatori to'g'ri kiritilganmi (xato matni yoki null):
+ *   • katalogdagi telefon — rang va xotira majburiy;
+ *   • tovar turi ("Noutbuk ...") — turidan keyin model/brend yozilishi shart ("Telefon" turida rang va xotira ham);
+ *   • boshqa hamma nom ("-", "17 pro max", do'kon nomi ...) — katalogdan tanlanmagan.
+ */
+export function productItemProblem(it: { productName?: string | null; color?: string | null; storageGb?: string | null }): string | null {
+  const name = String(it.productName ?? '').trim();
+  const color = String(it.color ?? '').trim();
+  const storage = String(it.storageGb ?? '').trim();
+  const label = name || 'Tovar';
+  const needsSpecs = () => {
+    const miss = [!storage && 'xotira', !color && 'rang'].filter(Boolean);
+    return miss.length ? `${label}: ${miss.join(' va ')} tanlanmagan` : null;
+  };
+  if (catalogPhoneOf(name)) return needsSpecs();
+  const cat = productCategoryOf(name);
+  if (cat) {
+    // Model matni: kamida 2 belgi va kamida bitta harf (".", "-", "12" kabi to'ldirgich emas)
+    const model = cat.rest.replace(/[^\p{L}\p{N}]/gu, '');
+    if (model.length < 2 || !/\p{L}/u.test(model)) return `${label}: tovar turidan keyin model yoki brendni yozing (masalan "${cat.category.label} ...")`;
+    return cat.category.phone ? needsSpecs() : null;
+  }
+  return `"${label}" — tovar katalogdan tanlanmagan: telefon modelini yoki tovar turini tanlang`;
+}
+
+/**
+ * Chekdagi tovarlar katalog qoidasiga mosmi. `previous` berilsa (tahrir) — o'zgarmagan eski qatorlar
+ * (nomi, rangi, xotirasi aynan bir xil) tekshirilmaydi: eski cheklarni boshqa maydon uchun tahrirlash to'xtamasin.
+ */
+export function productEntryProblem(
+  items: { productName?: string | null; color?: string | null; storageGb?: string | null }[],
+  previous: { productName?: string | null; color?: string | null; storageGb?: string | null }[] = []
+): string | null {
+  const key = (x: { productName?: string | null; color?: string | null; storageGb?: string | null }) =>
+    [norm(x.productName), norm(x.color), norm(x.storageGb)].join('|');
+  const old = new Set(previous.map(key));
+  for (const it of items) {
+    if (old.has(key(it))) continue;
+    const p = productItemProblem(it);
+    if (p) return p;
+  }
+  return null;
+}

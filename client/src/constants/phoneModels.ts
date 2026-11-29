@@ -151,3 +151,26 @@ export const PHONE_CATALOG: PhoneModelItem[] = [
 ];
 
 export const STANDARD_STORAGES = ['32GB', '64GB', '128GB', '256GB', '512GB', '1TB', '2TB'];
+
+/**
+ * Telefon bo'lmagan tovar turlari (egasi, 29.11.2026 — 3-vazifa). Tovar nomi "<Tur> <model>" bo'lib saqlanadi.
+ * `phone: true` — rang va xotira ham majburiy. server/src/services/productCatalog.ts bilan AYNAN BIR XIL bo'lishi shart.
+ */
+export interface ProductCategory {
+  label: string;
+  phone?: boolean;
+}
+export const PRODUCT_CATEGORIES: ProductCategory[] = [
+  { label: 'Telefon', phone: true },
+  { label: 'Noutbuk' },
+  { label: 'Planshet' },
+  { label: 'Smart soat' },
+  { label: 'Quloqchin' },
+  { label: "O'yin pristavkasi" },
+  { label: 'Televizor' },
+  { label: 'Kir mashina' },
+  { label: 'Muzlatgich' },
+  { label: 'Konditsioner' },
+  { label: 'Kofe mashinka' },
+  { label: 'Atir' },
+];
