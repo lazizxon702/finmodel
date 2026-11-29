@@ -30,6 +30,14 @@ jonli yozish tartibi: zaxira (`backup-db-raw.ts`) → dry-run → egasi "ha" →
 Sheets bitim sinxronlashi O'CHIQ (ustunni tartib raqami bilan o'qiydi); jadvalni tekshirish kerak bo'lsa — eksport xlsx'ni yuklab, ustunlarni SARLAVHA bo'yicha o'qi (export?format=xlsx ochiq ishlaydi).
 
 
+## 29.11 kech — TOVAR KIRITISH CHEKLOVI (3-vazifa; JONLIDA, bazaga yozilmaydi; commit 2919f17)
+- Tovar nomi: katalog telefoni (`server/src/services/productCatalog.ts` PHONE_CATALOG = `client/src/constants/phoneModels.ts`, test tenglikni tekshiradi) — xotira va rang MAJBURIY;
+  yoki "Boshqa tovar" = tur + model (`PRODUCT_CATEGORIES`: Telefon* , Noutbuk, Planshet, Smart soat, Quloqchin, O'yin pristavkasi, Televizor, Kir mashina, Muzlatgich, Konditsioner, Kofe mashinka, Atir; *Telefon turida ham xotira+rang).
+  Erkin nom — faqat ADMIN, overrideReason bilan (400 `PRODUCT_RULE`). Sabab: 15–29.11 dagi 203 tovarning ~1/3 telefon emas edi, "-", "17 pro max", "Ishonch" kabi nomlar bor edi.
+- IMEI chek kiritishda majburiy EMAS, lekin yozilsa darhol tekshiriladi (15 raqam, Luhn, noyob) — `dealChecks.service.ts` `entryImeiProblem` (400 `IMEI_RULE`). Omborga qabulda avvalgidek majburiy.
+- PUT: faqat yangi/o'zgargan tovar qatorlari va yangi IMEI'lar tekshiriladi (eski cheklar tahriri to'xtamaydi). Klient: `PhoneSelector.tsx` ("Boshqa tovar", "Erkin nom (admin)", "Tanlanmagan: ..."). Testlar 405/405.
+- Bot/Sheets orqali kiritish bu tekshiruvdan o'tmaydi. 2-vazifa nima ekani hali so'ralgan.
+
 ## 29.11 — VAZIFALAR (KAIZEN) JONLIDA (egasi: "1. Задачалар билан ишлаш учун толик тизим", "kaizen holati bo'lishi kerak")
 Zaxira `backups/db-raw-db-2026-11-29T12-10-12-260Z.json` (37 MB, ~10 daqiqa), db push (Task kengaytirildi, yangi `TaskComment`, `KaizenIdea`; birinchi urinish P1017 — qayta urinildi), server+klient deploy (commit'lar f6508aa, c7f3bc3).
 - Menyu "Vazifalar" (`/kaizen`, HAMMA rollarga — `Sidebar.tsx` oxirida qo'shiladi), `pages/KaizenPage.tsx` + `components/kaizen/TaskModals.tsx`; server `routes/kaizen.routes.ts`, qoidalar `services/kaizen.service.ts`.
