@@ -30,6 +30,16 @@ jonli yozish tartibi: zaxira (`backup-db-raw.ts`) → dry-run → egasi "ha" →
 Sheets bitim sinxronlashi O'CHIQ (ustunni tartib raqami bilan o'qiydi); jadvalni tekshirish kerak bo'lsa — eksport xlsx'ni yuklab, ustunlarni SARLAVHA bo'yicha o'qi (export?format=xlsx ochiq ishlaydi).
 
 
+## 29.11 — VAZIFALAR (KAIZEN) JONLIDA (egasi: "1. Задачалар билан ишлаш учун толик тизим", "kaizen holati bo'lishi kerak")
+Zaxira `backups/db-raw-db-2026-11-29T12-10-12-260Z.json` (37 MB, ~10 daqiqa), db push (Task kengaytirildi, yangi `TaskComment`, `KaizenIdea`; birinchi urinish P1017 — qayta urinildi), server+klient deploy (commit'lar f6508aa, c7f3bc3).
+- Menyu "Vazifalar" (`/kaizen`, HAMMA rollarga — `Sidebar.tsx` oxirida qo'shiladi), `pages/KaizenPage.tsx` + `components/kaizen/TaskModals.tsx`; server `routes/kaizen.routes.ts`, qoidalar `services/kaizen.service.ts`.
+- Vazifa: YANGI → JARAYONDA → TEKSHIRUVDA → BAJARILDI | BEKOR; beradi — ADMIN/MANAGER/COO/CFO/HR_MANAGER (boshqalar faqat o'ziga); ijrochi boshlaydi/topshiradi, bergan odam (yoki admin) qabul qiladi/qaytaradi (sabab majburiy).
+  Takrorlanuvchi (DAILY/WEEKLY/MONTHLY) — qabul qilingach keyingisi yaratiladi; izoh + fayl (bazada, 3 MB); chekka bog'lash (dealNumber); xabarlar `notifyUser` (yangi, topshirildi, qabul/qaytarildi, izoh) va kuniga bir marta muddat (24 soat qoldi / o'tdi; AppSetting `task_due_check_ymd`).
+- Kaizen taklifi: 5 nega, asl sabab, taklif; bosqich TAKLIF → QABUL (rahbar vazifa yaratadi) → BAJARILMOQDA (vazifa boshlanganda) → TEKSHIRUV (hamma vazifa bajarilganda) → JORIY (natija majburiy) | RAD. Hamma ko'radi.
+- Natija: `/api/kaizen/stats?from&to` — xodim bo'yicha vazifalar, bajarilgan, muddati o'tgan, o'z vaqtida %, takliflar.
+- Tekshirilmagan: haqiqiy Telegram xabari; oddiy xodim akkauntidan ko'rinish (faqat admin bilan lokalda sinalgan).
+- **Keyingi: 3-vazifa "товар уришдаги хатоликлар учун чеклов"** — ⭐ taklif: tovar nomi faqat katalogdan ("Boshqa" faqat admin), rang+xotira majburiy, IMEI chek kiritishda tekshiriladi (15 raqam, Luhn, noyob). Egasi javob bermagan; 2-vazifa ro'yxatda yo'q — so'ralgan.
+
 ## 26.11 — AGENTLIKKA XOS FOIZ (SHAXZOD) VA SPRAVOCHNIKDA PROVAYDER → DO'KONLAR (egasi; JONLIDA)
 Zaxira `backups/db-raw-db-2026-11-26T13-41-47-307Z.json`, db push (`CommissionRule.agencyId`), `scripts/apply-shaxzod-rules-2611.ts --apply --recalc`, server+klient deploy (commit 85c26ae).
 - `resolveCommission(..., agencyName)`: agentlik qoidasi faqat o'sha agentlik cheklariga; tartib: priority → do'kon qoidasi → agentlik qoidasi → uzunroq nom. calculateDeal, discountLimitsFor, do'kon daftari (ledger) agentlikni uzatadi.
