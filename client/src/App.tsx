@@ -39,6 +39,7 @@ import { RegistraturaPage } from './pages/RegistraturaPage';
 import { StoresPage } from './pages/StoresPage';
 import { DaftarPage } from './pages/DaftarPage';
 import { ControlPage } from './pages/ControlPage';
+import { KaizenPage } from './pages/KaizenPage';
 import { StoreDetailPage } from './pages/StoreDetailPage';
 import { LoadingBlock } from './components/ui';
 
@@ -77,6 +78,7 @@ const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     '/qodir-ledger': 'title.qodir_ledger',
     '/daftar': 'title.daftar',
     '/control': 'title.control',
+    '/kaizen': 'title.kaizen',
     '/team': 'title.team',
     '/registratura': 'title.registratura',
     '/balance': 'title.balance',
@@ -203,6 +205,7 @@ export const App: React.FC = () => {
                 <Route path="/qodir-ledger" element={<ProtectedRoute><StoreDetailPage qodir /></ProtectedRoute>} />
                 <Route path="/daftar" element={<ProtectedRoute><DaftarPage /></ProtectedRoute>} />
                 <Route path="/control" element={<ProtectedRoute><ControlPage /></ProtectedRoute>} />
+                <Route path="/kaizen" element={<ProtectedRoute><KaizenPage /></ProtectedRoute>} />
                 <Route path="/team" element={<ProtectedRoute><TeamPage /></ProtectedRoute>} />
                 <Route path="/registratura" element={<ProtectedRoute><RegistraturaPage /></ProtectedRoute>} />
                 <Route path="/balance" element={<ProtectedRoute><BalancePage /></ProtectedRoute>} />

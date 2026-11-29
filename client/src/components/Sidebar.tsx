@@ -29,6 +29,7 @@ import {
   ClipboardList,
   ClipboardPen,
   ShieldAlert,
+  ListChecks,
   FileSpreadsheet,
   Bell,
   type LucideIcon,
@@ -109,6 +110,8 @@ export const ROLE_PERMISSIONS: Record<string, string[]> = {
   MANAGER: ['/deals', '/warehouse', '/sales', '/debtors', '/agents', '/daily', '/trust', '/stores', '/qodir-ledger', '/daftar', '/control'],
   CASHIER: ['/dds', '/daily', '/balance', '/bot-payments', '/trust', '/stores', '/qodir-ledger', '/daftar']
 };
+// Vazifalar (Kaizen) — HAMMA rol uchun ochiq (har kim o'z vazifasini ko'radi va taklif yozadi; egasi, 29.11.2026)
+for (const list of Object.values(ROLE_PERMISSIONS)) if (!list.includes('/kaizen')) list.push('/kaizen');
 
 /** Berilgan yo'l rol uchun ochiqmi. `/agents` ruxsati `/agents-swot` ni OCHMAYDI (aniq yoki ichki yo'l). */
 export function isPathAllowed(role: string | undefined, pathname: string): boolean {
@@ -152,6 +155,7 @@ const MENU: MenuItem[] = [
 
   { to: '/agents', key: 'agents', icon: Users, group: 'team' },
   { to: '/agents-swot', key: 'agents_swot', icon: TrendingUp, group: 'team' },
+  { to: '/kaizen', key: 'kaizen', icon: ListChecks, group: 'team' },
   { to: '/team', key: 'team', icon: UsersRound, group: 'team' },
   { to: '/registratura', key: 'registratura', icon: ClipboardPen, group: 'team' },
   { to: '/hr', key: 'hr', icon: UserCheck, group: 'team' },
