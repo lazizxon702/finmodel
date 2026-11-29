@@ -117,6 +117,7 @@ model User {
   telegramLinkCode String?          @unique
   dealsApproved    Deal[]           @relation("DealApprover")
   dealsRegistered  Deal[]           @relation("DealRegistrator")
+  assignedTasks    Task[]           @relation("TaskAssignee")
   deviceTokens     DeviceToken[]
   // OPERATOR: spravochnikdagi qaysi agent (Agency ichidagi Agent yozuvi) — shu yozuvga bog'langan bitimlarni ko'radi
   agentId          String?          @unique
@@ -312,6 +313,7 @@ model Deal {
   // "Kutilmoqda"/"Sotib olish kerak" 3 kundan oshganda egasiga xabar yuborilgan vaqt (takror yubormaslik uchun)
   staleNotifiedAt     DateTime?
   attachments         DealAttachment[]
+  tasks               Task[]
   items               DealItem[]
   ddsTransactions     DdsTransaction[]
   trustEntry          TrustLedgerEntry?
@@ -746,18 +748,80 @@ model SalaryAdvance {
   createdAt   DateTime  @default(now())
 }
 
+// Vazifa (Kaizen uslubida, egasi 29.11.2026). Holatlar: YANGI → JARAYONDA → TEKSHIRUVDA → BAJARILDI (vazifa bergan odam tasdiqlaydi) | BEKOR.
+// Eski HR vazifalari shu jadvalda qoladi (assigneeName — eski matnli "kimga").
 model Task {
   id           String    @id @default(uuid())
   title        String
   description  String?
   assigneeName String?
-  priority     String    @default("ORTA")
+  assigneeId   String?
+  assignee     User?     @relation("TaskAssignee", fields: [assigneeId], references: [id])
+  priority     String    @default("ORTA") // PAST | ORTA | YUQORI
   dueDate      DateTime?
   status       String    @default("YANGI")
   resultNote   String?
   createdById  String?
+  // Chekka bog'langan vazifa ("#8204 tovarini olib kel")
+  dealId       String?
+  deal         Deal?     @relation(fields: [dealId], references: [id], onDelete: SetNull)
+  // Kaizen taklifidan yaratilgan vazifa
+  ideaId       String?
+  idea         KaizenIdea? @relation(fields: [ideaId], references: [id], onDelete: SetNull)
+  // Takrorlanuvchi: NONE | DAILY | WEEKLY | MONTHLY — bajarilgach keyingisi avtomatik yaratiladi
+  recurrence   String    @default("NONE")
+  startedAt    DateTime?
+  submittedAt  DateTime?
+  completedAt  DateTime?
+  approvedById String?
+  returnNote   String?
+  dueNotifiedAt     DateTime?
+  overdueNotifiedAt DateTime?
+  comments     TaskComment[]
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
+
+  @@index([assigneeId, status])
+}
+
+// Vazifa izohi yoki fayli (rasm/PDF, bazada saqlanadi)
+model TaskComment {
+  id        String   @id @default(uuid())
+  taskId    String
+  task      Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  userId    String?
+  text      String?
+  fileName  String?
+  mimeType  String?
+  size      Int?
+  data      Bytes?
+  createdAt DateTime @default(now())
+
+  @@index([taskId])
+}
+
+// Kaizen taklifi / muammo kartochkasi (egasi, 29.11.2026). Bosqichlar (PDCA):
+// TAKLIF → QABUL (reja: vazifa yaratildi) → BAJARILMOQDA → TEKSHIRUV (natija o'lchanadi) → JORIY (standart bo'ldi) | RAD
+model KaizenIdea {
+  id         String   @id @default(uuid())
+  number     Int      @unique @default(autoincrement())
+  title      String
+  problem    String
+  proposal   String?
+  // "5 marta nega?" — javoblar ro'yxati (string[])
+  whys       Json?
+  rootCause  String?
+  stage      String   @default("TAKLIF")
+  authorId   String?
+  reviewerId String?
+  reviewNote String?
+  result     String?
+  dealId     String?
+  tasks      Task[]
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([stage])
 }
 
 model WarehouseTransfer {

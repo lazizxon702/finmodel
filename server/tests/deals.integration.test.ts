@@ -15,6 +15,7 @@ vi.mock('../src/services/sheetsSync.service', () => ({
 vi.mock('../src/services/notification.service', () => ({
   notifyDealDecision: vi.fn(async () => undefined),
   notifyAdmins: vi.fn(async () => undefined),
+  notifyUser: vi.fn(async () => undefined),
 }));
 
 function isLocalDatabase(): boolean {
@@ -119,6 +120,7 @@ describe.skipIf(!LOCAL)('Bitimlar API (lokal baza)', () => {
     app.use('/api/debtors', (await import('../src/routes/debtors.routes')).default);
     app.use('/api/inventory', (await import('../src/routes/inventory.routes')).default);
     app.use('/api/control', (await import('../src/routes/control.routes')).default);
+    app.use('/api/kaizen', (await import('../src/routes/kaizen.routes')).default);
     server = app.listen(0, '127.0.0.1');
     await new Promise<void>((resolve) => server.once('listening', () => resolve()));
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -167,6 +169,8 @@ describe.skipIf(!LOCAL)('Bitimlar API (lokal baza)', () => {
       for (const t of txs) await ledger.deleteDds(t.id);
       await prisma.deal.deleteMany({ where: { id: { in: dealIds } } });
       await prisma.buyer.deleteMany({ where: { name: { startsWith: TAG } } });
+      await prisma.task.deleteMany({ where: { OR: [{ assigneeId: { in: userIds } }, { createdById: { in: userIds } }] } });
+      await prisma.kaizenIdea.deleteMany({ where: { authorId: { in: userIds } } });
       await prisma.auditLog.deleteMany({ where: { OR: [{ userId: { in: userIds } }, { entityId: { in: dealIds } }] } });
       await prisma.user.deleteMany({ where: { id: { in: userIds }, parentAgentId: { not: null } } });
       await prisma.user.deleteMany({ where: { id: { in: userIds } } });
@@ -499,6 +503,60 @@ describe.skipIf(!LOCAL)('Bitimlar API (lokal baza)', () => {
     expect((await api('admin', 'GET', '/api/control/recon')).data.length).toBeGreaterThanOrEqual(2);
     await prisma.reconciliationAct.deleteMany({ where: { id: { in: [manual.data.id, run.data.id] } } });
     expect((await api('admin', 'DELETE', `/api/deals/${created.data.id}`)).status).toBe(200);
+  });
+
+  it("Kaizen vazifalari: berish → boshlash → topshirish → qaytarish/tasdiqlash, takrorlanish, izoh, ko'rinish", async () => {
+    const notif = await import('../src/services/notification.service');
+    (notif.notifyUser as any).mockClear();
+    // operator boshqaga vazifa bera olmaydi
+    expect((await api('opA', 'POST', '/api/kaizen/tasks', { title: 'x', assigneeId: users.opB.id })).status).toBe(403);
+    const created = await api('admin', 'POST', '/api/kaizen/tasks', { title: `${TAG} kassani topshirish`, assigneeId: users.opA.id, dueDate: '2026-11-30', recurrence: 'DAILY', priority: 'YUQORI' });
+    expect(created.status).toBe(201);
+    expect(notif.notifyUser).toHaveBeenCalledWith(users.opA.id, expect.objectContaining({ title: 'Sizga yangi vazifa' }));
+    const id = created.data.id;
+    // ko'rinish: opA o'zinikini ko'radi, opB ko'rmaydi
+    expect((await api('opA', 'GET', '/api/kaizen/tasks?scope=mine')).data.some((t: any) => t.id === id)).toBe(true);
+    expect((await api('opB', 'GET', '/api/kaizen/tasks')).data.some((t: any) => t.id === id)).toBe(false);
+    // admin tasdiqlay olmaydi (hali topshirilmagan), opA o'zi tasdiqlay olmaydi
+    expect((await api('admin', 'POST', `/api/kaizen/tasks/${id}/approve`, {})).status).toBe(403);
+    expect((await api('opA', 'POST', `/api/kaizen/tasks/${id}/start`, {})).data.task.status).toBe('JARAYONDA');
+    expect((await api('opA', 'POST', `/api/kaizen/tasks/${id}/submit`, { note: 'topshirdim' })).data.task.status).toBe('TEKSHIRUVDA');
+    expect((await api('opA', 'POST', `/api/kaizen/tasks/${id}/approve`, {})).status).toBe(403);
+    expect((await api('admin', 'POST', `/api/kaizen/tasks/${id}/return`, {})).status).toBe(400);
+    expect((await api('admin', 'POST', `/api/kaizen/tasks/${id}/return`, { note: 'summa mos emas' })).data.task.status).toBe('JARAYONDA');
+    await api('opA', 'POST', `/api/kaizen/tasks/${id}/submit`, {});
+    const ok = await api('admin', 'POST', `/api/kaizen/tasks/${id}/approve`, {});
+    expect(ok.data.task.status).toBe('BAJARILDI');
+    // takrorlanuvchi: keyingi kunga yangi vazifa
+    expect(ok.data.next).toMatchObject({ status: 'YANGI', assigneeId: users.opA.id, recurrence: 'DAILY' });
+    expect(new Date(ok.data.next.dueDate).getTime() - new Date(ok.data.task.dueDate).getTime()).toBe(86_400_000);
+    // izoh va fayl
+    const c = await api('opA', 'POST', `/api/kaizen/tasks/${id}/comments`, { text: 'rasm', fileName: 'a.txt', mimeType: 'text/plain', dataBase64: Buffer.from('salom').toString('base64') });
+    expect(c.status).toBe(201);
+    const list = await api('admin', 'GET', `/api/kaizen/tasks/${id}/comments`);
+    expect(list.data.map((x: any) => x.text)).toEqual(expect.arrayContaining(['Qaytarildi: summa mos emas', 'rasm']));
+    expect((await api('admin', 'GET', `/api/kaizen/tasks/${id}/comments/${c.data.id}/file`)).data).toBe('salom');
+    // natija
+    const st = await api('admin', 'GET', '/api/kaizen/stats');
+    expect(st.data.people.find((p: any) => p.userId === users.opA.id).tasks.done).toBeGreaterThanOrEqual(1);
+  });
+
+  it("Kaizen taklifi: xodim yozadi → rahbar qabul qiladi (vazifa) → bajariladi → TEKSHIRUV → JORIY", async () => {
+    const idea = await api('opA', 'POST', '/api/kaizen/ideas', { title: `${TAG} model ro'yxatda yo'q`, problem: 'Registrator modelni topa olmadi', whys: ['Katalogda yo\'q', 'Hech kim yangilamaydi', ''], rootCause: "Katalog egasi yo'q" });
+    expect(idea.status).toBe(201);
+    expect(idea.data.whys).toEqual(["Katalogda yo'q", 'Hech kim yangilamaydi']);
+    expect((await api('opA', 'POST', `/api/kaizen/ideas/${idea.data.id}/accept`, {})).status).toBe(403);
+    const acc = await api('admin', 'POST', `/api/kaizen/ideas/${idea.data.id}/accept`, { assigneeId: users.opB.id, dueDate: '2026-12-01' });
+    expect(acc.data.stage).toBe('QABUL');
+    const taskId = acc.data.tasks[0].id;
+    await api('opB', 'POST', `/api/kaizen/tasks/${taskId}/start`, {});
+    expect((await api('admin', 'GET', '/api/kaizen/ideas')).data.find((i: any) => i.id === idea.data.id).stage).toBe('BAJARILMOQDA');
+    await api('opB', 'POST', `/api/kaizen/tasks/${taskId}/submit`, {});
+    await api('admin', 'POST', `/api/kaizen/tasks/${taskId}/approve`, {});
+    expect((await api('admin', 'GET', '/api/kaizen/ideas')).data.find((i: any) => i.id === idea.data.id).stage).toBe('TEKSHIRUV');
+    expect((await api('admin', 'POST', `/api/kaizen/ideas/${idea.data.id}/stage`, { stage: 'JORIY' })).status).toBe(400);
+    const done = await api('admin', 'POST', `/api/kaizen/ideas/${idea.data.id}/stage`, { stage: 'JORIY', result: "Katalogga 12 model qo'shildi, xato yo'qoldi" });
+    expect(done.data.stage).toBe('JORIY');
   });
 
   it('nazorat hisobotlari: tovar kutish va registrator xatolari', async () => {

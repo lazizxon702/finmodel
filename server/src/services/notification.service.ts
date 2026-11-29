@@ -562,6 +562,18 @@ export async function notifyAdmins(notice: { title: string; lines: string[]; url
   }
 }
 
+/** Bitta foydalanuvchiga qisqa xabar (vazifalar: yangi vazifa, topshirildi, qaytarildi, muddat). HECH QACHON xato tashlamaydi. */
+export async function notifyUser(userId: string | null | undefined, notice: { title: string; lines: string[]; type?: string }): Promise<void> {
+  try {
+    if (!userId) return;
+    const body = notice.lines.join('\n');
+    const html = `📌 <b>${escapeHtml(notice.title)}</b>\n\n${notice.lines.map((l) => escapeHtml(l)).join('\n')}`;
+    await deliverToUser(userId, { title: notice.title, body, html, data: { type: notice.type || 'task' } });
+  } catch (error) {
+    console.warn('notifyUser xatosi:', safeError(error));
+  }
+}
+
 /** Sinov bildirishnomasi (POST /api/notifications/test) — foydalanuvchining o'ziga */
 export async function sendTestNotification(userId: string): Promise<NotifyResult> {
   const when = `${formatTashkentDateTime(new Date())} (Toshkent vaqti)`;

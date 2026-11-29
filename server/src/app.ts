@@ -39,6 +39,7 @@ import storeReportsRoutes from './routes/storeReports.routes';
 import daftarRoutes from './routes/daftar.routes';
 import salesRoutes from './routes/sales.routes';
 import controlRoutes from './routes/control.routes';
+import kaizenRoutes from './routes/kaizen.routes';
 
 const app = express();
 
@@ -82,6 +83,7 @@ app.use('/api/store-reports', storeReportsRoutes);
 app.use('/api/daftar-reports', daftarRoutes);
 app.use('/api/sales', salesRoutes);
 app.use('/api/control', controlRoutes);
+app.use('/api/kaizen', kaizenRoutes);
 
 // Health check
 app.get('/api/health', (req, res) => {
