@@ -37,6 +37,10 @@ server va klient deploy qilindi (yangi API yo'llari 401 qaytaradi, klient to'pla
 **Egasi qilishi kerak (bir marta):** Sozlamalar → ofis IP ("Hozirgi IP ni qo'shish" tugmasi ofisdan bosiladi) → saqlash; Xodimlar → "Boshlang'ich tuzilmani to'ldirish" + har xodimga login biriktirish (operatorlar avtomatik bog'lanadi; COO rolidagi login bo'lmasa ops xabarlari adminlarga ketadi);
 Vazifalar → Shablonlar → "Boshlang'ich to'plamni qo'shish"; noyabr solishtirilgach Davrlar → "Davrni yopish". Pastdagi bandlardagi "FAQAT LOKALDA / jonliga chiqmagan" yozuvlari shu bilan ESKIRGAN.
 
+**01.12 kech — xodimlar ro'yxati (egasi buyrug'i; JONLI BAZAGA YOZILDI):** zaxira `backups/db-raw-db-2026-12-01T11-02-54-453Z.json`, `scripts/apply-staff-0112.ts --apply` (BIR MARTALIK):
+Jahongir agent loginining 17 FAOL operatori "Call-markaz operatori" bo'lib qo'shildi (har biri o'z loginiga bog'langan, rahbari hali YO'Q — "Jahongir" xodim yozuvi yaratilmagan; nofaol 4 login — Nargiza, Sitora, Xasan, eski Xosila — qo'shilmadi);
+eski "Sobirjonov Lazizxon" (Finans menejer; bog'liq yozuvi yo'q edi) o'chirildi. O'qish: `scripts/report-staff-live.ts`. Egasi hali "Boshlang'ich tuzilmani to'ldirish"ni bosmagan (bossa operatorlar takrorlanmaydi, lekin rahbarlari bo'sh qoladi — qo'lda biriktiriladi).
+
 ## 01.12 — YANGI DIZAYN + MENYU + DAVRLAR (lokal ish tarixi; yuqoridagi band bo'yicha JONLIDA)
 Egasi video (skevomorf dashboard) va TZ hujjati berdi: Claude Docs "Dasturchi uchun TZ — 1-bosqich" (`claude.ai/artifact/TDRvhSt3y5dWNBAZN1PyCJ`, docs connector bilan o'qiladi) —
 4 blok, tartibi: (2) yangi oydan ishlash/davrlar → (1) tuzilma/xodimlar → (4) davomat (Keldim/Ketdim, selfi, ofis IP) → (3) vazifalar (so'rov, kuzatuvchi, shablonlar, avto-vazifalar).
