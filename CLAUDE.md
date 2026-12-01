@@ -60,7 +60,7 @@ hisob qoldiqlari = boshlang'ich qoldiq + `CASH_START_YMD` ('2026-12-01', `calcul
 `/api/dds/summary` → `cashStart`, `opening`. Davr xulosasi (`period.service.ts`): dekabrdan boshlab oy oxiri qoldig'i shu usulda, noyabr — eski usulda. Klient: DDS sahifasida izoh + "Oy boshidagi qoldiqni kiritish" (`components/dds/CashOpeningModal.tsx`).
 Boshlang'ich qoldiqni EGASI kiritadi (01.12 dagi haqiqiy naqd/karta/hisob-raqam) — taxmin bilan yozilmagan. Testlar 460/460 (`tests/cash.start.integration.test.ts`). `Balance`/`Daily` sahifalaridagi qotirilgan `'2026-11'` ga tegilmagan.
 
-**01.12 tun — "Uzum Bank" ham ilova (egasi; ALOHIDA 6-ilova, Uzum bilan summasi qo'shilmaydi; LOKALDA, jonliga chiqmagan — "chiqar" kutilmoqda).**
+**01.12 tun — "Uzum Bank" ham ilova (egasi; ALOHIDA 6-ilova, Uzum bilan summasi qo'shilmaydi; JONLIDA — deploy 01.12 tun, commit c3a5223). Spravochnikda Uzum, Uzum Bank, Hamroh, Open provayderlari va foizi hali yo'q — egasi qo'shadi.**
 **01.12 tun — ILOVALAR: Payme, Uzum, Birzum, Hamroh, Open (egasi; JONLIDA — server+klient deploy 01.12 tun, commit 558ecb0; sxema o'zgarishi YO'Q; jonlida login qilib ko'rilmagan):**
 bu provayderlar orqali chekda TOVAR YO'Q — forma mahsulot bo'limini ko'rsatmaydi, server yuborilgan tovarni ham yozmaydi (`deals.routes.ts` POST `appDeal`), holat `MONEY_RECEIVED` (tovar kutish/ombor/eslatmalarga tushmasin; jadvalda "Tovarsiz (ilova)" — `serializeDeal.noGoods`), ombor ro'yxatidan chiqarilgan.
 Qoida `calculation.service.ts`: `APP_PROVIDERS`, `appProviderOf` (faqat ANIQ nom), `isNoGoodsAppDeal`, `summarizeAppDebts`. Hisobot: Moliya → "Ilovalar qarzdorligi" (`/app-debts`, `pages/AppDebtsPage.tsx`, `GET /api/app-debts?startDate&endDate`, rollar ADMIN/CFO/MANAGER/COO/VIEWER) —
