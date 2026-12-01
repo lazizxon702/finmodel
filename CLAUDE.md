@@ -45,6 +45,10 @@ eski "Sobirjonov Lazizxon" (Finans menejer; bog'liq yozuvi yo'q edi) o'chirildi.
 50 faol operator logini (Asadbek 19, Nazirbek 19, Davlatbek 9, Farida 3) — lavozim "Operator", bo'lim "<Agent> jamoasi", o'z loginiga bog'langan, rahbarsiz. Shaxzod agentining 1 operatori (shaxzod_shaxzod) so'ralmagan — qo'shilmadi. Jami xodimlar: 67.
 Oqibat: bu operatorlar ham davomat jadvalida chiqadi ("Keldim" bosmasa "Kelmadi").
 
+**01.12 kech — "Boshqa tovar"da nom QO'LDA yoziladi (egasi; LOKALDA, jonliga CHIQMAGAN — "chiqar" kutilmoqda):** tovar turi endi majburiy emas (ixtiyoriy tezkor tugma), ro'yxatda yo'q tovar ham HAMMA rollarga yoziladi;
+"Erkin nom (admin)" tugmasi olib tashlandi. Server `productCatalog.ts` `productItemProblem`: to'ldirgich nom ("-", ".", 3 belgidan kam/harfsiz) rad; telefonga o'xshasa (`looksLikePhone` — iphone, samsung, redmi, "pro max" …) rang va xotira majburiy.
+Klient `PhoneSelector.tsx` (xuddi shu so'zlar ro'yxati). Bu 29.11 dagi "erkin nom faqat admin" qoidasini ALMASHTIRADI. Testlar: product.catalog + deals.integration o'tdi.
+
 ## 01.12 — YANGI DIZAYN + MENYU + DAVRLAR (lokal ish tarixi; yuqoridagi band bo'yicha JONLIDA)
 Egasi video (skevomorf dashboard) va TZ hujjati berdi: Claude Docs "Dasturchi uchun TZ — 1-bosqich" (`claude.ai/artifact/TDRvhSt3y5dWNBAZN1PyCJ`, docs connector bilan o'qiladi) —
 4 blok, tartibi: (2) yangi oydan ishlash/davrlar → (1) tuzilma/xodimlar → (4) davomat (Keldim/Ketdim, selfi, ofis IP) → (3) vazifalar (so'rov, kuzatuvchi, shablonlar, avto-vazifalar).

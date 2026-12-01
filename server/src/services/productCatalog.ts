@@ -208,7 +208,7 @@ export function productCategoryOf(productName: string): { category: ProductCateg
  * Bitta tovar qatori to'g'ri kiritilganmi (xato matni yoki null):
  *   • katalogdagi telefon — rang va xotira majburiy;
  *   • tovar turi ("Noutbuk ...") — turidan keyin model/brend yozilishi shart ("Telefon" turida rang va xotira ham);
- *   • boshqa hamma nom ("-", "17 pro max", do'kon nomi ...) — katalogdan tanlanmagan.
+ *   • boshqa nom — qo'lda yozilgan tovar: to'ldirgich ("-", ".") rad etiladi; telefonga o'xshasa rang va xotira majburiy.
  */
 export function productItemProblem(it: { productName?: string | null; color?: string | null; storageGb?: string | null }): string | null {
   const name = String(it.productName ?? '').trim();
@@ -227,7 +227,18 @@ export function productItemProblem(it: { productName?: string | null; color?: st
     if (model.length < 2 || !/\p{L}/u.test(model)) return `${label}: tovar turidan keyin model yoki brendni yozing (masalan "${cat.category.label} ...")`;
     return cat.category.phone ? needsSpecs() : null;
   }
-  return `"${label}" — tovar katalogdan tanlanmagan: telefon modelini yoki tovar turini tanlang`;
+  // "Boshqa tovar → Boshqa" (egasi, 01.12.2026): ro'yxatda yo'q tovar nomi QO'LDA yoziladi, hamma rollarga.
+  // Nom to'ldirgich bo'lmasin (kamida 3 belgi va harf); telefonga o'xshasa — rang va xotira baribir majburiy.
+  const text = name.replace(/[^\p{L}\p{N}]/gu, '');
+  if (text.length < 3 || !/\p{L}/u.test(text)) return `"${label}" — tovar nomini to'liq yozing (masalan "Changyutgich Dyson V15")`;
+  return looksLikePhone(name) ? needsSpecs() : null;
+}
+
+const PHONE_WORDS = ['iphone', 'айфон', 'ayfon', 'samsung', 'galaxy', 'redmi', 'xiaomi', 'honor', 'tecno', 'infinix', 'pro max', 'telefon', 'телефон', 'смартфон', 'smartfon'];
+/** Qo'lda yozilgan nom telefonmi (brend yoki "pro max" so'zi bo'yicha) */
+export function looksLikePhone(productName: string): boolean {
+  const n = norm(productName);
+  return PHONE_WORDS.some((w) => n.includes(w));
 }
 
 /**

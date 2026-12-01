@@ -23,15 +23,22 @@ describe('tovar katalogi (3-vazifa)', () => {
     expect(productItemProblem({ productName: 'Telefon Honor X8E' })).toMatch(/xotira va rang/);
   });
 
-  it('katalogdan tashqari nomlar rad etiladi', () => {
-    for (const n of ['-', '.', '17 pro max', 'Ishonch', 'Rebus', 'Macbook', 'iPhone 15 Pro']) {
-      expect(productItemProblem({ productName: n, color: 'Black', storageGb: '128GB' })).toMatch(/katalogdan tanlanmagan/);
+  it("ro'yxatda yo'q tovar qo'lda yoziladi (01.12): to'ldirgich rad; telefonga o'xshasa rang va xotira majburiy", () => {
+    for (const n of ['Changyutgich Dyson V15', 'Velosiped', 'Macbook', 'Массажное кресло']) {
+      expect(productItemProblem({ productName: n })).toBeNull();
+    }
+    for (const n of ['-', '.', '12', 'ab', '']) {
+      expect(productItemProblem({ productName: n, color: 'Black', storageGb: '128GB' })).toMatch(/to'liq yozing/);
+    }
+    for (const n of ['17 pro max', 'iPhone 15 Pro', 'Redmi Note 13', 'айфон 15']) {
+      expect(productItemProblem({ productName: n })).toMatch(/xotira va rang/);
+      expect(productItemProblem({ productName: n, color: 'Black', storageGb: '128GB' })).toBeNull();
     }
   });
 
   it("tahrirda o'zgarmagan eski qatorlar tekshirilmaydi", () => {
-    const old = [{ productName: 'Macbook', color: null, storageGb: null }];
-    expect(productEntryProblem([{ productName: 'Macbook' }], old)).toBeNull();
-    expect(productEntryProblem([{ productName: 'Macbook' }, { productName: '-' }], old)).toMatch(/katalogdan/);
+    const old = [{ productName: '-', color: null, storageGb: null }];
+    expect(productEntryProblem([{ productName: '-' }], old)).toBeNull();
+    expect(productEntryProblem([{ productName: '-' }, { productName: '.' }], old)).toMatch(/to'liq yozing/);
   });
 });

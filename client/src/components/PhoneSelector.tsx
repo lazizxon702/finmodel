@@ -1,14 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Plus } from 'lucide-react';
 import { PHONE_CATALOG, PRODUCT_CATEGORIES, STANDARD_STORAGES, PhoneModelItem } from '../constants/phoneModels';
-import { useAuth } from '../context/AuthContext';
 import { useTranslation } from '../context/LanguageContext';
 import { cn } from '../lib/cn';
 import { controlClass } from './ui';
 
-// category — telefon bo'lmagan tovar turi ("Noutbuk", "Kir mashina" ...) + model matni;
-// other — erkin nom: FAQAT admin (egasi, 29.11.2026 — 3-vazifa); boshqalarda faqat eski chekni ochganda ko'rinadi
-type Brand = 'apple' | 'samsung' | 'category' | 'other';
+// category — "Boshqa tovar": nom QO'LDA yoziladi (egasi, 01.12.2026); tovar turi ("Noutbuk", "Kir mashina" ...) —
+// ixtiyoriy tezkor tugma, tanlansa nom boshiga qo'shiladi. Ro'yxatda yo'q tovar ham shu yerda yoziladi.
+type Brand = 'apple' | 'samsung' | 'category';
+
+// Serverdagi productCatalog.looksLikePhone bilan bir xil: qo'lda yozilgan telefonda rang va xotira majburiy
+const PHONE_WORDS = ['iphone', 'айфон', 'ayfon', 'samsung', 'galaxy', 'redmi', 'xiaomi', 'honor', 'tecno', 'infinix', 'pro max', 'telefon', 'телефон', 'смартфон', 'smartfon'];
+const looksLikePhone = (name: string) => PHONE_WORDS.some((w) => name.trim().toLowerCase().replace(/\s+/g, ' ').includes(w));
 
 interface PhoneSelectorProps {
   /** To'liq mahsulot nomi ("iPhone 16 Pro 256GB Black") yoki faqat model nomi */
@@ -132,7 +135,7 @@ function resolveInitial(value: string, initialColor: string, initialStorage: str
   const knownColor = color ? sameIn(DEFAULT_COLORS, color) : undefined;
   const cat = categoryOf(rest);
   return {
-    brand: cat ? 'category' : 'other',
+    brand: 'category',
     series: APPLE_SERIES[0] || '',
     model: null,
     customModel: cat ? cat.rest : rest,
@@ -161,30 +164,24 @@ export const PhoneSelector: React.FC<PhoneSelectorProps> = ({
   onChange,
 }) => {
   const { t } = useTranslation();
-  const { user } = useAuth();
-  const isAdmin = user?.role === 'ADMIN';
   const [state, setState] = useState<SelectorState>(() => resolveInitial(initialValue, initialColor, initialStorage));
   const patch = (updates: Partial<SelectorState>) => setState((prev) => ({ ...prev, ...updates }));
 
   const { brand, series, model, customModel, category, color, customColor, storage, customStorage } = state;
-  // Ochilgandagi holat: eski chekdagi erkin nom admin bo'lmaganga ham ko'rinib tursin (o'zgarmasa server tekshirmaydi)
-  const [startedFree] = useState(brand === 'other');
   const categoryPhone = Boolean(PRODUCT_CATEGORIES.find((c) => c.label === category)?.phone);
 
+  const optionalSpecs = brand === 'category' && !(categoryPhone || (!category && looksLikePhone(customModel)));
+
   const result = useMemo(() => {
-    const modelName =
-      brand === 'other'
-        ? customModel.trim()
-        : brand === 'category'
-          ? (category ? [category, customModel.trim()].filter(Boolean).join(' ') : '')
-          : model?.name || '';
+    const modelName = brand === 'category' ? [category, customModel.trim()].filter(Boolean).join(' ') : model?.name || '';
     const finalColor = color.trim();
     const finalStorage = storage.trim();
-    const specsRequired = brand === 'apple' || brand === 'samsung' || (brand === 'category' && categoryPhone);
+    const manualPhone = brand === 'category' && (categoryPhone || (!category && looksLikePhone(customModel)));
+    const specsRequired = brand === 'apple' || brand === 'samsung' || manualPhone;
     const modelText = customModel.replace(/[^\p{L}\p{N}]/gu, '');
     const missing: string[] = [];
-    if (brand === 'category' && !category) missing.push(t('phone.need_category'));
-    else if ((brand === 'category' || brand === 'other') && (modelText.length < 2 || !/\p{L}/u.test(modelText))) missing.push(t('phone.need_model'));
+    // Tur tanlanmagan — nomning o'zi to'liq yoziladi (kamida 3 belgi); tur bilan — model/brend (kamida 2)
+    if (brand === 'category' && (modelText.length < (category ? 2 : 3) || !/\p{L}/u.test(modelText))) missing.push(t('phone.need_name'));
     else if ((brand === 'apple' || brand === 'samsung') && !model) missing.push(t('phone.need_model'));
     if (specsRequired && !finalStorage) missing.push(t('phone.need_storage'));
     if (specsRequired && !finalColor) missing.push(t('phone.need_color'));
@@ -230,7 +227,7 @@ export const PhoneSelector: React.FC<PhoneSelectorProps> = ({
 
   const changeBrand = (next: Brand) => {
     if (next === brand) return;
-    if (next === 'other' || next === 'category') {
+    if (next === 'category') {
       patch({ brand: next, model: null });
       return;
     }
@@ -250,7 +247,6 @@ export const PhoneSelector: React.FC<PhoneSelectorProps> = ({
     { value: 'apple', label: 'Apple iPhone' },
     { value: 'samsung', label: 'Samsung Galaxy' },
     { value: 'category', label: t('phone.category_brand') },
-    ...(isAdmin || startedFree ? [{ value: 'other' as Brand, label: t('phone.free_brand') }] : []),
   ];
 
   return (
@@ -295,17 +291,7 @@ export const PhoneSelector: React.FC<PhoneSelectorProps> = ({
 
         {brand === 'category' && (
           <div className="mt-2 space-y-2">
-            <div className="flex flex-wrap gap-1.5">
-              {PRODUCT_CATEGORIES.map((c) => {
-                const selected = category === c.label;
-                return (
-                  <button key={c.label} type="button" aria-pressed={selected} onClick={() => patch({ category: c.label })} className={chip(selected)}>
-                    {selected && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
-                    {c.label}
-                  </button>
-                );
-              })}
-            </div>
+            {/* Nom qo'lda yoziladi; pastdagi turlar — ixtiyoriy (bosilsa nom boshiga qo'shiladi, qayta bosilsa olinadi) */}
             <input
               type="text"
               value={customModel}
@@ -314,6 +300,18 @@ export const PhoneSelector: React.FC<PhoneSelectorProps> = ({
               aria-label={t('phone.category_model_placeholder')}
               className={controlClass}
             />
+            <p className="text-xs text-fg-muted">{t('phone.category_optional')}</p>
+            <div className="flex flex-wrap gap-1.5">
+              {PRODUCT_CATEGORIES.map((c) => {
+                const selected = category === c.label;
+                return (
+                  <button key={c.label} type="button" aria-pressed={selected} onClick={() => patch({ category: selected ? '' : c.label })} className={chip(selected)}>
+                    {selected && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
+                    {c.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
 
@@ -331,24 +329,12 @@ export const PhoneSelector: React.FC<PhoneSelectorProps> = ({
           </div>
         )}
 
-        {brand === 'other' && (
-          <div className="mt-2">
-            <input
-              type="text"
-              value={customModel}
-              onChange={(e) => patch({ customModel: e.target.value })}
-              placeholder={t('dealsPage.phone_model_placeholder')}
-              aria-label={t('dealsPage.phone_model_placeholder')}
-              className={controlClass}
-            />
-          </div>
-        )}
       </div>
 
       {/* 2. Xotira */}
       <div>
         <div className={stepLabel}>
-          <span>{t('phone.storage_select')}{brand === 'category' && !categoryPhone ? ` (${t('common.optional')})` : ''}</span>
+          <span>{t('phone.storage_select')}{optionalSpecs ? ` (${t('common.optional')})` : ''}</span>
           <span className="truncate text-fg-muted">{storage}</span>
         </div>
         <div className="flex flex-wrap gap-1.5">
@@ -391,7 +377,7 @@ export const PhoneSelector: React.FC<PhoneSelectorProps> = ({
       {/* 3. Rang */}
       <div>
         <div className={stepLabel}>
-          <span>{t('phone.color_select')}{brand === 'category' && !categoryPhone ? ` (${t('common.optional')})` : ''}</span>
+          <span>{t('phone.color_select')}{optionalSpecs ? ` (${t('common.optional')})` : ''}</span>
           <span className="truncate text-fg-muted">{color}</span>
         </div>
         <div className="flex flex-wrap gap-1.5">
@@ -444,7 +430,6 @@ export const PhoneSelector: React.FC<PhoneSelectorProps> = ({
           {t('phone.missing', { list: result.missing.join(', ') })}
         </p>
       )}
-      {brand === 'other' && <p className="text-xs text-fg-muted">{t('phone.free_hint')}</p>}
     </div>
   );
 };

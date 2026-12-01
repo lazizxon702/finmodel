@@ -653,10 +653,13 @@ describe.skipIf(!LOCAL)('Bitimlar API (lokal baza)', () => {
     const addJunk = await api('opA', 'PUT', `/api/deals/${ok.data.id}`, { items: [{ productName: 'eski nom', color: 'Silver', storageGb: '256GB', imei1: imei }, { productName: '-' }] });
     expect(addJunk.data.code).toBe('PRODUCT_RULE');
 
-    // Admin: erkin nom faqat sabab bilan
-    const adminNoReason = await post([{ productName: 'Maxsus tovar' }], { overrideReason: undefined }, 'admin');
+    // Ro'yxatda yo'q tovar qo'lda yoziladi — hamma rollarga (01.12); to'ldirgich nomni admin faqat sabab bilan o'tkazadi
+    const manual = await post([{ productName: 'Changyutgich Dyson V15' }]);
+    expect(manual.status).toBe(201);
+    expect((await api('admin', 'DELETE', `/api/deals/${manual.data.id}`)).status).toBe(200);
+    const adminNoReason = await post([{ productName: '--' }], { overrideReason: undefined }, 'admin');
     expect(adminNoReason.data).toMatchObject({ code: 'PRODUCT_RULE', overridable: true });
-    const adminOk = await post([{ productName: 'Maxsus tovar' }], {}, 'admin');
+    const adminOk = await post([{ productName: '--' }], {}, 'admin');
     expect(adminOk.status).toBe(201);
 
     for (const id of [ok.data.id, adminOk.data.id]) expect((await api('admin', 'DELETE', `/api/deals/${id}`)).status).toBe(200);
