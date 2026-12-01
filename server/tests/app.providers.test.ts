@@ -32,3 +32,12 @@ describe('Ilovalar (Payme, Uzum, Birzum, Hamroh, Open)', () => {
     expect(out.reduce((s, a) => s + a.withdrawnLimit, 0)).toBe(8_500_000); // Alif kirmaydi
   });
 });
+
+import { appDebtBalance } from '../src/services/calculation.service';
+describe('Ilova qarzi qoldig\'i', () => {
+  it('qoldiq = tasdiqlangan limitlar − to\'lovlar; ortiqcha to\'lov manfiy qoldiq beradi', () => {
+    expect(appDebtBalance([5_000_000, 2_500_000], [3_000_000])).toEqual({ debtTotal: 7_500_000, paidTotal: 3_000_000, debtLeft: 4_500_000 });
+    expect(appDebtBalance([], [])).toEqual({ debtTotal: 0, paidTotal: 0, debtLeft: 0 });
+    expect(appDebtBalance([1_000_000], [1_500_000]).debtLeft).toBe(-500_000);
+  });
+});

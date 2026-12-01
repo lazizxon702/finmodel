@@ -1684,3 +1684,17 @@ export function summarizeAppDebts(rows: AppDebtRow[]): { app: string; count: num
   }
   return [...map.values()];
 }
+
+/**
+ * Ilova qarzi (egasi, 01.12.2026: "qarzni kamaytirishni ham qo'sh"): ilova bergan pul DDS'ga "Ilovadan tushum"
+ * kategoriyasi bilan KIRIM bo'lib yoziladi (manba = ilova nomi) va shu ilova qarzidan ayriladi.
+ * Qarz qoldig'i APP_DEBT_START_YMD dan beri hisoblanadi (yangi oydan — eski oy cheklari aralashmaydi).
+ */
+export const APP_PAYMENT_CATEGORY = 'Ilovadan tushum';
+export const APP_DEBT_START_YMD = '2026-12-01';
+export function appDebtBalance(limits: number[], payments: number[]): { debtTotal: number; paidTotal: number; debtLeft: number } {
+  const sum = (a: number[]) => Math.round(a.reduce((s, v) => s + (Number(v) || 0), 0) * 100) / 100;
+  const debtTotal = sum(limits);
+  const paidTotal = sum(payments);
+  return { debtTotal, paidTotal, debtLeft: Math.round((debtTotal - paidTotal) * 100) / 100 };
+}
