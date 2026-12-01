@@ -314,7 +314,7 @@ export const DealFormModal: React.FC<Props> = ({ deal, prefill, stores, provider
   // Yandex Split (egasi, 23.11.2026): agentlik va operator — "Apple" avtomatik (server ham shunday qo'yadi), agentga ulush yo'q
   // Ilova cheki (Payme, Uzum, Birzum, Hamroh, Open — egasi, 01.12.2026): mahsulot kiritilmaydi (server ham shunday qiladi)
   const selectedProviderName = (providers.find((p) => p.id === form.providerId)?.name || '').trim();
-  const appSelected = /^(payme( nasiya)?|пейми|uzum( nasiya)?|узум|birzum|бирзум|hamroh|hamrox|xamrox|хамрох|ҳамроҳ|open|опен)$/i.test(selectedProviderName);
+  const appSelected = /^(payme( nasiya)?|пейми|uzum( nasiya| bank)?|uzumbank|узум( банк)?|birzum|бирзум|hamroh|hamrox|xamrox|хамрох|ҳамроҳ|open|опен)$/i.test(selectedProviderName);
   const yandexSelected = /^(yandex( split)?|yandeks split|яндекс сплит)$/i.test((providers.find((p) => p.id === form.providerId)?.name || '').trim());
   useEffect(() => {
     if (!yandexSelected) return;

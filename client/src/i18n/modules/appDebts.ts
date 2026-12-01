@@ -1,10 +1,10 @@
 import { defineModule } from '../types';
 
-// Ilovalar qarzdorligi: Payme, Uzum, Birzum, Hamroh, Open — har biri alohida
+// Ilovalar qarzdorligi: Payme, Uzum, Uzum Bank, Birzum, Hamroh, Open — har biri alohida
 export default defineModule({
   uz: {
     'menu.app_debts': 'Ilovalar qarzdorligi',
-    'menu.app_debts_sub': 'Payme, Uzum, Birzum, Hamroh, Open',
+    'menu.app_debts_sub': 'Payme, Uzum, Uzum Bank, Birzum, Hamroh, Open',
     'title.app_debts': 'Ilovalar qarzdorligi',
     'appDebts.subtitle': "Ilovalar orqali urilgan cheklarning yechilgan limiti — har bir ilova alohida, summalar bir-biriga qo'shilmaydi",
     'appDebts.cheques': '{count} ta chek',
@@ -47,7 +47,7 @@ export default defineModule({
   },
   ru: {
     'menu.app_debts': 'Задолженность приложений',
-    'menu.app_debts_sub': 'Payme, Uzum, Birzum, Hamroh, Open',
+    'menu.app_debts_sub': 'Payme, Uzum, Uzum Bank, Birzum, Hamroh, Open',
     'title.app_debts': 'Задолженность приложений',
     'appDebts.subtitle': 'Снятый лимит по чекам через приложения — по каждому приложению отдельно, суммы не складываются',
     'appDebts.cheques': 'Чеков: {count}',
@@ -90,7 +90,7 @@ export default defineModule({
   },
   en: {
     'menu.app_debts': 'App receivables',
-    'menu.app_debts_sub': 'Payme, Uzum, Birzum, Hamroh, Open',
+    'menu.app_debts_sub': 'Payme, Uzum, Uzum Bank, Birzum, Hamroh, Open',
     'title.app_debts': 'App receivables',
     'appDebts.subtitle': 'Withdrawn limit of cheques made through apps — each app separately, totals are never combined',
     'appDebts.cheques': '{count} cheques',

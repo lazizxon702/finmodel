@@ -1646,14 +1646,16 @@ export function cleanCashOpening(raw: unknown): { value: number } | { error: str
 }
 
 /**
- * Ilovalar (egasi, 01.12.2026): Payme, Uzum, Birzum, Hamroh, Open orqali urilgan chekda TOVAR YO'Q — mahsulot
+ * Ilovalar (egasi, 01.12.2026): Payme, Uzum, Uzum Bank, Birzum, Hamroh, Open orqali urilgan chekda TOVAR YO'Q — mahsulot
  * kiritilmaydi; yechilgan limit "Ilovalar qarzdorligi" hisobotida har bir ilova bo'yicha ALOHIDA yig'iladi
  * (ilovalar summasi bir-biriga qo'shilmaydi). Nom faqat aniq mos kelsa (masalan "Uzum Market" — ilova emas).
  */
-export const APP_PROVIDERS = ['Payme', 'Uzum', 'Birzum', 'Hamroh', 'Open'] as const;
+export const APP_PROVIDERS = ['Payme', 'Uzum', 'Uzum Bank', 'Birzum', 'Hamroh', 'Open'] as const;
 const APP_PROVIDER_ALIASES: Record<string, string> = {
   payme: 'Payme', 'пейми': 'Payme', 'payme nasiya': 'Payme',
   uzum: 'Uzum', 'узум': 'Uzum', 'uzum nasiya': 'Uzum',
+  // Uzum Bank — ALOHIDA ilova (egasi, 01.12.2026: "Uzum bankni ham"); Uzum bilan summasi qo'shilmaydi
+  'uzum bank': 'Uzum Bank', uzumbank: 'Uzum Bank', 'узум банк': 'Uzum Bank',
   birzum: 'Birzum', 'бирзум': 'Birzum',
   hamroh: 'Hamroh', 'хамрох': 'Hamroh', 'ҳамроҳ': 'Hamroh', xamrox: 'Hamroh', hamrox: 'Hamroh',
   open: 'Open', 'опен': 'Open',

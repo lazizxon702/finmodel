@@ -166,7 +166,7 @@ export const AppDebtsPage: React.FC = () => {
       ) : (
         <>
           {/* Har bir ilova — alohida karta; bosilsa pastda shu ilovaning cheklari va to'lovlari chiqadi */}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {apps.map((a) => {
               const active = a.app === current;
               const muted = active ? 'text-brand-fg/75' : 'text-fg-muted';

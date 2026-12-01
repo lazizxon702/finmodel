@@ -6,6 +6,8 @@ describe('Ilovalar (Payme, Uzum, Birzum, Hamroh, Open)', () => {
     expect(appProviderOf(' payme ')).toBe('Payme');
     expect(appProviderOf('UZUM')).toBe('Uzum');
     expect(appProviderOf('Узум')).toBe('Uzum');
+    expect(appProviderOf('Uzum bank')).toBe('Uzum Bank'); // alohida ilova — Uzum bilan aralashmaydi
+    expect(appProviderOf('UzumBank')).toBe('Uzum Bank');
     expect(appProviderOf('Birzum')).toBe('Birzum');
     expect(appProviderOf('Hamroh')).toBe('Hamroh');
     expect(appProviderOf('Open')).toBe('Open');
@@ -23,13 +25,15 @@ describe('Ilovalar (Payme, Uzum, Birzum, Hamroh, Open)', () => {
       { providerName: 'Uzum', withdrawnLimit: 5_000_000 },
       { providerName: 'uzum', withdrawnLimit: 2_500_000 },
       { providerName: 'Hamroh', withdrawnLimit: 1_000_000 },
+      { providerName: 'Uzum Bank', withdrawnLimit: 400_000 },
       { providerName: 'Alif Online', withdrawnLimit: 9_000_000 },
     ]);
     expect(out.map((a) => a.app)).toEqual([...APP_PROVIDERS]);
     expect(out.find((a) => a.app === 'Uzum')).toEqual({ app: 'Uzum', count: 2, withdrawnLimit: 7_500_000 });
     expect(out.find((a) => a.app === 'Hamroh')).toEqual({ app: 'Hamroh', count: 1, withdrawnLimit: 1_000_000 });
     expect(out.find((a) => a.app === 'Open')).toEqual({ app: 'Open', count: 0, withdrawnLimit: 0 });
-    expect(out.reduce((s, a) => s + a.withdrawnLimit, 0)).toBe(8_500_000); // Alif kirmaydi
+    expect(out.find((a) => a.app === 'Uzum Bank')).toEqual({ app: 'Uzum Bank', count: 1, withdrawnLimit: 400_000 });
+    expect(out.reduce((s, a) => s + a.withdrawnLimit, 0)).toBe(8_900_000); // Alif kirmaydi
   });
 });
 
