@@ -41,6 +41,10 @@ Vazifalar → Shablonlar → "Boshlang'ich to'plamni qo'shish"; noyabr solishtir
 Jahongir agent loginining 17 FAOL operatori "Call-markaz operatori" bo'lib qo'shildi (har biri o'z loginiga bog'langan, rahbari hali YO'Q — "Jahongir" xodim yozuvi yaratilmagan; nofaol 4 login — Nargiza, Sitora, Xasan, eski Xosila — qo'shilmadi);
 eski "Sobirjonov Lazizxon" (Finans menejer; bog'liq yozuvi yo'q edi) o'chirildi. O'qish: `scripts/report-staff-live.ts`. Egasi hali "Boshlang'ich tuzilmani to'ldirish"ni bosmagan (bossa operatorlar takrorlanmaydi, lekin rahbarlari bo'sh qoladi — qo'lda biriktiriladi).
 
+**01.12 kech — boshqa agentlar operatorlari ham xodim (egasi "Ha, qo'sh"; JONLI BAZAGA YOZILDI):** zaxira `backups/db-raw-db-2026-12-01T11-07-34-820Z.json`, `scripts/apply-staff-operators-0112.ts --apply` (BIR MARTALIK):
+50 faol operator logini (Asadbek 19, Nazirbek 19, Davlatbek 9, Farida 3) — lavozim "Operator", bo'lim "<Agent> jamoasi", o'z loginiga bog'langan, rahbarsiz. Shaxzod agentining 1 operatori (shaxzod_shaxzod) so'ralmagan — qo'shilmadi. Jami xodimlar: 67.
+Oqibat: bu operatorlar ham davomat jadvalida chiqadi ("Keldim" bosmasa "Kelmadi").
+
 ## 01.12 — YANGI DIZAYN + MENYU + DAVRLAR (lokal ish tarixi; yuqoridagi band bo'yicha JONLIDA)
 Egasi video (skevomorf dashboard) va TZ hujjati berdi: Claude Docs "Dasturchi uchun TZ — 1-bosqich" (`claude.ai/artifact/TDRvhSt3y5dWNBAZN1PyCJ`, docs connector bilan o'qiladi) —
 4 blok, tartibi: (2) yangi oydan ishlash/davrlar → (1) tuzilma/xodimlar → (4) davomat (Keldim/Ketdim, selfi, ofis IP) → (3) vazifalar (so'rov, kuzatuvchi, shablonlar, avto-vazifalar).
