@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PHONE_CATALOG, PRODUCT_CATEGORIES, productEntryProblem, productItemProblem } from '../src/services/productCatalog';
+import { PHONE_CATALOG, PRODUCT_CATEGORIES, needsImei, productEntryProblem, productItemProblem } from '../src/services/productCatalog';
 import { PHONE_CATALOG as CLIENT_PHONES, PRODUCT_CATEGORIES as CLIENT_CATEGORIES } from '../../client/src/constants/phoneModels';
 
 describe('tovar katalogi (3-vazifa)', () => {
@@ -33,6 +33,15 @@ describe('tovar katalogi (3-vazifa)', () => {
     for (const n of ['17 pro max', 'iPhone 15 Pro', 'Redmi Note 13', 'айфон 15']) {
       expect(productItemProblem({ productName: n })).toMatch(/xotira va rang/);
       expect(productItemProblem({ productName: n, color: 'Black', storageGb: '128GB' })).toBeNull();
+    }
+  });
+
+  it("IMEI faqat telefonda majburiy: maishiy texnika omborga IMEI'siz kiradi (01.12)", () => {
+    for (const n of ['Kir mashina LG', 'Muzlatgich Samsung RB', 'Kofe mashinka', 'Noutbuk MacBook Air M3', 'Changyutgich Dyson V15', 'Televizor Samsung 55', 'Samsung muzlatgich RB37', 'Xiaomi televizor 43']) {
+      expect(needsImei(n)).toBe(false);
+    }
+    for (const n of ['iPhone 17 Pro Max 256GB Silver', 'Samsung Galaxy A18 128GB Black', 'Telefon Honor X8E', 'Redmi Note 13', '17 pro max', '', '-', null]) {
+      expect(needsImei(n)).toBe(true);
     }
   });
 

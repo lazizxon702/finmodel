@@ -585,7 +585,8 @@ describe.skipIf(!LOCAL)('Bitimlar API (lokal baza)', () => {
   });
 
   it("omborga qabul: IMEI majburiy (15 raqam, Luhn, takrorlanmaydi); shartnoma raqami takrorlanmaydi", async () => {
-    const a = await api('opA', 'POST', '/api/deals', dealBody({ contractNumber: `${TAG}-imei-a` }));
+    const PHONE = { productName: 'iPhone 17 Pro Max 256GB Silver', color: 'Silver', storageGb: '256GB' };
+    const a = await api('opA', 'POST', '/api/deals', dealBody({ contractNumber: `${TAG}-imei-a`, productName: undefined, items: [PHONE] }));
     expect(a.status).toBe(201);
     // shu shartnoma raqami bilan ikkinchi chek — 400 (bo'shliq/harf farqi ham bir xil hisoblanadi)
     const dup = await api('opA', 'POST', '/api/deals', dealBody({ contractNumber: ` ${TAG}-IMEI-A `.toLowerCase() }));
@@ -597,10 +598,17 @@ describe.skipIf(!LOCAL)('Bitimlar API (lokal baza)', () => {
     const noImei = await toWh({});
     expect(noImei.status).toBe(400);
     expect(noImei.data.code).toBe('IMEI_RULE');
-    const badLuhn = await toWh({ items: [{ productName: 'Noutbuk Test', imei1: '490154203237519' }] });
+    const badLuhn = await toWh({ items: [{ ...PHONE, imei1: '490154203237519' }] });
     expect(badLuhn.data.error).toMatch(/nazorat raqami/);
-    const ok = await toWh({ items: [{ productName: 'Noutbuk Test', imei1: '490154203237518' }] });
+    const ok = await toWh({ items: [{ ...PHONE, imei1: '490154203237518' }] });
     expect(ok.status).toBe(200);
+
+    // Maishiy texnika (telefon emas) omborga IMEI'siz qabul qilinadi (egasi, 01.12.2026)
+    const tech = await api('opA', 'POST', '/api/deals', dealBody({ contractNumber: `${TAG}-imei-tech`, productName: undefined, items: [{ productName: 'Kir mashina LG' }] }));
+    expect(tech.status).toBe(201);
+    const techWh = await api('admin', 'PUT', `/api/deals/${tech.data.id}`, { status: 'IN_WAREHOUSE', statusChangeReason: 'qabul' });
+    expect(techWh.status).toBe(200);
+    expect((await api('admin', 'DELETE', `/api/deals/${tech.data.id}`)).status).toBe(200);
 
     const b = await api('opA', 'POST', '/api/deals', dealBody({ contractNumber: `${TAG}-imei-b` }));
     const again = await api('admin', 'PUT', `/api/deals/${b.data.id}`, {

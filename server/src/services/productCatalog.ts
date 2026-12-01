@@ -238,7 +238,23 @@ const PHONE_WORDS = ['iphone', 'айфон', 'ayfon', 'samsung', 'galaxy', 'redm
 /** Qo'lda yozilgan nom telefonmi (brend yoki "pro max" so'zi bo'yicha) */
 export function looksLikePhone(productName: string): boolean {
   const n = norm(productName);
+  // "Samsung muzlatgich", "Xiaomi televizor" — brend telefonniki, lekin tovar turi boshqa: telefon emas
+  if (PRODUCT_CATEGORIES.some((c) => !c.phone && n.includes(c.label.toLowerCase()))) return false;
   return PHONE_WORDS.some((w) => n.includes(w));
+}
+
+/**
+ * Tovarda IMEI bo'ladimi (egasi, 01.12.2026: maishiy texnika omborga IMEI'siz qabul qilinadi).
+ * Telefon — katalog modeli, "Telefon" turi yoki nomi telefonga o'xshash; nomi bo'sh tovar ham telefon deb olinadi
+ * (eski cheklarda nom yo'q — qoida bo'shashmasin). Qolgani (kir mashina, noutbuk, atir ...) — IMEI majburiy emas.
+ */
+export function needsImei(productName: string | null | undefined): boolean {
+  const name = String(productName ?? '').trim();
+  if (!name.replace(/[^\p{L}\p{N}]/gu, '')) return true;
+  if (catalogPhoneOf(name)) return true;
+  const cat = productCategoryOf(name);
+  if (cat) return Boolean(cat.category.phone);
+  return looksLikePhone(name);
 }
 
 /**

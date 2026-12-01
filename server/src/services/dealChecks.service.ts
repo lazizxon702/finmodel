@@ -13,6 +13,7 @@ import {
 } from './calculation.service';
 import { LedgerError } from './ledger.service';
 import { notifyAdmins } from './notification.service';
+import { needsImei } from './productCatalog';
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -65,7 +66,9 @@ export async function warehouseImeiProblem(
   if (!items.length) return "Omborga qabul qilish uchun tovar va uning IMEI'si kerak";
   for (const it of items) {
     const name = it.productName || 'Tovar';
-    if (!String(it.imei1 ?? '').trim()) return `${name}: IMEI kiritilmagan — omborga qabul qilib bo'lmaydi`;
+    // Maishiy texnika va boshqa telefon bo'lmagan tovarda IMEI yo'q — talab qilinmaydi (egasi, 01.12.2026);
+    // yozilgan bo'lsa odatdagidek tekshiriladi
+    if (!String(it.imei1 ?? '').trim() && needsImei(it.productName)) return `${name}: IMEI kiritilmagan — omborga qabul qilib bo'lmaydi`;
     for (const v of [it.imei1, it.imei2]) {
       if (!String(v ?? '').trim()) continue;
       const p = imeiProblem(v);

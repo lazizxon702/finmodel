@@ -49,6 +49,10 @@ Oqibat: bu operatorlar ham davomat jadvalida chiqadi ("Keldim" bosmasa "Kelmadi"
 "Erkin nom (admin)" tugmasi olib tashlandi. Server `productCatalog.ts` `productItemProblem`: to'ldirgich nom ("-", ".", 3 belgidan kam/harfsiz) rad; telefonga o'xshasa (`looksLikePhone` — iphone, samsung, redmi, "pro max" …) rang va xotira majburiy.
 Klient `PhoneSelector.tsx` (xuddi shu so'zlar ro'yxati). Bu 29.11 dagi "erkin nom faqat admin" qoidasini ALMASHTIRADI. Testlar: product.catalog + deals.integration o'tdi.
 
+**01.12 tun — maishiy texnika omborga IMEI'SIZ qabul qilinadi (egasi; LOKALDA, jonliga CHIQMAGAN — "chiqar" kutilmoqda):** `productCatalog.ts` `needsImei` — IMEI faqat telefonda majburiy
+(katalog modeli, "Telefon" turi, nomi telefonga o'xshash yoki nomi BO'SH tovar); `dealChecks.service.ts` `warehouseImeiProblem` shuni ishlatadi (inventory `/status`, deals POST/PUT). Yozilgan IMEI baribir tekshiriladi.
+`looksLikePhone`: nomda telefon bo'lmagan tur so'zi bo'lsa ("Samsung muzlatgich") telefon emas. Skaner bilan qabul (`/receive`) hamon IMEI so'raydi. Bu 23.11 dagi "IMEI'siz tovar — admin sabab bilan" qoidasini ALMASHTIRADI. Testlar 457/457.
+
 ## 01.12 — YANGI DIZAYN + MENYU + DAVRLAR (lokal ish tarixi; yuqoridagi band bo'yicha JONLIDA)
 Egasi video (skevomorf dashboard) va TZ hujjati berdi: Claude Docs "Dasturchi uchun TZ — 1-bosqich" (`claude.ai/artifact/TDRvhSt3y5dWNBAZN1PyCJ`, docs connector bilan o'qiladi) —
 4 blok, tartibi: (2) yangi oydan ishlash/davrlar → (1) tuzilma/xodimlar → (4) davomat (Keldim/Ketdim, selfi, ofis IP) → (3) vazifalar (so'rov, kuzatuvchi, shablonlar, avto-vazifalar).
