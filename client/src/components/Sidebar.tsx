@@ -75,14 +75,14 @@ export const ROLE_PERMISSIONS: Record<string, string[]> = {
     '/', '/leads', '/deals', '/warehouse', '/sales', '/debtors', '/agents',
     '/agents-swot', '/hr', '/dds', '/trust', '/balance', '/daily', '/finmodel',
     '/bot-deals', '/bot-payments', '/finances', '/references', '/users', '/team',
-    '/registratura', '/stores', '/qodir-ledger', '/daftar', '/control', '/periods'
+    '/registratura', '/stores', '/qodir-ledger', '/daftar', '/control', '/periods', '/app-debts'
   ],
   CFO: [
-    '/periods', '/dds', '/trust', '/stores', '/qodir-ledger', '/daftar', '/balance', '/debtors', '/daily', '/finances', '/finmodel', '/agents', '/references', '/control'
+    '/periods', '/app-debts', '/dds', '/trust', '/stores', '/qodir-ledger', '/daftar', '/balance', '/debtors', '/daily', '/finances', '/finmodel', '/agents', '/references', '/control'
   ],
   COO: [
     '/deals', '/warehouse', '/sales', '/leads', '/debtors', '/agents', '/agents-swot', '/daily', '/trust',
-    '/stores', '/qodir-ledger', '/daftar', '/control'
+    '/stores', '/qodir-ledger', '/daftar', '/control', '/app-debts'
   ],
   CALL_CENTER_HEAD: [
     '/leads', '/hr', '/deals', '/agents', '/agents-swot'
@@ -112,9 +112,9 @@ export const ROLE_PERMISSIONS: Record<string, string[]> = {
     '/hr', '/daily'
   ],
   VIEWER: [
-    '/', '/periods', '/deals', '/finances', '/finmodel', '/agents-swot', '/trust', '/stores', '/qodir-ledger', '/daftar', '/control'
+    '/', '/periods', '/app-debts', '/deals', '/finances', '/finmodel', '/agents-swot', '/trust', '/stores', '/qodir-ledger', '/daftar', '/control'
   ],
-  MANAGER: ['/deals', '/warehouse', '/sales', '/debtors', '/agents', '/daily', '/trust', '/stores', '/qodir-ledger', '/daftar', '/control'],
+  MANAGER: ['/deals', '/warehouse', '/sales', '/debtors', '/agents', '/daily', '/trust', '/stores', '/qodir-ledger', '/daftar', '/control', '/app-debts'],
   CASHIER: ['/dds', '/daily', '/balance', '/bot-payments', '/trust', '/stores', '/qodir-ledger', '/daftar']
 };
 // Vazifalar (Kaizen) — HAMMA rol uchun ochiq (har kim o'z vazifasini ko'radi va taklif yozadi; egasi, 29.11.2026)
@@ -167,6 +167,7 @@ export const MENU: MenuItem[] = [
   { to: '/finances', key: 'finances', icon: PieChart, group: 'finance' },
   { to: '/finmodel', key: 'finmodel', icon: Calculator, group: 'finance' },
   { to: '/bot-payments', key: 'bot_payments', icon: Receipt, group: 'finance' },
+  { to: '/app-debts', key: 'app_debts', icon: Smartphone, group: 'finance' },
   { to: '/periods', key: 'periods', icon: CalendarRange, group: 'finance' },
 
   { to: '/trust', key: 'trust', icon: Handshake, group: 'partners' },

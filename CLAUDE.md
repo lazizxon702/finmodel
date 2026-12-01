@@ -60,6 +60,12 @@ hisob qoldiqlari = boshlang'ich qoldiq + `CASH_START_YMD` ('2026-12-01', `calcul
 `/api/dds/summary` → `cashStart`, `opening`. Davr xulosasi (`period.service.ts`): dekabrdan boshlab oy oxiri qoldig'i shu usulda, noyabr — eski usulda. Klient: DDS sahifasida izoh + "Oy boshidagi qoldiqni kiritish" (`components/dds/CashOpeningModal.tsx`).
 Boshlang'ich qoldiqni EGASI kiritadi (01.12 dagi haqiqiy naqd/karta/hisob-raqam) — taxmin bilan yozilmagan. Testlar 460/460 (`tests/cash.start.integration.test.ts`). `Balance`/`Daily` sahifalaridagi qotirilgan `'2026-11'` ga tegilmagan.
 
+**01.12 tun — ILOVALAR: Payme, Uzum, Birzum, Hamroh, Open (egasi; LOKALDA, jonliga CHIQMAGAN — "chiqar" kutilmoqda; sxema o'zgarishi YO'Q):**
+bu provayderlar orqali chekda TOVAR YO'Q — forma mahsulot bo'limini ko'rsatmaydi, server yuborilgan tovarni ham yozmaydi (`deals.routes.ts` POST `appDeal`), holat `MONEY_RECEIVED` (tovar kutish/ombor/eslatmalarga tushmasin; jadvalda "Tovarsiz (ilova)" — `serializeDeal.noGoods`), ombor ro'yxatidan chiqarilgan.
+Qoida `calculation.service.ts`: `APP_PROVIDERS`, `appProviderOf` (faqat ANIQ nom), `isNoGoodsAppDeal`, `summarizeAppDebts`. Hisobot: Moliya → "Ilovalar qarzdorligi" (`/app-debts`, `pages/AppDebtsPage.tsx`, `GET /api/app-debts?startDate&endDate`, rollar ADMIN/CFO/MANAGER/COO/VIEWER) —
+har ilova ALOHIDA karta (yechilgan limit, tasdiqlangan cheklar; tasdiq kutayotgani alohida), umumiy yig'indi ATAYLAB yo'q. Eski tovarli Payme/Birzum cheklari ham hisobotga kiradi (davr filtri bilan).
+OCHIQ: ilova bizga to'lagan pul (qarzni kamaytirish) hali yo'q — faqat yechilgan limit yig'indisi; Uzum, Hamroh, Open provayderlari va ularning foizi Spravochnikda yo'q (egasi qo'shadi — foizsiz provayderda chek saqlanmaydi); PUT'da provayder ilovaga almashtirilsa eski tovar o'chmaydi. Testlar 464/464.
+
 ## 01.12 — YANGI DIZAYN + MENYU + DAVRLAR (lokal ish tarixi; yuqoridagi band bo'yicha JONLIDA)
 Egasi video (skevomorf dashboard) va TZ hujjati berdi: Claude Docs "Dasturchi uchun TZ — 1-bosqich" (`claude.ai/artifact/TDRvhSt3y5dWNBAZN1PyCJ`, docs connector bilan o'qiladi) —
 4 blok, tartibi: (2) yangi oydan ishlash/davrlar → (1) tuzilma/xodimlar → (4) davomat (Keldim/Ketdim, selfi, ofis IP) → (3) vazifalar (so'rov, kuzatuvchi, shablonlar, avto-vazifalar).

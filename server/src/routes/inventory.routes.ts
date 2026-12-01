@@ -23,7 +23,9 @@ import {
   parseApprovalFilter,
   toDeviceItemsJson,
 } from './deals.routes';
-import { splitItemCosts } from '../services/calculation.service';
+import { APP_PROVIDERS, splitItemCosts } from '../services/calculation.service';
+
+const APP_PROVIDER_WHERE_NAMES = [...APP_PROVIDERS] as string[];
 import { warehouseImeiProblem } from '../services/dealChecks.service';
 import { overrideReasonOf } from './deals.routes';
 
@@ -84,6 +86,8 @@ router.get('/', authenticateToken, async (req: AuthRequest, res: Response) => {
 
     const range = dateRangeWhere(startDate, endDate);
     if (range) and.push({ date: range });
+    // Tovarsiz ilova cheklari (Payme, Uzum, Birzum, Hamroh, Open) omborga tegishli emas
+    and.push({ NOT: { AND: [{ provider: { name: { in: APP_PROVIDER_WHERE_NAMES, mode: 'insensitive' } } }, { OR: [{ productName: null }, { productName: '' }] }] } });
 
     if (status) {
       if (!(Object.values(DealStatus) as string[]).includes(String(status))) {

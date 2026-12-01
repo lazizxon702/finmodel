@@ -1644,3 +1644,43 @@ export function cleanCashOpening(raw: unknown): { value: number } | { error: str
   if (!Number.isFinite(n) || n < 0 || n > 1_000_000_000_000) return { error: "Boshlang'ich qoldiq 0 yoki undan katta son bo'lishi kerak" };
   return { value: Math.round(n * 100) / 100 };
 }
+
+/**
+ * Ilovalar (egasi, 01.12.2026): Payme, Uzum, Birzum, Hamroh, Open orqali urilgan chekda TOVAR YO'Q — mahsulot
+ * kiritilmaydi; yechilgan limit "Ilovalar qarzdorligi" hisobotida har bir ilova bo'yicha ALOHIDA yig'iladi
+ * (ilovalar summasi bir-biriga qo'shilmaydi). Nom faqat aniq mos kelsa (masalan "Uzum Market" — ilova emas).
+ */
+export const APP_PROVIDERS = ['Payme', 'Uzum', 'Birzum', 'Hamroh', 'Open'] as const;
+const APP_PROVIDER_ALIASES: Record<string, string> = {
+  payme: 'Payme', 'пейми': 'Payme', 'payme nasiya': 'Payme',
+  uzum: 'Uzum', 'узум': 'Uzum', 'uzum nasiya': 'Uzum',
+  birzum: 'Birzum', 'бирзум': 'Birzum',
+  hamroh: 'Hamroh', 'хамрох': 'Hamroh', 'ҳамроҳ': 'Hamroh', xamrox: 'Hamroh', hamrox: 'Hamroh',
+  open: 'Open', 'опен': 'Open',
+};
+/** Provayder ilovami — kanonik ilova nomi yoki null */
+export function appProviderOf(providerName?: string | null): string | null {
+  return APP_PROVIDER_ALIASES[normalizeName(providerName)] || null;
+}
+export function isAppProvider(providerName?: string | null): boolean {
+  return appProviderOf(providerName) !== null;
+}
+/** Tovarsiz ilova cheki: provayder ilova VA chekda mahsulot yozilmagan (eski, tovarli ilova cheklari bunga kirmaydi) */
+export function isNoGoodsAppDeal(providerName?: string | null, productName?: string | null): boolean {
+  return isAppProvider(providerName) && !String(productName ?? '').trim();
+}
+
+export interface AppDebtRow { providerName?: string | null; withdrawnLimit: number | string | null }
+/** Ilovalar bo'yicha yechilgan limit — har bir ilova ALOHIDA (5 ta ilova doim chiqadi, cheki bo'lmasa 0) */
+export function summarizeAppDebts(rows: AppDebtRow[]): { app: string; count: number; withdrawnLimit: number }[] {
+  const map = new Map<string, { app: string; count: number; withdrawnLimit: number }>();
+  for (const a of APP_PROVIDERS) map.set(a, { app: a, count: 0, withdrawnLimit: 0 });
+  for (const r of rows) {
+    const app = appProviderOf(r.providerName);
+    if (!app) continue;
+    const g = map.get(app)!;
+    g.count++;
+    g.withdrawnLimit = Math.round((g.withdrawnLimit + (Number(r.withdrawnLimit) || 0)) * 100) / 100;
+  }
+  return [...map.values()];
+}

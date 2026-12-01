@@ -203,6 +203,8 @@ export interface Deal {
   actualPaidAmount?: number | string | null;
   /** "Kutilmoqda"/"Sotib olish kerak" 3 kundan ko'p — qizil */
   isStale?: boolean;
+  /** Tovarsiz ilova cheki (Payme, Uzum, Birzum, Hamroh, Open) */
+  noGoods?: boolean;
   attachmentCount?: number;
 }
 

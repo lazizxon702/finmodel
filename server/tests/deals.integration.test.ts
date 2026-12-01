@@ -673,6 +673,23 @@ describe.skipIf(!LOCAL)('Bitimlar API (lokal baza)', () => {
     for (const id of [ok.data.id, adminOk.data.id]) expect((await api('admin', 'DELETE', `/api/deals/${id}`)).status).toBe(200);
   });
 
+  it("ilova cheki (Hamroh): mahsulotsiz saqlanadi, yuborilgan tovar e'tiborga olinmaydi, omborga tushmaydi", async () => {
+    const app = await ensureByName('provider', 'Hamroh');
+    // tovarsiz — oddiy provayderda rad, ilovada qabul
+    const plain = await api('admin', 'POST', '/api/deals', dealBody({ productName: undefined, overrideReason: undefined }));
+    expect(plain.data.code).toBe('REQUIRED_FIELDS');
+    const r = await api('admin', 'POST', '/api/deals', dealBody({ providerId: app.id, productName: undefined }));
+    expect(r.status).toBe(201);
+    expect(r.data).toMatchObject({ status: 'MONEY_RECEIVED', productName: null, noGoods: true });
+    expect(r.data.items).toEqual([]);
+    // tovar yuborilsa ham yozilmaydi
+    const withItem = await api('admin', 'POST', '/api/deals', dealBody({ providerId: app.id, productName: undefined, items: [{ productName: 'Kir mashina LG' }] }));
+    expect(withItem.status).toBe(201);
+    expect(withItem.data.items).toEqual([]);
+    expect(await prisma.dealItem.count({ where: { dealId: { in: [r.data.id, withItem.data.id] } } })).toBe(0);
+    for (const id of [r.data.id, withItem.data.id]) expect((await api('admin', 'DELETE', `/api/deals/${id}`)).status).toBe(200);
+  });
+
   it("Trust bitimi: tasdiqlangach Trust daftariga DEBT (to'liq limit) tushadi; trustDebtAmount (daromad) 16%, limit o'zgarsa yangilanadi, o'chirilsa yo'qoladi", async () => {
     const r = await api('opA', 'POST', '/api/deals', dealBody({ storeId: trustStore.id, providerId: trustProvider.id, withdrawnLimit: 10_000_000, calculatedAmount: 8_000_000 }));
     expect(r.status).toBe(201);

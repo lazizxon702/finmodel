@@ -312,6 +312,9 @@ export const DealFormModal: React.FC<Props> = ({ deal, prefill, stores, provider
     return list;
   })();
   // Yandex Split (egasi, 23.11.2026): agentlik va operator — "Apple" avtomatik (server ham shunday qo'yadi), agentga ulush yo'q
+  // Ilova cheki (Payme, Uzum, Birzum, Hamroh, Open — egasi, 01.12.2026): mahsulot kiritilmaydi (server ham shunday qiladi)
+  const selectedProviderName = (providers.find((p) => p.id === form.providerId)?.name || '').trim();
+  const appSelected = /^(payme( nasiya)?|пейми|uzum( nasiya)?|узум|birzum|бирзум|hamroh|hamrox|xamrox|хамрох|ҳамроҳ|open|опен)$/i.test(selectedProviderName);
   const yandexSelected = /^(yandex( split)?|yandeks split|яндекс сплит)$/i.test((providers.find((p) => p.id === form.providerId)?.name || '').trim());
   useEffect(() => {
     if (!yandexSelected) return;
@@ -367,10 +370,10 @@ export const DealFormModal: React.FC<Props> = ({ deal, prefill, stores, provider
     if (!form.storeId || !form.providerId) return setError(t('dealsPage.err_store_provider'));
     if (!(form.withdrawnLimit > 0)) return setError(t('dealsPage.err_withdrawn'));
 
-    const filled = rows.filter(isItemRowFilled);
+    const filled = appSelected ? [] : rows.filter(isItemRowFilled);
     // Mahsulotsiz kelgan eski bitimni (masalan Sheets'dan) mijoz ma'lumotini tuzatish uchun saqlash mumkin
     const hadNoItems = isEdit && dealItems(deal!).length === 0;
-    if (!filled.length && !hadNoItems) return setError(t('dealsPage.err_no_product'));
+    if (!filled.length && !hadNoItems && !appSelected) return setError(t('dealsPage.err_no_product'));
     if (filled.some((r) => !r.productName.trim())) return setError(t('dealsPage.err_product_name'));
 
     if (statusChanged && !form.statusChangeReason.trim()) return setError(t('dealsPage.err_status_reason'));
@@ -800,12 +803,18 @@ export const DealFormModal: React.FC<Props> = ({ deal, prefill, stores, provider
         </section>
 
         {/* Mahsulotlar */}
-        <section className="rounded-card border border-line bg-surface-2/40 p-3">
-          <DealItemsEditor rows={rows} onChange={setRows} />
-        </section>
+        {appSelected ? (
+          <p className="rounded-card border border-line bg-surface-2/40 p-3 text-sm text-fg-secondary">
+            {t('dealsPage.app_no_goods', { app: selectedProviderName })}
+          </p>
+        ) : (
+          <section className="rounded-card border border-line bg-surface-2/40 p-3">
+            <DealItemsEditor rows={rows} onChange={setRows} />
+          </section>
+        )}
 
         {/* Holat */}
-        {!canPickStatus ? (
+        {appSelected ? null : !canPickStatus ? (
           <p className="text-sm text-fg-muted">{t('dealsPage.goods_status_auto', { status: t('dealStatus.PENDING') })}</p>
         ) : (
         <div className="grid gap-3 sm:grid-cols-2">

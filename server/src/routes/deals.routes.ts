@@ -20,6 +20,8 @@ import {
   normalizeContractNumber,
   DEAL_ATTACHMENT_KINDS,
   isStaleDeal,
+  isAppProvider,
+  isNoGoodsAppDeal,
   isNoAgentProvider,
   YANDEX_AGENCY_NAME,
   normalizeUzPhone,
@@ -518,6 +520,8 @@ export function serializeDeal(deal: any) {
     dateTimeLabel: dealDateTimeLabel(deal),
     // "Kutilmoqda"/"Sotib olish kerak" 3 kundan ko'p — jadvalda qizil (egasi, 23.11.2026)
     isStale: isStaleDeal(deal.status, deal.date),
+    // Tovarsiz ilova cheki (Payme, Uzum, Birzum, Hamroh, Open) — jadvalda tovar va ombor holati ko'rsatilmaydi
+    noGoods: isNoGoodsAppDeal(deal.provider?.name, deal.productName),
     attachmentCount: deal._count?.attachments ?? undefined,
     ...(ddsTransactions !== undefined
       ? {
@@ -1625,7 +1629,7 @@ router.post('/', authenticateToken, denyViewer, async (req: AuthRequest, res: Re
 
     // Omborga qabul qilish uchun: NEED_TO_BUY aniq berilmagan bo'lsa PENDING (Kutilmoqda)
     // Admin'dan boshqa rollarda tovar holati tanlanmaydi — har doim "Kutilmoqda" (egasi, 20.11.2026)
-    const initialStatus = user.role === Role.ADMIN ? parseDealStatus(body.status) || DealStatus.PENDING : DealStatus.PENDING;
+    let initialStatus = user.role === Role.ADMIN ? parseDealStatus(body.status) || DealStatus.PENDING : DealStatus.PENDING;
 
     // AGENT (yoki agent jamoasidagi OPERATOR) agentlikni bermasa — o'z agentligi qo'yiladi
     let agencyId: string | null = body.agencyId ? String(body.agencyId) : null;
@@ -1641,6 +1645,10 @@ router.post('/', authenticateToken, denyViewer, async (req: AuthRequest, res: Re
     let agentId: string | null = body.agentId ? String(body.agentId) : null;
     let agencyName: string | null = null;
     const yandex = isNoAgentProvider(provider.name);
+    // Ilova cheki (Payme, Uzum, Birzum, Hamroh, Open — egasi, 01.12.2026): tovar yo'q, omborga kirmaydi.
+    // Holat "Pul tushdi" guruhida turadi (tovar kutish ro'yxatlari, eslatmalar va omborga tushmasin).
+    const appDeal = isAppProvider(provider.name);
+    if (appDeal) initialStatus = DealStatus.MONEY_RECEIVED;
     if (user.role === Role.REGISTRATURA && !yandex) {
       const picked = body.agencyId ? await prisma.agency.findUnique({ where: { id: String(body.agencyId) }, select: { id: true, name: true } }) : null;
       if (!picked) return res.status(400).json({ error: 'Agent tanlanishi shart' });
@@ -1694,7 +1702,9 @@ router.post('/', authenticateToken, denyViewer, async (req: AuthRequest, res: Re
       registratorName = reg.fullName;
     }
 
-    const products = buildDealProducts(pickItemsInput(body), body);
+    const products = appDeal
+      ? { items: [] as ReturnType<typeof buildDealProducts>['items'], productName: null, quantity: 1, imeiBarcode: null, imei2: null, color: null, storageGb: null }
+      : buildDealProducts(pickItemsInput(body), body);
 
     // Majburiy maydonlar (egasi, 23.11.2026): mijoz F.I.Sh., telefon +998 XX XXX XX XX, shartnoma raqami, tovar.
     // Admin sabab bilan o'tkazishi mumkin (sabab tarixga yoziladi).
@@ -1706,7 +1716,7 @@ router.post('/', authenticateToken, denyViewer, async (req: AuthRequest, res: Re
       customerName: body.customerName,
       phone1,
       contractNumber,
-      hasProduct: products.items.length > 0 && Boolean(products.productName),
+      hasProduct: appDeal || (products.items.length > 0 && Boolean(products.productName)),
     });
     if (missing) {
       const reason = overrideReasonOf(user.role, body);
@@ -1829,7 +1839,7 @@ router.post('/', authenticateToken, denyViewer, async (req: AuthRequest, res: Re
             deviceItems: products.items.length ? toDeviceItemsJson(products.items) : Prisma.DbNull,
             statusChangeReason:
               strOrNull(body.statusChangeReason) ||
-              (initialStatus === DealStatus.PENDING ? 'Omborga qabul qilish kutilmoqda' : null),
+              (appDeal ? "Ilova orqali — tovar yo'q" : initialStatus === DealStatus.PENDING ? 'Omborga qabul qilish kutilmoqda' : null),
             debtDueDate: body.debtDueDate ? new Date(body.debtDueDate) : null,
             status: calcResult.status,
             agencyId,

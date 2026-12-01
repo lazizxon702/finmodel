@@ -310,7 +310,7 @@ export const DealsTable: React.FC<Props> = ({ deals, loading, totals, role, filt
                   )}
                   <Td className="max-w-[8.5rem]">
                     <div className="flex flex-wrap items-center gap-1">
-                      <DealStatusBadge status={d.status} />
+                      {d.noGoods ? <Badge tone="neutral" size="sm">{t('dealsPage.no_goods_badge')}</Badge> : <DealStatusBadge status={d.status} />}
                       <ApprovalBadge status={status} />
                       {!hideFinance && <ExpenseMark deal={d} />}
                     </div>
@@ -368,7 +368,7 @@ export const DealsTable: React.FC<Props> = ({ deals, loading, totals, role, filt
                   </div>
                   <div className="flex shrink-0 flex-col items-end gap-1">
                     <ApprovalBadge status={status} />
-                    <DealStatusBadge status={d.status} />
+                    {d.noGoods ? <Badge tone="neutral" size="sm">{t('dealsPage.no_goods_badge')}</Badge> : <DealStatusBadge status={d.status} />}
                   </div>
                 </div>
 
