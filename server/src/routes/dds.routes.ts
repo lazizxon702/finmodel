@@ -20,6 +20,9 @@ import {
   createDds,
   deleteDds,
   getAccountBalances,
+  getStoredAccountBalances,
+  getCashOpening,
+  saveCashOpening,
   getTrustLedger,
   isQodirPaymentCategory,
   isStoreIncomeCategory,
@@ -27,6 +30,7 @@ import {
   listPendingCheckExpenses,
   rebuildAccountBalances,
 } from '../services/ledger.service';
+import { CASH_START_YMD, cleanCashOpening } from '../services/calculation.service';
 
 /**
  * DDS (pul harakati) routelari. Yozish/o'chirish FAQAT ledger servis orqali:
@@ -307,13 +311,15 @@ router.get('/summary', authenticateToken, denyScopedRoles, async (req: AuthReque
       where.dateTime = { ...(range.start ? { gte: range.start } : {}), ...(range.end ? { lte: range.end } : {}) };
     }
 
-    const [periodTx, allGrouped, balances] = await Promise.all([
+    const [periodTx, allGrouped, balances, stored, opening] = await Promise.all([
       prisma.ddsTransaction.findMany({
         where,
         select: { type: true, account: true, expenseType: true, categoryName: true, amount: true, source: true },
       }),
       prisma.ddsTransaction.groupBy({ by: ['account', 'type'], _sum: { amount: true } }),
       getAccountBalances(),
+      getStoredAccountBalances(),
+      getCashOpening(),
     ]);
 
     let totalIncome = 0;
@@ -361,7 +367,7 @@ router.get('/summary', authenticateToken, denyScopedRoles, async (req: AuthReque
 
     const balanceDrift: Record<string, number> = {};
     for (const a of [...ACCOUNTS, 'total']) {
-      balanceDrift[a] = Math.round(((computedBalances[a] || 0) - (Number((balances as any)[a]) || 0)) * 100) / 100;
+      balanceDrift[a] = Math.round(((computedBalances[a] || 0) - (Number((stored as any)[a]) || 0)) * 100) / 100;
     }
     const balancesInSync = Object.values(balanceDrift).every((d) => Math.abs(d) < 0.01);
     if (!balancesInSync) {
@@ -403,6 +409,9 @@ router.get('/summary', authenticateToken, denyScopedRoles, async (req: AuthReque
       settlementBalance: (balances as any).SETTLEMENT_ACCOUNT,
       totalLiquidity: balances.total,
       balances,
+      // Kassa shu sanadan hisoblanadi (eski oy qo'shilmaydi) va shu sanadagi boshlang'ich qoldiqlar
+      cashStart: CASH_START_YMD,
+      opening,
       // Nazorat: DDS yozuvlaridan qayta hisoblangan qoldiq va saqlangan qoldiq orasidagi farq
       computedBalances,
       balanceDrift,
@@ -510,6 +519,25 @@ router.post('/', authenticateToken, requireRoles(WRITE_ROLES), async (req: AuthR
     });
   } catch (error: any) {
     return sendError(res, error, 'Tranzaksiyani saqlashda kutilmagan xatolik yuz berdi');
+  }
+});
+
+// PUT /api/dds/opening — kassa boshlang'ich qoldig'i (ADMIN/CFO, sabab bilan; jurnalga yoziladi)
+router.put('/opening', authenticateToken, requireRoles([Role.ADMIN, Role.CFO]), async (req: AuthRequest, res: Response) => {
+  try {
+    const reason = String(req.body?.reason ?? '').trim();
+    if (reason.length < 5) return res.status(400).json({ error: 'Sabab yozilishi shart (kamida 5 belgi)' });
+    const values: Record<string, number> = {};
+    for (const a of ACCOUNTS) {
+      if (req.body?.[a] === undefined) continue;
+      const c = cleanCashOpening(req.body[a]);
+      if ('error' in c) return res.status(400).json({ error: c.error });
+      values[a] = c.value;
+    }
+    const opening = await saveCashOpening(values, req.user!.id, reason);
+    return res.json({ opening, balances: await getAccountBalances() });
+  } catch (error: any) {
+    return sendError(res, error, "Boshlang'ich qoldiqni saqlashda xatolik");
   }
 });
 

@@ -19,6 +19,7 @@ import {
   type PeriodStatusName,
 } from './calculation.service';
 import { LedgerError } from './ledgerError';
+import { cashStartDate, getCashOpening } from './ledger.service';
 
 type Db = Prisma.TransactionClient | typeof prisma;
 
@@ -102,10 +103,15 @@ export async function listPeriods() {
 export async function periodSummary(ym: string) {
   const { start, end } = monthRangeOf(ym);
   const inMonth = { gte: start, lte: end };
+  // Kassa yangi oydan (01.12.2026): boshlanish oyidan boshlab qoldiq = boshlang'ich + shu sanadan beri;
+  // undan oldingi oylar eski usulda (boshidan beri) ko'rsatiladi
+  const cashStart = cashStartDate();
+  const cashFrom = cashStart && end >= cashStart ? cashStart : null;
+  const cashOpening = cashFrom ? await getCashOpening() : {};
   const [status, flows, upToEnd, deals, lateDds, lateDeals, storeRows, stores, trustRows] = await Promise.all([
     getPeriodStatus(ym),
     prisma.ddsTransaction.groupBy({ by: ['type'], where: { dateTime: inMonth }, _sum: { amount: true }, _count: { _all: true } }),
-    prisma.ddsTransaction.groupBy({ by: ['account', 'type'], where: { dateTime: { lte: end } }, _sum: { amount: true } }),
+    prisma.ddsTransaction.groupBy({ by: ['account', 'type'], where: { dateTime: cashFrom ? { gte: cashFrom, lte: end } : { lte: end } }, _sum: { amount: true } }),
     prisma.deal.aggregate({
       where: { date: inMonth, approvalStatus: 'APPROVED' },
       _count: { _all: true },
@@ -131,7 +137,7 @@ export async function periodSummary(ym: string) {
   const agentPaid = expenseCats.filter((c) => isAgentPayoutCategory(c.categoryName)).reduce((sum, c) => sum + (Number(c._sum.amount) || 0), 0);
 
   const sumOf = (type: TransactionType) => r2(Number(flows.find((f) => f.type === type)?._sum.amount) || 0);
-  const balances: Record<string, number> = { CASH: 0, BANK_CARD: 0, SETTLEMENT_ACCOUNT: 0 };
+  const balances: Record<string, number> = { CASH: 0, BANK_CARD: 0, SETTLEMENT_ACCOUNT: 0, ...cashOpening };
   for (const g of upToEnd) {
     const v = Number(g._sum.amount) || 0;
     balances[g.account] = r2((balances[g.account] || 0) + (g.type === 'INCOME' ? v : -v));

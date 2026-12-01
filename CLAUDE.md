@@ -53,6 +53,13 @@ Klient `PhoneSelector.tsx` (xuddi shu so'zlar ro'yxati). Bu 29.11 dagi "erkin no
 (katalog modeli, "Telefon" turi, nomi telefonga o'xshash yoki nomi BO'SH tovar); `dealChecks.service.ts` `warehouseImeiProblem` shuni ishlatadi (inventory `/status`, deals POST/PUT). Yozilgan IMEI baribir tekshiriladi.
 `looksLikePhone`: nomda telefon bo'lmagan tur so'zi bo'lsa ("Samsung muzlatgich") telefon emas. Skaner bilan qabul (`/receive`) hamon IMEI so'raydi. Bu 23.11 dagi "IMEI'siz tovar — admin sabab bilan" qoidasini ALMASHTIRADI. Testlar 457/457.
 
+**01.12 tun — KASSA YANGI OYDAN (egasi: "pul harakati yangi oydan, eski oy bilan aralashmasin"; LOKALDA, jonliga CHIQMAGAN — "chiqar" kutilmoqda; bazaga sxema o'zgarishi YO'Q):**
+hisob qoldiqlari = boshlang'ich qoldiq + `CASH_START_YMD` ('2026-12-01', `calculation.service.ts`) dan keyingi DDS yozuvlari; eski oy yozuvlari o'chirilmaydi, faqat joriy kassaga qo'shilmaydi.
+`ledger.service.ts`: `getAccountBalances` (yangi hisob — DDS, Trust, sotuv, P&L/Balans, AI hammasi shundan oladi), `getStoredAccountBalances` (AccountBalance jadvali — boshidan beri, faqat moslik tekshiruvi uchun),
+`cashStartDate` (avtotestda o'chiq, `CASH_START=on` bilan yoqiladi), `getCashOpening`/`saveCashOpening` (AppSetting `cash_opening.<hisob>`, standart 0; jurnal `CashOpening`). API `PUT /api/dds/opening` (ADMIN/CFO, sabab ≥5 belgi);
+`/api/dds/summary` → `cashStart`, `opening`. Davr xulosasi (`period.service.ts`): dekabrdan boshlab oy oxiri qoldig'i shu usulda, noyabr — eski usulda. Klient: DDS sahifasida izoh + "Oy boshidagi qoldiqni kiritish" (`components/dds/CashOpeningModal.tsx`).
+Boshlang'ich qoldiqni EGASI kiritadi (01.12 dagi haqiqiy naqd/karta/hisob-raqam) — taxmin bilan yozilmagan. Testlar 460/460 (`tests/cash.start.integration.test.ts`). `Balance`/`Daily` sahifalaridagi qotirilgan `'2026-11'` ga tegilmagan.
+
 ## 01.12 — YANGI DIZAYN + MENYU + DAVRLAR (lokal ish tarixi; yuqoridagi band bo'yicha JONLIDA)
 Egasi video (skevomorf dashboard) va TZ hujjati berdi: Claude Docs "Dasturchi uchun TZ — 1-bosqich" (`claude.ai/artifact/TDRvhSt3y5dWNBAZN1PyCJ`, docs connector bilan o'qiladi) —
 4 blok, tartibi: (2) yangi oydan ishlash/davrlar → (1) tuzilma/xodimlar → (4) davomat (Keldim/Ketdim, selfi, ofis IP) → (3) vazifalar (so'rov, kuzatuvchi, shablonlar, avto-vazifalar).

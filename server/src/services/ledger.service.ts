@@ -33,6 +33,7 @@ import {
   summarizeTrustLedger,
 } from './calculation.service';
 import { notifyDealDecision } from './notification.service';
+import { CASH_START_YMD, cashOpeningKey } from './calculation.service';
 
 /**
  * Pul harakati yadrosi. DDS yozuvi, hisob qoldig'i va Trust daftari HAR DOIM shu yerdan,
@@ -304,12 +305,68 @@ export async function rebuildAccountBalances() {
   });
 }
 
-export async function getAccountBalances() {
+/** Saqlangan (boshidan beri yig'ilgan) qoldiq — faqat DDS yozuvlari bilan moslikni tekshirish uchun */
+export async function getStoredAccountBalances() {
   const rows = await prisma.accountBalance.findMany();
   const out: Record<string, number> = {};
   for (const a of ACCOUNTS) out[a] = 0;
   for (const r of rows) out[r.account] = Number(r.balance);
   return { ...out, total: Object.values(out).reduce((s, v) => s + v, 0) };
+}
+
+/** Kassa hisobi boshlanadigan sana. Avtotestda (2001-yil sanalari bilan yozadi) — boshidan, CASH_START=on bo'lmasa */
+export function cashStartDate(): Date | null {
+  if (process.env.VITEST && process.env.CASH_START !== 'on') return null;
+  return new Date(`${CASH_START_YMD}T00:00:00+05:00`);
+}
+
+/** Kassa boshlanish sanasidagi boshlang'ich qoldiqlar (AppSetting "cash_opening.<hisob>"; yo'q bo'lsa 0) */
+export async function getCashOpening(): Promise<Record<string, number>> {
+  const out: Record<string, number> = {};
+  for (const a of ACCOUNTS) out[a] = 0;
+  if (!cashStartDate()) return out;
+  const rows = await prisma.appSetting.findMany({ where: { key: { in: ACCOUNTS.map(cashOpeningKey) } } });
+  for (const r of rows) {
+    const a = r.key.slice('cash_opening.'.length);
+    out[a] = Number(r.value) || 0;
+  }
+  return out;
+}
+
+/** Boshlang'ich qoldiqni saqlaydi (sabab bilan, jurnalga yoziladi) */
+export async function saveCashOpening(values: Record<string, number>, userId: string, reason: string) {
+  const before = await getCashOpening();
+  for (const a of ACCOUNTS) {
+    if (values[a] === undefined) continue;
+    const key = cashOpeningKey(a);
+    await prisma.appSetting.upsert({
+      where: { key },
+      create: { key, value: String(values[a]), description: `Kassa boshlang'ich qoldig'i (${CASH_START_YMD}) — ${a}` },
+      update: { value: String(values[a]) },
+    });
+  }
+  const after = await getCashOpening();
+  await prisma.auditLog.create({
+    data: { userId, entity: 'CashOpening', entityId: CASH_START_YMD, action: 'UPDATE', oldValues: before, newValues: { ...after, reason } },
+  });
+  emitRealtime('dds:updated', { opening: true });
+  return after;
+}
+
+/**
+ * Joriy hisob qoldiqlari (egasi, 01.12.2026 — kassa yangi oydan): boshlang'ich qoldiq + CASH_START_YMD dan keyingi
+ * DDS yozuvlari. Eski oy yozuvlari qo'shilmaydi.
+ */
+export async function getAccountBalances() {
+  const start = cashStartDate();
+  if (!start) return getStoredAccountBalances();
+  const [opening, grouped] = await Promise.all([
+    getCashOpening(),
+    prisma.ddsTransaction.groupBy({ by: ['account', 'type'], where: { dateTime: { gte: start } }, _sum: { amount: true } }),
+  ]);
+  const out: Record<string, number> = { ...opening };
+  for (const g of grouped) out[g.account] = Math.round(((out[g.account] || 0) + balanceDelta(g.type, Number(g._sum.amount) || 0)) * 100) / 100;
+  return { ...out, total: Math.round(Object.values(out).reduce((s, v) => s + v, 0) * 100) / 100 };
 }
 
 /**

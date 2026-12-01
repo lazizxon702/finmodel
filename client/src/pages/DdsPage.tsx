@@ -52,6 +52,7 @@ import {
 import { apiErrorMessage, periodLabel, rangeParams } from '../components/dashboard/period';
 import { CheckTransferModal, type CheckTransferResult } from '../components/dds/CheckTransferModal';
 import { DdsFormModal } from '../components/dds/DdsFormModal';
+import { CashOpeningModal } from '../components/dds/CashOpeningModal';
 import {
   DDS_ACCOUNTS,
   DDS_CHECK_TRANSFER_ROLES,
@@ -116,6 +117,8 @@ export const DdsPage: React.FC = () => {
   // Modallar
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [checkTransferOpen, setCheckTransferOpen] = useState(false);
+  const [openingOpen, setOpeningOpen] = useState(false);
+  const canSetOpening = role === 'ADMIN' || role === 'CFO';
   const [syncingDds, setSyncingDds] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<DdsTransaction | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -414,6 +417,24 @@ export const DdsPage: React.FC = () => {
             className="border-line-strong"
           />
         </div>
+        {/* Kassa yangi oydan: qoldiq = oy boshidagi qoldiq + shu sanadan keyingi yozuvlar (eski oy qo'shilmaydi) */}
+        {summary?.cashStart && (
+          <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fg-muted">
+            <span>
+              {t('ddsPage.opening_note', {
+                date: String(summary.cashStart).split('-').reverse().join('.'),
+                amount: formatMoney(
+                  (summary.opening?.CASH || 0) + (summary.opening?.BANK_CARD || 0) + (summary.opening?.SETTLEMENT_ACCOUNT || 0)
+                ),
+              })}
+            </span>
+            {canSetOpening && (
+              <button type="button" onClick={() => setOpeningOpen(true)} className="font-semibold text-accent hover:underline">
+                {t('ddsPage.opening_edit')}
+              </button>
+            )}
+          </p>
+        )}
         {summary && summary.balancesInSync === false && (
           <p className="flex items-start gap-2 rounded-control bg-warning-soft px-3 py-2 text-xs text-warning">
             <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
@@ -659,6 +680,20 @@ export const DdsPage: React.FC = () => {
 
       {canTransferChecks && (
         <CheckTransferModal open={checkTransferOpen} onClose={() => setCheckTransferOpen(false)} onApplied={handleChecksApplied} />
+      )}
+
+      {summary?.cashStart && (
+        <CashOpeningModal
+          open={openingOpen}
+          onClose={() => setOpeningOpen(false)}
+          cashStart={summary.cashStart}
+          opening={summary.opening || null}
+          onSaved={(r) => {
+            setBalances(r.balances);
+            setSummary((s: any) => (s ? { ...s, opening: r.opening, balances: r.balances } : s));
+            setNotice({ tone: 'success', text: t('ddsPage.opening_saved') });
+          }}
+        />
       )}
 
       {/* O'chirishni tasdiqlash */}

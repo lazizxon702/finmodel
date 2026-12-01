@@ -1630,3 +1630,17 @@ export const AGENT_PAYOUT_CATEGORY = "Agentlarga to'lov";
 export function isAgentPayoutCategory(categoryName: string | null | undefined): boolean {
   return /agent|агент/i.test(String(categoryName || ''));
 }
+
+/**
+ * Kassa yangi oydan (egasi, 01.12.2026: "pul harakati yangi oydan, eski oy bilan aralashmasin").
+ * Hisob qoldig'i = shu sanadagi boshlang'ich qoldiq (admin kiritadi, standart 0) + shu sanadan keyingi DDS yozuvlari.
+ * Undan oldingi yozuvlar o'chirilmaydi — faqat o'z oyida ko'rinadi, joriy kassaga qo'shilmaydi.
+ */
+export const CASH_START_YMD = '2026-12-01';
+export const cashOpeningKey = (account: string) => `cash_opening.${account}`;
+/** Boshlang'ich qoldiq qiymati: 0 yoki undan katta son */
+export function cleanCashOpening(raw: unknown): { value: number } | { error: string } {
+  const n = Number(String(raw ?? '').replace(/\s/g, '').replace(',', '.') || 0);
+  if (!Number.isFinite(n) || n < 0 || n > 1_000_000_000_000) return { error: "Boshlang'ich qoldiq 0 yoki undan katta son bo'lishi kerak" };
+  return { value: Math.round(n * 100) / 100 };
+}
