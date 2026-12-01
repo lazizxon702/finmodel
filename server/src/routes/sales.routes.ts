@@ -56,10 +56,17 @@ const LEGACY_INCLUDE = {
 type SaleFull = Prisma.SaleGetPayload<{ include: typeof SALE_INCLUDE }>;
 type LegacyDeal = Prisma.DealGetPayload<{ include: typeof LEGACY_INCLUDE }>;
 
+/** Davr tekshiruvi uchun: kim va qaysi sabab bilan yozmoqda (o'tgan oyga to'lov) */
+function periodActor(req: AuthRequest) {
+  const v = req.body?.periodReason;
+  return { role: req.user?.role, reason: typeof v === 'string' && v.trim() ? v.trim().slice(0, 500) : null };
+}
+
 function sendError(res: Response, error: any, fallback: string) {
   if (error instanceof SaleError) return res.status(error.status).json({ error: error.message, ...error.extra });
   if (error instanceof HttpError || error instanceof LedgerError) {
-    return res.status(error.status).json({ error: error.message });
+    const code = error instanceof LedgerError ? error.code : undefined;
+    return res.status(error.status).json({ error: error.message, ...(code ? { code } : {}) });
   }
   console.error(fallback + ':', error);
   return res.status(500).json({ error: fallback });
@@ -492,6 +499,7 @@ router.post('/:id/payments', authenticateToken, requireRoles(PAYMENT_ROLES), asy
       date,
       note,
       userId: req.user?.id,
+      actor: periodActor(req),
     });
 
     emitRealtime('deals:updated', { action: 'debt-payment', saleId: id });
@@ -522,7 +530,7 @@ router.post('/buyers/:buyerId/payment', authenticateToken, requireRoles(PAYMENT_
     if (amount <= 0) throw new HttpError(400, "To'lov summasi 0 dan katta bo'lishi shart!");
     const account = parseAccountStrict(body.accountType ?? 'CASH');
     const date = isBlank(body.date) ? null : parseEventDate(body.date, "To'lov sanasi");
-    const result = await payBuyerDebt(req.params.buyerId, { amount, account, date, note: parseNote(body.note), userId: req.user?.id });
+    const result = await payBuyerDebt(req.params.buyerId, { amount, account, date, note: parseNote(body.note), userId: req.user?.id, actor: periodActor(req) });
     emitRealtime('deals:updated', { action: 'debt-payment' });
     emitRealtime('dds:updated', {});
     return res.json({ ...result, balances: await getAccountBalances() });
@@ -543,7 +551,7 @@ router.post('/:id/return', authenticateToken, requireRoles(SALE_ROLES), async (r
     }
     const dealIds: string[] | undefined = Array.isArray(raw) ? raw.map((x: string) => x.trim()) : undefined;
 
-    const result = await returnSale(id, dealIds, req.user?.id);
+    const result = await returnSale(id, dealIds, req.user?.id, periodActor(req));
 
     emitRealtime('deals:updated', { action: 'sale-cancelled', saleId: id });
     // To'liq qaytarishda DDS kirimlari o'chiriladi, qisman qaytarishda pul qaytarilgan bo'lishi mumkin

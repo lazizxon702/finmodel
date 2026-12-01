@@ -1,6 +1,7 @@
 import { Router, Response } from 'express';
 import { AccountType, ApprovalStatus, DdsSource, DealStatus, PaymentStatus, Prisma, Role } from '@prisma/client';
 import { prisma } from '../lib/prisma';
+import { assertPeriodWritable } from '../services/period.service';
 import { AuthRequest, authenticateToken, requireRoles } from '../middleware/auth.middleware';
 import { requireAdminConfirm } from '../lib/security';
 import { emitRealtime } from '../lib/realtime';
@@ -700,6 +701,12 @@ function parseDealStatus(value: unknown): DealStatus | undefined {
   return s as DealStatus;
 }
 
+/** So'rovdagi davr sababi (o'tgan oyga yozish/o'zgartirish): periodReason, bo'lmasa overrideReason/editReason */
+function periodReasonOf(body: Record<string, unknown>): string | null {
+  const v = body.periodReason ?? body.overrideReason ?? body.editReason ?? body.reason;
+  return typeof v === 'string' && v.trim() ? v.trim().slice(0, 500) : null;
+}
+
 function isPrismaCode(error: unknown, code: string): boolean {
   return error instanceof Prisma.PrismaClientKnownRequestError && error.code === code;
 }
@@ -707,7 +714,9 @@ function isPrismaCode(error: unknown, code: string): boolean {
 /** Xatoni tushunarli javobga aylantiradi (Prisma ichki matni va fayl yo'llari klientga chiqmaydi) */
 function sendError(res: Response, error: any, fallback: string) {
   if (error instanceof HttpError || error instanceof LedgerError) {
-    return res.status(error.status).json({ error: error.message });
+    const code = error instanceof LedgerError ? error.code : undefined;
+    // PERIOD_REASON — klient sabab so'rab qayta yuboradi (overridable)
+    return res.status(error.status).json({ error: error.message, ...(code ? { code, overridable: code === 'PERIOD_REASON' } : {}) });
   }
   if (isPrismaCode(error, 'P2003')) {
     return res.status(400).json({ error: "Bog'liq yozuv topilmadi (foydalanuvchi, agentlik, agent yoki xaridor noto'g'ri)" });
@@ -1605,6 +1614,8 @@ router.post('/', authenticateToken, denyViewer, async (req: AuthRequest, res: Re
     const isApproved = approvalStatus === 'APPROVED';
     const now = new Date();
     const date = resolveDealDateForCreate(body.date, now);
+    // Davr: o'tgan ("Tekshiruvda") oyga chek faqat moliyachi/admin sabab bilan kiritadi; yopilgan oyga — hech kim
+    const period = await assertPeriodWritable(date, { role: user.role, reason: periodReasonOf(body) }, prisma, now);
 
     const customerLimit = toAmount(body.customerLimit, 'Mijoz limiti');
     const withdrawnLimit = toAmount(body.withdrawnLimit, 'Yechilgan limit');
@@ -1783,6 +1794,8 @@ router.post('/', authenticateToken, denyViewer, async (req: AuthRequest, res: Re
           data: {
             dealNumber,
             date,
+            isLate: period.isLate,
+            lateReason: period.lateReason,
             // Registratura: sotuvchi — har doim xodimning o'zi (formadagi standart qiymat emas)
             // Sotuvchi matni: registrator bo'lsa — uning ismi; admin qo'lda yozishi mumkin; boshqa rollarda — kiritgan odam
             sellerName: registratorName || (user.role === Role.ADMIN ? strOrNull(body.sellerName) || user.fullName : user.fullName),
@@ -1953,6 +1966,23 @@ router.put('/:id', authenticateToken, denyViewer, async (req: AuthRequest, res: 
     const receivedFromBuyer = amountOr('receivedFromBuyer', 'Xaridordan olingan summa', existing.receivedFromBuyer);
 
     const date = resolveDealDateForUpdate(body.date, existing.date);
+
+    // Davr: chekning OYGA tegishli maydonlari (sana, summalar, do'kon, provayder, agent) o'zgarsa — chek oyi
+    // ochiq bo'lishi kerak ("Tekshiruvda" — moliyachi/admin sabab bilan). Tovar kelishi, holat, sotuv kabi
+    // keyingi voqealar o'z sanasi bilan joriy oyga tushadi — ular cheklanmaydi (TZ 2.5).
+    const periodBound =
+      date.getTime() !== existing.date.getTime() ||
+      storeId !== existing.storeId ||
+      providerId !== existing.providerId ||
+      ['customerLimit', 'withdrawnLimit', 'calculatedAmount', 'purchaseDiscountPct', 'agentPercent'].some(
+        (k) => given(k) && Number(body[k]) !== Number((existing as Record<string, unknown>)[k])
+      ) ||
+      ['agencyId', 'agentId'].some((k) => given(k) && (body[k] || null) !== ((existing as Record<string, unknown>)[k] || null));
+    if (periodBound) {
+      const actor = { role: user.role, reason: periodReasonOf(body) || editReason };
+      await assertPeriodWritable(existing.date, actor);
+      if (date.getTime() !== existing.date.getTime()) await assertPeriodWritable(date, actor);
+    }
 
     // Mahsulotlar: ro'yxat berilsa to'liq almashtiriladi; berilmasa va bitim ko'pi bilan bitta mahsulotli
     // bo'lsa — eski yagona maydonlardan qayta yig'iladi; ko'p mahsulotli bitimda eski maydonlar tegilmaydi.
@@ -2450,6 +2480,11 @@ router.delete('/:id', authenticateToken, denyViewer, async (req: AuthRequest, re
     if (denial) return res.status(403).json({ error: denial });
     // Sotuvga kirgan bitim o'chirilmaydi — avval sotuv Sotuvlar bo'limida qaytariladi
     await assertDealNotInSale(existing.saleId);
+    // Davr: yopilgan oy cheki o'chirilmaydi; "Tekshiruvda" oyniki — faqat moliyachi/admin sabab bilan
+    await assertPeriodWritable(existing.date, {
+      role: user.role,
+      reason: periodReasonOf({ ...(req.query as Record<string, unknown>), ...(req.body || {}) }),
+    });
 
     const hadTrustEntry = await prisma.trustLedgerEntry.count({ where: { dealId: id } });
     // Mahsulotlar va Trust qarzi yozuvi kaskad bilan o'chadi; yozilgan DDS chiqimi (to'langan pul) saqlanib qoladi.

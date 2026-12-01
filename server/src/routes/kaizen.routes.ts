@@ -1,13 +1,17 @@
 /**
- * Vazifalar va Kaizen takliflari (egasi, 29.11.2026).
- *   GET    /api/kaizen/people                       — vazifa berish uchun xodimlar (rahbarlar)
- *   GET    /api/kaizen/tasks?scope=mine|given|all    — vazifalar (rahbar hammasini, xodim o'ziga tegishlisini ko'radi)
- *   POST   /api/kaizen/tasks                         — yangi vazifa (rahbar — istalgan xodimga; xodim — faqat o'ziga)
- *   PUT    /api/kaizen/tasks/:id                     — tahrir (vazifa bergan odam yoki admin)
- *   POST   /api/kaizen/tasks/:id/:action             — start | submit | approve | return | cancel | reopen
+ * Vazifalar va Kaizen takliflari (egasi, 29.11.2026; TZ 1-bosqich 3-bo'lim — 01.12.2026).
+ *   GET    /api/kaizen/people                        — xodimlar (har biriga `canAssign`: vazifa bera olamanmi, yo'qsa — So'rov)
+ *   GET    /api/kaizen/links                         — bog'lash uchun hamkorlar (do'konlar) va xodimlar
+ *   GET    /api/kaizen/tasks?scope=mine|given|all    — ko'rinadigan vazifalar (ijrochi, beruvchi, kuzatuvchi, tekshiruvchi + bo'ysunuvchilar)
+ *   POST   /api/kaizen/tasks                         — yangi vazifa; turi (TASK / REQUEST) serverda tuzilma daraxtidan aniqlanadi
+ *   PUT    /api/kaizen/tasks/:id                     — tahrir (faqat beruvchi yoki admin); muddatni surish — sabab bilan, muddat kelmasidan oldin
+ *   POST   /api/kaizen/tasks/:id/:action             — accept | reject | start | submit | approve | return | cancel | reopen
+ *   POST   /api/kaizen/tasks/:id/due/:op             — propose (ijrochi) | agree | decline (beruvchi)
+ *   GET    /api/kaizen/tasks/:id/events              — tarix: kim, qachon, nima o'zgardi
  *   GET/POST /api/kaizen/tasks/:id/comments          — izohlar va fayllar; GET /comments/:cid/file — fayl
  *   GET    /api/kaizen/ideas · POST /ideas · PUT /ideas/:id · POST /ideas/:id/accept|reject|stage
- *   GET    /api/kaizen/stats?from&to                 — haftalik/oylik natija (xodimlar, takliflar)
+ *   GET    /api/kaizen/stats?from&to&assigneeId&priority&department — xodimlar bo'yicha natija
+ *   GET/POST/PUT/DELETE /api/kaizen/templates, POST /templates/seed — takroriy shablonlar (faqat ADMIN)
  */
 import { Router, Response } from 'express';
 import { Prisma } from '@prisma/client';
@@ -15,32 +19,59 @@ import { prisma } from '../lib/prisma';
 import { AuthRequest, authenticateToken } from '../middleware/auth.middleware';
 import { formatTashkentDateTime, tashkentDayRange } from '../services/calculation.service';
 import { notifyUser } from '../services/notification.service';
+import { type OrgEmployee, canAssignTask, loadOrg, managerUserId, visibleUserIds } from '../services/staff.service';
+import { runTaskAutomation } from '../services/taskAutomation.service';
 import {
+  CLOSED_STATUSES,
   IDEA_STAGES,
+  NOTE_REQUIRED_ACTIONS,
   RECURRENCES,
-  TASK_PRIORITIES,
+  TEMPLATE_SEED,
+  TITLE_MAX,
   type TaskAction,
+  allowedTaskActions,
+  canSeeTask,
+  cleanDueTime,
   cleanWhys,
+  dueMoveProblem,
   isOverdue,
   isTaskManager,
+  lateHours,
   nextDueDate,
+  normalizePriority,
+  parseDueInput,
+  submitProofProblem,
   summarizeTasks,
+  taskKindFor,
+  taskRoles,
   taskTransition,
+  templateRepeatProblem,
 } from '../services/kaizen.service';
 
 const router = Router();
 router.use(authenticateToken);
 
+type Me = { id: string; role: string; fullName: string };
 const str = (v: unknown, max = 2000) => {
   const s = String(v ?? '').trim();
   return s ? s.slice(0, max) : null;
 };
-const ymdDate = (v: unknown): Date | null => {
-  const s = String(v ?? '').trim();
-  if (!s) return null;
-  const d = /^\d{4}-\d{2}-\d{2}$/.test(s) ? new Date(`${s}T18:00:00+05:00`) : new Date(s);
-  return isNaN(d.getTime()) ? null : d;
+const bad = (message: string, status = 400) => Object.assign(new Error(message), { status });
+const fail = (res: Response, e: any, fallback: string) => {
+  if (e?.status) return res.status(e.status).json({ error: e.message });
+  console.error(fallback, e);
+  return res.status(500).json({ error: fallback });
 };
+const uniq = (ids: (string | null | undefined)[]) => [...new Set(ids.filter(Boolean) as string[])];
+/** Bir nechta odamga xabar (o'zimdan tashqari, takrorsiz) */
+async function notifyMany(ids: (string | null | undefined)[], exceptId: string | null, notice: { title: string; lines: string[] }) {
+  for (const id of uniq(ids)) if (id !== exceptId) await notifyUser(id, notice);
+}
+const STATUS_UZ: Record<string, string> = {
+  YANGI: 'Yangi', QABUL: 'Qabul qilindi', JARAYONDA: 'Jarayonda', TEKSHIRUVDA: 'Tekshiruvda', BAJARILDI: 'Bajarildi',
+  QAYTARILDI: 'Qaytarildi', BEKOR: 'Bekor qilindi', RAD: 'Rad etildi',
+};
+
 const TASK_INCLUDE = {
   assignee: { select: { id: true, fullName: true, role: true } },
   deal: { select: { id: true, dealNumber: true } },
@@ -49,199 +80,351 @@ const TASK_INCLUDE = {
 } satisfies Prisma.TaskInclude;
 
 async function namesById(ids: (string | null | undefined)[]) {
-  const list = [...new Set(ids.filter(Boolean) as string[])];
+  const list = uniq(ids);
   if (!list.length) return new Map<string, string>();
   const users = await prisma.user.findMany({ where: { id: { in: list } }, select: { id: true, fullName: true } });
   return new Map(users.map((u) => [u.id, u.fullName]));
 }
-async function viewTasks(tasks: any[]) {
-  const names = await namesById(tasks.flatMap((t) => [t.createdById, t.approvedById]));
+/** Vazifalarni klient uchun boyitadi: ismlar, bog'lamalar, "muddati o'tgan", men bajara oladigan amallar */
+async function viewTasks(tasks: any[], me: Me) {
+  const names = await namesById(tasks.flatMap((t) => [t.createdById, t.approvedById, t.checkerId, ...(t.watcherIds || [])]));
+  const storeIds = uniq(tasks.map((t) => t.storeId));
+  const empIds = uniq(tasks.map((t) => t.employeeId));
+  const [stores, emps] = await Promise.all([
+    storeIds.length ? prisma.store.findMany({ where: { id: { in: storeIds } }, select: { id: true, name: true } }) : [],
+    empIds.length ? prisma.employee.findMany({ where: { id: { in: empIds } }, select: { id: true, fullName: true } }) : [],
+  ]);
+  const storeName = new Map<string, string>(stores.map((s): [string, string] => [s.id, s.name]));
+  const empName = new Map<string, string>(emps.map((e): [string, string] => [e.id, e.fullName]));
   const now = new Date();
-  return tasks.map((t) => ({
-    ...t,
-    createdByName: t.createdById ? names.get(t.createdById) || null : null,
-    approvedByName: t.approvedById ? names.get(t.approvedById) || null : null,
-    overdue: isOverdue(t, now),
-    commentCount: t._count?.comments ?? 0,
-  }));
+  return tasks.map((t) => {
+    const roles = taskRoles(t, me);
+    const open = !CLOSED_STATUSES.includes(t.status);
+    return {
+      ...t,
+      createdByName: t.createdById ? names.get(t.createdById) || null : null,
+      approvedByName: t.approvedById ? names.get(t.approvedById) || null : null,
+      checkerName: t.checkerId ? names.get(t.checkerId) || null : null,
+      watchers: (t.watcherIds || []).map((id: string) => ({ id, fullName: names.get(id) || '—' })),
+      storeName: t.storeId ? storeName.get(t.storeId) || null : null,
+      employeeName: t.employeeId ? empName.get(t.employeeId) || null : null,
+      overdue: isOverdue(t, now),
+      commentCount: t._count?.comments ?? 0,
+      actions: allowedTaskActions(t, me),
+      canEdit: open && (roles.isGiver || me.role === 'ADMIN'),
+      canDecideDue: open && !!t.proposedDueDate && (roles.isGiver || me.role === 'ADMIN'),
+      canProposeDue: open && t.assigneeId === me.id && !roles.isGiver && !!t.dueDate && new Date(t.dueDate).getTime() > now.getTime(),
+    };
+  });
 }
 
-/** Kuniga bir marta: muddati yaqin (24 soat) va o'tgan vazifalar haqida xabar */
-async function notifyDueTasksOncePerDay() {
-  try {
-    const ymd = formatTashkentDateTime(new Date()).slice(0, 10);
-    const key = 'task_due_check_ymd';
-    const prev = await prisma.appSetting.findUnique({ where: { key } });
-    if (prev?.value === ymd) return;
-    if (prev) {
-      const r = await prisma.appSetting.updateMany({ where: { key, value: prev.value }, data: { value: ymd } });
-      if (!r.count) return;
-    } else {
-      try {
-        await prisma.appSetting.create({ data: { key, value: ymd, description: 'Vazifa muddati xabari oxirgi kuni' } });
-      } catch {
-        return;
-      }
-    }
-    const now = new Date();
-    const soon = new Date(now.getTime() + 24 * 3600 * 1000);
-    const open = { status: { in: ['YANGI', 'JARAYONDA'] }, assigneeId: { not: null } };
-    const dueSoon = await prisma.task.findMany({ where: { ...open, dueDate: { gte: now, lte: soon }, dueNotifiedAt: null } });
-    for (const t of dueSoon) {
-      await notifyUser(t.assigneeId, { title: 'Vazifa muddati yaqin', lines: [t.title, `Muddat: ${formatTashkentDateTime(t.dueDate!)}`] });
-    }
-    if (dueSoon.length) await prisma.task.updateMany({ where: { id: { in: dueSoon.map((t) => t.id) } }, data: { dueNotifiedAt: now } });
-    const overdue = await prisma.task.findMany({ where: { ...open, dueDate: { lt: now }, overdueNotifiedAt: null } });
-    for (const t of overdue) {
-      const lines = [t.title, `Muddat o'tdi: ${formatTashkentDateTime(t.dueDate!)}`];
-      await notifyUser(t.assigneeId, { title: "Vazifa muddati o'tdi", lines });
-      if (t.createdById && t.createdById !== t.assigneeId) await notifyUser(t.createdById, { title: "Berilgan vazifa muddati o'tdi", lines });
-    }
-    if (overdue.length) await prisma.task.updateMany({ where: { id: { in: overdue.map((t) => t.id) } }, data: { overdueNotifiedAt: now } });
-  } catch (e: any) {
-    console.warn('notifyDueTasksOncePerDay:', e?.message || e);
-  }
+/** Ko'rinish sharti: null (admin, ops) — hammasi; aks holda o'zimga tegishli + bo'ysunuvchilarim ijrochi bo'lganlar */
+function visibleWhere(me: Me, visible: string[] | null): Prisma.TaskWhereInput {
+  if (visible === null) return {};
+  return { OR: [{ assigneeId: { in: visible } }, { createdById: me.id }, { checkerId: me.id }, { watcherIds: { has: me.id } }] };
 }
+async function loadTaskFor(me: Me, id: string, org?: OrgEmployee[]) {
+  const t = await prisma.task.findUnique({ where: { id }, include: TASK_INCLUDE });
+  if (!t) return null;
+  return canSeeTask(t, me.id, visibleUserIds(org || (await loadOrg()), me)) ? t : null;
+}
+/** Tarix ma'lumotini sof JSON'ga aylantiradi (sanalar — ISO matn) */
+const json = (d: Record<string, unknown>) => JSON.parse(JSON.stringify(d)) as Prisma.InputJsonValue;
+const addEvent = (tx: Prisma.TransactionClient | typeof prisma, taskId: string, userId: string | null, action: string, data?: Record<string, unknown>) =>
+  tx.taskEvent.create({ data: { taskId, userId, action, data: data ? json(data) : undefined } });
 
-// ─────────────── Xodimlar ───────────────
+// ─────────────── Xodimlar va bog'lamalar ───────────────
 router.get('/people', async (req: AuthRequest, res: Response) => {
-  const me = req.user!;
-  if (!isTaskManager(me.role)) return res.json([{ id: me.id, fullName: me.fullName, role: me.role }]);
-  const users = await prisma.user.findMany({ where: { isActive: true }, select: { id: true, fullName: true, role: true }, orderBy: { fullName: 'asc' } });
-  return res.json(users);
+  try {
+    const me = req.user!;
+    const [users, org, emps] = await Promise.all([
+      prisma.user.findMany({ where: { isActive: true }, select: { id: true, fullName: true, role: true }, orderBy: { fullName: 'asc' } }),
+      loadOrg(),
+      prisma.employee.findMany({ where: { userId: { not: null } }, select: { userId: true, position: true, department: true } }),
+    ]);
+    const emp = new Map(emps.map((e) => [e.userId!, e]));
+    return res.json(
+      users.map((u) => ({
+        ...u,
+        position: emp.get(u.id)?.position || null,
+        department: emp.get(u.id)?.department || null,
+        canAssign: canAssignTask(org, me, u),
+      }))
+    );
+  } catch (e) {
+    return fail(res, e, 'Xodimlarni olishda xatolik');
+  }
+});
+
+router.get('/links', async (_req: AuthRequest, res: Response) => {
+  try {
+    const [stores, employees] = await Promise.all([
+      prisma.store.findMany({ where: { isActive: true }, select: { id: true, name: true }, orderBy: { name: 'asc' } }),
+      prisma.employee.findMany({ where: { isActive: true }, select: { id: true, fullName: true, position: true }, orderBy: { fullName: 'asc' } }),
+    ]);
+    return res.json({ stores, employees });
+  } catch (e) {
+    return fail(res, e, "Bog'lamalarni olishda xatolik");
+  }
 });
 
 // ─────────────── Vazifalar ───────────────
 router.get('/tasks', async (req: AuthRequest, res: Response) => {
   try {
-    await notifyDueTasksOncePerDay();
+    // Cron yo'q: eslatma, muddat, eskalatsiya, shablon va avto-vazifalar shu yerdan ishga tushadi (o'zi xato tashlamaydi)
+    try {
+      await runTaskAutomation();
+    } catch {
+      /* e'tiborsiz */
+    }
     const me = req.user!;
-    const scope = String(req.query.scope || (isTaskManager(me.role) ? 'all' : 'mine'));
+    const visible = visibleUserIds(await loadOrg(), me);
+    const scope = String(req.query.scope || 'all');
     const where: Prisma.TaskWhereInput =
-      scope === 'given' ? { createdById: me.id }
-      : scope === 'all' && isTaskManager(me.role) ? {}
-      : scope === 'mine' ? { assigneeId: me.id }
-      : { OR: [{ assigneeId: me.id }, { createdById: me.id }] };
-    const tasks = await prisma.task.findMany({ where, include: TASK_INCLUDE, orderBy: [{ dueDate: 'asc' }, { createdAt: 'desc' }], take: 1000 });
-    return res.json(await viewTasks(tasks));
+      scope === 'given' ? { createdById: me.id } : scope === 'mine' ? { assigneeId: me.id } : visibleWhere(me, visible);
+    const tasks = await prisma.task.findMany({ where, include: TASK_INCLUDE, orderBy: [{ dueDate: 'asc' }, { createdAt: 'desc' }], take: 1500 });
+    return res.json(await viewTasks(tasks, me));
   } catch (error: any) {
     console.error('kaizen tasks:', error);
     return res.status(500).json({ error: 'Vazifalarni olishda xatolik' });
   }
 });
 
-async function readTaskBody(b: any, me: { id: string; role: string }, partial: boolean) {
+/**
+ * Vazifa maydonlarini o'qiydi va tekshiradi.
+ *   create — yangi vazifa: nom (≤100), natija mezoni, ijrochi, muddat (sana+vaqt), muhimlik MAJBURIY;
+ *   update — faqat yuborilgan maydonlar (muddat va ijrochi alohida — PUT ichida);
+ *   idea   — Kaizen taklifidan vazifa (eski yumshoq tartib: faqat nom shart).
+ */
+async function readTaskBody(b: any, mode: 'create' | 'update' | 'idea') {
   const data: Prisma.TaskUncheckedUpdateInput = {};
-  if (!partial || b.title !== undefined) {
-    const title = str(b.title, 200);
-    if (!title) throw Object.assign(new Error('Vazifa nomini yozing'), { status: 400 });
-    data.title = title;
+  const strict = mode === 'create';
+  if (mode !== 'update' || b.title !== undefined) {
+    const raw = String(b.title ?? '').trim();
+    if (!raw) throw bad('Vazifa nomini yozing');
+    if (mode !== 'idea' && raw.length > TITLE_MAX) throw bad(`Vazifa nomi ${TITLE_MAX} belgidan oshmasin`);
+    data.title = raw.slice(0, TITLE_MAX);
   }
   if (b.description !== undefined) data.description = str(b.description, 4000);
-  if (b.priority !== undefined) data.priority = (TASK_PRIORITIES as readonly string[]).includes(b.priority) ? b.priority : 'ORTA';
-  if (b.dueDate !== undefined) data.dueDate = ymdDate(b.dueDate);
+  if (strict || b.criterion !== undefined) {
+    const c = str(b.criterion, 1000);
+    if (!c && mode !== 'idea') throw bad('Natija mezonini yozing: nima bajarilgan hisoblanadi');
+    data.criterion = c;
+  }
+  if (strict || b.priority !== undefined) {
+    const p = normalizePriority(b.priority);
+    if (!p && mode !== 'idea') throw bad('Muhimlikni tanlang: Shoshilinch, Yuqori yoki Oddiy');
+    data.priority = p || 'ORTA';
+  }
+  if (mode !== 'update') {
+    const due = parseDueInput(b.dueDate);
+    if (!due && strict) throw bad('Muddatni kiriting (sana va vaqt)');
+    if (due && strict && due.getTime() <= Date.now()) throw bad("Muddat kelajakda bo'lishi kerak");
+    data.dueDate = due;
+  }
   if (b.recurrence !== undefined) data.recurrence = (RECURRENCES as readonly string[]).includes(b.recurrence) ? b.recurrence : 'NONE';
-  if (b.assigneeId !== undefined) {
-    const id = str(b.assigneeId, 64);
-    if (id && !isTaskManager(me.role) && id !== me.id) throw Object.assign(new Error("Vazifani faqat o'zingizga qo'sha olasiz"), { status: 403 });
-    if (id && !(await prisma.user.findUnique({ where: { id }, select: { id: true } }))) throw Object.assign(new Error('Xodim topilmadi'), { status: 400 });
-    data.assigneeId = id;
+  if (b.watcherIds !== undefined) {
+    const ids = Array.isArray(b.watcherIds) ? uniq(b.watcherIds.map((x: unknown) => str(x, 64))).slice(0, 30) : [];
+    const found = ids.length ? await prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true } }) : [];
+    data.watcherIds = found.map((u) => u.id);
+  }
+  if (b.storeId !== undefined) {
+    const id = str(b.storeId, 64);
+    if (id && !(await prisma.store.findUnique({ where: { id }, select: { id: true } }))) throw bad('Hamkor topilmadi');
+    data.storeId = id;
+  }
+  if (b.employeeId !== undefined) {
+    const id = str(b.employeeId, 64);
+    if (id && !(await prisma.employee.findUnique({ where: { id }, select: { id: true } }))) throw bad("Bog'lanadigan xodim topilmadi");
+    data.employeeId = id;
   }
   if (b.dealNumber !== undefined) {
     const n = Number(String(b.dealNumber).replace(/\D/g, ''));
     if (n) {
       const d = await prisma.deal.findUnique({ where: { dealNumber: n }, select: { id: true } });
-      if (!d) throw Object.assign(new Error(`#${n} chek topilmadi`), { status: 400 });
+      if (!d) throw bad(`#${n} chek topilmadi`);
       data.dealId = d.id;
     } else data.dealId = null;
   }
   return data;
 }
-const fail = (res: Response, e: any, fallback: string) => {
-  if (e?.status) return res.status(e.status).json({ error: e.message });
-  console.error(fallback, e);
-  return res.status(500).json({ error: fallback });
-};
+
+/** Ijrochini tekshiradi va vazifa turini aniqlaydi: bera olsa — TASK, aks holda — So'rov (klient majburlay olmaydi) */
+async function resolveAssignee(me: Me, assigneeId: unknown, org: OrgEmployee[]) {
+  const id = str(assigneeId, 64);
+  if (!id) throw bad('Ijrochini tanlang');
+  const target = await prisma.user.findUnique({ where: { id }, select: { id: true, role: true, isActive: true, fullName: true } });
+  if (!target || !target.isActive) throw bad('Xodim topilmadi');
+  return { target, kind: taskKindFor(canAssignTask(org, me, target)) };
+}
 
 router.post('/tasks', async (req: AuthRequest, res: Response) => {
   try {
     const me = req.user!;
-    const data = await readTaskBody(req.body || {}, me, false);
-    if (!data.assigneeId) data.assigneeId = me.id;
-    const t = await prisma.task.create({ data: { ...(data as any), createdById: me.id, status: 'YANGI' }, include: TASK_INCLUDE });
-    if (t.assigneeId && t.assigneeId !== me.id) {
-      await notifyUser(t.assigneeId, {
-        title: 'Sizga yangi vazifa',
-        lines: [t.title, `Bergan: ${me.fullName}`, ...(t.dueDate ? [`Muddat: ${formatTashkentDateTime(t.dueDate)}`] : [])],
-      });
-    }
-    return res.status(201).json((await viewTasks([t]))[0]);
+    const b = req.body || {};
+    const data = await readTaskBody(b, 'create');
+    const org = await loadOrg();
+    const { target, kind } = await resolveAssignee(me, b.assigneeId, org);
+    // Takrorlanish (eski uslub) — faqat admin; doimiy takroriy ishlar uchun shablonlar bor
+    if (me.role !== 'ADMIN' || kind === 'REQUEST') data.recurrence = 'NONE';
+    const watcherIds = ((data.watcherIds as string[] | undefined) || []).filter((id) => id !== target.id && id !== me.id);
+    const t = await prisma.task.create({
+      data: {
+        ...(data as any), watcherIds, assigneeId: target.id, createdById: me.id, status: 'YANGI', kind,
+        events: { create: { userId: me.id, action: 'CREATED', data: json({ kind, assigneeId: target.id, dueDate: data.dueDate, priority: data.priority }) } },
+      },
+      include: TASK_INCLUDE,
+    });
+    const lines = [t.title, `${kind === 'REQUEST' ? 'Yubordi' : 'Bergan'}: ${me.fullName}`, `Muddat: ${formatTashkentDateTime(t.dueDate)}`, ...(t.criterion ? [`Natija mezoni: ${t.criterion}`] : [])];
+    if (target.id !== me.id) await notifyUser(target.id, { title: kind === 'REQUEST' ? "Sizga so'rov keldi" : 'Sizga yangi vazifa', lines });
+    await notifyMany(watcherIds, me.id, { title: 'Siz vazifada kuzatuvchisiz', lines: [...lines, `Ijrochi: ${target.fullName}`] });
+    return res.status(201).json((await viewTasks([t], me))[0]);
   } catch (e) {
     return fail(res, e, 'Vazifa yaratishda xatolik');
   }
 });
 
-async function loadTaskFor(me: { id: string; role: string }, id: string) {
-  const t = await prisma.task.findUnique({ where: { id }, include: TASK_INCLUDE });
-  if (!t) return null;
-  if (isTaskManager(me.role) || t.assigneeId === me.id || t.createdById === me.id) return t;
-  return null;
-}
-
 router.put('/tasks/:id', async (req: AuthRequest, res: Response) => {
   try {
     const me = req.user!;
-    const t = await loadTaskFor(me, req.params.id);
+    const org = await loadOrg();
+    const t = await loadTaskFor(me, req.params.id, org);
     if (!t) return res.status(404).json({ error: 'Vazifa topilmadi' });
-    if (me.role !== 'ADMIN' && t.createdById !== me.id && !(isTaskManager(me.role) && !t.createdById)) {
-      return res.status(403).json({ error: "Vazifani faqat uni bergan odam yoki admin o'zgartiradi" });
+    if (!taskRoles(t, me).isGiver && me.role !== 'ADMIN') return res.status(403).json({ error: "Vazifani faqat uni bergan odam yoki admin o'zgartiradi" });
+    if (CLOSED_STATUSES.includes(t.status)) return res.status(409).json({ error: "Yopilgan vazifa o'zgartirilmaydi" });
+    const b = req.body || {};
+    const data = await readTaskBody(b, 'update');
+    if (me.role !== 'ADMIN') delete data.recurrence;
+    const events: { action: string; data: Record<string, unknown> }[] = [];
+    const now = new Date();
+
+    // Muddatni surish: faqat muddat kelmasidan oldin va sabab bilan; har surish tarixga yoziladi
+    if (b.dueDate !== undefined) {
+      const due = parseDueInput(b.dueDate);
+      if (!due) throw bad('Muddatni kiriting (sana va vaqt)');
+      if (!t.dueDate || due.getTime() !== t.dueDate.getTime()) {
+        const reason = str(b.dueReason, 500);
+        const problem = dueMoveProblem(t, due, t.dueDate ? reason : reason || '-', now);
+        if (problem) throw bad(problem);
+        Object.assign(data, { dueDate: due, hourNotifiedAt: null, dueNotifiedAt: null, proposedDueDate: null, proposedDueNote: null });
+        events.push({ action: 'DUE_MOVED', data: { from: t.dueDate, to: due, reason } });
+      }
     }
-    const data = await readTaskBody(req.body || {}, me, true);
-    const reassigned = data.assigneeId !== undefined && data.assigneeId !== t.assigneeId;
-    const u = await prisma.task.update({ where: { id: t.id }, data: { ...data, ...(reassigned ? { dueNotifiedAt: null, overdueNotifiedAt: null } : {}) }, include: TASK_INCLUDE });
-    if (reassigned && u.assigneeId && u.assigneeId !== me.id) await notifyUser(u.assigneeId, { title: 'Sizga vazifa berildi', lines: [u.title, `Bergan: ${me.fullName}`] });
-    return res.json((await viewTasks([u]))[0]);
+    // Ijrochini almashtirish: tur qayta aniqlanadi, vazifa yana "Yangi" bo'ladi
+    let newAssignee: { id: string; fullName: string } | null = null;
+    if (b.assigneeId !== undefined && str(b.assigneeId, 64) !== t.assigneeId) {
+      const { target, kind } = await resolveAssignee(me, b.assigneeId, org);
+      newAssignee = target;
+      Object.assign(data, {
+        assigneeId: target.id, kind, status: 'YANGI', acceptedAt: null, startedAt: null, submittedAt: null,
+        acceptNotifiedAt: null, hourNotifiedAt: null, overdueNotifiedAt: null, overdueAt: null, checkerId: null, escalatedAt: null,
+      });
+      events.push({ action: 'REASSIGNED', data: { from: t.assigneeId, to: target.id, kind } });
+    }
+    const changed = (['title', 'description', 'criterion', 'priority', 'watcherIds', 'storeId', 'employeeId', 'dealId', 'recurrence'] as const).filter(
+      (k) => data[k] !== undefined && JSON.stringify(data[k]) !== JSON.stringify((t as any)[k])
+    );
+    if (changed.length) events.push({ action: 'EDITED', data: { fields: changed, ...(changed.includes('priority') ? { priority: { from: t.priority, to: data.priority } } : {}) } });
+
+    const u = await prisma.$transaction(async (tx) => {
+      const u = await tx.task.update({ where: { id: t.id }, data, include: TASK_INCLUDE });
+      for (const e of events) await addEvent(tx, t.id, me.id, e.action, e.data);
+      return u;
+    });
+    if (newAssignee && newAssignee.id !== me.id) await notifyUser(newAssignee.id, { title: 'Sizga vazifa berildi', lines: [u.title, `Bergan: ${me.fullName}`, ...(u.dueDate ? [`Muddat: ${formatTashkentDateTime(u.dueDate)}`] : [])] });
+    const moved = events.find((e) => e.action === 'DUE_MOVED');
+    if (moved) await notifyMany([u.assigneeId, ...u.watcherIds], me.id, { title: 'Vazifa muddati surildi', lines: [u.title, `Yangi muddat: ${formatTashkentDateTime(u.dueDate)}`, ...(moved.data.reason ? [`Sabab: ${moved.data.reason}`] : [])] });
+    return res.json((await viewTasks([u], me))[0]);
   } catch (e) {
     return fail(res, e, 'Vazifani saqlashda xatolik');
   }
 });
 
-router.post('/tasks/:id/:action(start|submit|approve|return|cancel|reopen)', async (req: AuthRequest, res: Response) => {
+router.post('/tasks/:id/:action(accept|reject|start|submit|approve|return|cancel|reopen)', async (req: AuthRequest, res: Response) => {
   try {
     const me = req.user!;
     const action = req.params.action as TaskAction;
-    const t = await loadTaskFor(me, req.params.id);
+    const org = await loadOrg();
+    const t = await loadTaskFor(me, req.params.id, org);
     if (!t) return res.status(404).json({ error: 'Vazifa topilmadi' });
     const tr = taskTransition(t, me, action);
     if ('error' in tr) return res.status(403).json({ error: tr.error });
     const note = str(req.body?.note, 2000);
-    if (action === 'return' && !note) return res.status(400).json({ error: 'Qaytarish sababini yozing' });
+    if (NOTE_REQUIRED_ACTIONS.includes(action) && !note) {
+      return res.status(400).json({ error: action === 'return' ? 'Qaytarish sababini yozing' : action === 'cancel' ? 'Bekor qilish sababini yozing' : 'Rad etish sababini yozing' });
+    }
     const now = new Date();
     const data: Prisma.TaskUncheckedUpdateInput = { status: tr.status };
-    if (action === 'start') data.startedAt = now;
+    const eventData: Record<string, unknown> = { from: t.status, to: tr.status, ...(note ? { note } : {}) };
+    let senderManagerId: string | null = null;
+
+    if (action === 'accept') {
+      data.acceptedAt = now;
+      // Qabul qilishda ijrochi yangi muddat taklif qilishi mumkin (beruvchi rozi bo'lishi kerak)
+      if (req.body?.proposedDueDate) {
+        const due = parseDueInput(req.body.proposedDueDate);
+        const problem = dueMoveProblem(t, due, note, now);
+        if (problem) return res.status(400).json({ error: problem });
+        Object.assign(data, { proposedDueDate: due, proposedDueNote: note });
+        eventData.proposedDueDate = due;
+      }
+    }
+    if (action === 'reject') {
+      // Rad etilgan so'rov YUBORUVCHINING rahbariga boradi (u kuzatuvchi bo'ladi)
+      data.rejectReason = note;
+      senderManagerId = t.createdById ? managerUserId(org, t.createdById) : null;
+      if (senderManagerId) {
+        data.watcherIds = uniq([...t.watcherIds, senderManagerId]);
+        eventData.sentToManagerId = senderManagerId;
+      }
+    }
+    if (action === 'start') {
+      if (!t.startedAt) data.startedAt = now;
+      if (!t.acceptedAt) data.acceptedAt = now;
+    }
     if (action === 'submit') {
-      data.submittedAt = now;
+      // Dalil majburiy: izoh matni yoki ijrochining (oxirgi qaytarishdan / boshlanishdan keyingi) izohi yoki fayli
+      const lastReturn = await prisma.taskEvent.findFirst({ where: { taskId: t.id, action: 'RETURN' }, orderBy: { createdAt: 'desc' }, select: { createdAt: true } });
+      const since = lastReturn?.createdAt || t.startedAt || t.createdAt;
+      const proof = note ? 1 : await prisma.taskComment.count({ where: { taskId: t.id, userId: me.id, createdAt: { gte: since } } });
+      const problem = submitProofProblem(note, proof > 0);
+      if (problem) return res.status(400).json({ error: problem });
+      Object.assign(data, { submittedAt: now, lateHours: lateHours(t.dueDate, now), checkerId: null, escalatedAt: null });
       if (note) data.resultNote = note;
       if (!t.startedAt) data.startedAt = now;
+      if (!t.acceptedAt) data.acceptedAt = now;
+      eventData.lateHours = data.lateHours;
     }
     if (action === 'approve') {
-      data.completedAt = now;
-      data.approvedById = me.id;
+      Object.assign(data, { completedAt: now, approvedById: me.id });
+      if (t.lateHours === null) data.lateHours = lateHours(t.dueDate, t.submittedAt || now);
     }
     if (action === 'return') data.returnNote = note;
-    if (action === 'reopen') Object.assign(data, { completedAt: null, approvedById: null, submittedAt: null });
+    if (action === 'cancel') data.cancelReason = note;
+    if (action === 'reopen') {
+      Object.assign(data, { completedAt: null, approvedById: null, submittedAt: null, acceptedAt: null, checkerId: null, escalatedAt: null, cancelReason: null, acceptNotifiedAt: null });
+    }
 
     const result = await prisma.$transaction(async (tx) => {
+      // Poyga himoyasi: holat shu orada o'zgargan bo'lsa — to'xtaymiz
+      const claim = await tx.task.updateMany({ where: { id: t.id, status: t.status }, data: { updatedAt: now } });
+      if (!claim.count) throw bad("Vazifa holati o'zgargan — sahifani yangilang", 409);
       const u = await tx.task.update({ where: { id: t.id }, data, include: TASK_INCLUDE });
-      if (note && action !== 'submit') await tx.taskComment.create({ data: { taskId: t.id, userId: me.id, text: `${action === 'return' ? 'Qaytarildi' : 'Izoh'}: ${note}` } });
+      await addEvent(tx, t.id, me.id, action.toUpperCase(), eventData);
+      if (note && action !== 'submit') {
+        const label = action === 'return' ? 'Qaytarildi' : action === 'cancel' ? 'Bekor qilindi' : action === 'reject' ? 'Rad etildi' : 'Izoh';
+        await tx.taskComment.create({ data: { taskId: t.id, userId: me.id, text: `${label}: ${note}` } });
+      }
       let next = null;
-      // Takrorlanuvchi vazifa: tasdiqlangach keyingisi yaratiladi
+      // Takrorlanuvchi (eski uslub) vazifa: tasdiqlangach keyingisi yaratiladi
       if (action === 'approve' && t.recurrence !== 'NONE') {
         const due = nextDueDate(t.dueDate || now, t.recurrence);
         next = await tx.task.create({
           data: {
-            title: t.title, description: t.description, assigneeId: t.assigneeId, assigneeName: t.assigneeName, priority: t.priority,
-            dueDate: due, recurrence: t.recurrence, createdById: t.createdById, dealId: t.dealId, ideaId: t.ideaId, status: 'YANGI',
+            title: t.title, description: t.description, criterion: t.criterion, assigneeId: t.assigneeId, assigneeName: t.assigneeName, priority: t.priority,
+            dueDate: due, recurrence: t.recurrence, createdById: t.createdById, dealId: t.dealId, ideaId: t.ideaId, status: 'YANGI', kind: t.kind,
+            watcherIds: t.watcherIds, storeId: t.storeId, employeeId: t.employeeId,
+            events: { create: { userId: null, action: 'CREATED', data: { auto: 'recurrence', fromTaskId: t.id } } },
           },
         });
       }
@@ -249,21 +432,102 @@ router.post('/tasks/:id/:action(start|submit|approve|return|cancel|reopen)', asy
       if (t.ideaId) {
         const idea = await tx.kaizenIdea.findUnique({ where: { id: t.ideaId }, include: { tasks: { select: { status: true } } } });
         if (idea && (action === 'start' || action === 'submit') && idea.stage === 'QABUL') await tx.kaizenIdea.update({ where: { id: idea.id }, data: { stage: 'BAJARILMOQDA' } });
-        if (idea && action === 'approve' && ['QABUL', 'BAJARILMOQDA'].includes(idea.stage) && idea.tasks.every((x) => x.status === 'BAJARILDI' || x.status === 'BEKOR')) {
+        if (idea && action === 'approve' && ['QABUL', 'BAJARILMOQDA'].includes(idea.stage) && idea.tasks.every((x) => CLOSED_STATUSES.includes(x.status))) {
           await tx.kaizenIdea.update({ where: { id: idea.id }, data: { stage: 'TEKSHIRUV' } });
         }
       }
       return { u, next };
     });
 
-    const who = t.createdById && t.createdById !== me.id ? t.createdById : null;
-    if (action === 'submit' && who) await notifyUser(who, { title: 'Vazifa topshirildi — tekshiring', lines: [t.title, `Ijrochi: ${me.fullName}`, ...(note ? [note] : [])] });
-    if ((action === 'approve' || action === 'return') && t.assigneeId && t.assigneeId !== me.id) {
-      await notifyUser(t.assigneeId, { title: action === 'approve' ? 'Vazifa qabul qilindi' : 'Vazifa qaytarildi', lines: [t.title, ...(note ? [note] : [])] });
+    // Xabarlar: asosiy tomon + kuzatuvchilarga holat o'zgarishi
+    const giver = t.createdById;
+    const base = [t.title, ...(note ? [note] : [])];
+    const told: (string | null)[] = [];
+    const tell = async (id: string | null, title: string, lines = base) => {
+      if (!id || id === me.id) return;
+      told.push(id);
+      await notifyUser(id, { title, lines });
+    };
+    if (action === 'accept') await tell(giver, data.proposedDueDate ? 'Ijrochi yangi muddat taklif qildi' : 'Vazifa qabul qilindi', [t.title, `Ijrochi: ${me.fullName}`, ...(data.proposedDueDate ? [`Taklif: ${formatTashkentDateTime(data.proposedDueDate as Date)}`, `Sabab: ${note}`] : [])]);
+    if (action === 'reject') {
+      await tell(giver, "So'rovingiz rad etildi", [t.title, `Rad etdi: ${me.fullName}`, `Sabab: ${note}`]);
+      await tell(senderManagerId, "Xodimingiz so'rovi rad etildi", [t.title, `Rad etdi: ${me.fullName}`, `Sabab: ${note}`]);
     }
-    return res.json({ task: (await viewTasks([result.u]))[0], next: result.next });
+    if (action === 'submit') await tell(giver, 'Vazifa topshirildi — tekshiring', [t.title, `Ijrochi: ${me.fullName}`, ...(note ? [note] : [])]);
+    if (action === 'approve') await tell(t.assigneeId, 'Vazifa qabul qilindi');
+    if (action === 'return') await tell(t.assigneeId, 'Vazifa qayta ishlashga qaytarildi', [t.title, `Sabab: ${note}`, "Muddat o'zgarmaydi"]);
+    if (action === 'cancel') await tell(t.assigneeId, 'Vazifa bekor qilindi', [t.title, `Sabab: ${note}`]);
+    if (action === 'reopen') await tell(t.assigneeId, 'Vazifa qayta ochildi');
+    await notifyMany(result.u.watcherIds.filter((id) => !told.includes(id)), me.id, {
+      title: "Vazifa holati o'zgardi",
+      lines: [t.title, `${STATUS_UZ[t.status] || t.status} → ${STATUS_UZ[tr.status]}`, `Kim: ${me.fullName}`, ...(note ? [note] : [])],
+    });
+    return res.json({ task: (await viewTasks([result.u], me))[0], next: result.next });
   } catch (e) {
-    return fail(res, e, 'Vazifa holatini o\'zgartirishda xatolik');
+    return fail(res, e, "Vazifa holatini o'zgartirishda xatolik");
+  }
+});
+
+// Muddatni surish (TZ 3.4): ijrochi taklif qiladi, beruvchi rozi bo'ladi yoki rad etadi. Faqat muddat kelmasidan oldin.
+router.post('/tasks/:id/due/:op(propose|agree|decline)', async (req: AuthRequest, res: Response) => {
+  try {
+    const me = req.user!;
+    const op = req.params.op as 'propose' | 'agree' | 'decline';
+    const t = await loadTaskFor(me, req.params.id);
+    if (!t) return res.status(404).json({ error: 'Vazifa topilmadi' });
+    const roles = taskRoles(t, me);
+    const now = new Date();
+    const note = str(req.body?.note, 500);
+    let data: Prisma.TaskUncheckedUpdateInput;
+    let event: { action: string; data: Record<string, unknown> };
+    if (op === 'propose') {
+      if (t.assigneeId !== me.id) return res.status(403).json({ error: 'Yangi muddatni faqat ijrochi taklif qiladi' });
+      const due = parseDueInput(req.body?.dueDate);
+      const problem = dueMoveProblem(t, due, note, now);
+      if (problem) return res.status(400).json({ error: problem });
+      data = { proposedDueDate: due, proposedDueNote: note };
+      event = { action: 'DUE_PROPOSED', data: { from: t.dueDate, to: due, reason: note } };
+    } else {
+      if (!roles.isGiver && me.role !== 'ADMIN') return res.status(403).json({ error: 'Muddat taklifini faqat vazifa bergan odam hal qiladi' });
+      if (!t.proposedDueDate) return res.status(409).json({ error: "Muddat taklifi yo'q" });
+      if (op === 'agree') {
+        const problem = dueMoveProblem(t, t.proposedDueDate, t.proposedDueNote || '-', now);
+        if (problem) return res.status(400).json({ error: problem });
+        data = { dueDate: t.proposedDueDate, proposedDueDate: null, proposedDueNote: null, hourNotifiedAt: null, dueNotifiedAt: null };
+        event = { action: 'DUE_MOVED', data: { from: t.dueDate, to: t.proposedDueDate, reason: t.proposedDueNote, proposedBy: t.assigneeId } };
+      } else {
+        data = { proposedDueDate: null, proposedDueNote: null };
+        event = { action: 'DUE_DECLINED', data: { proposed: t.proposedDueDate, ...(note ? { note } : {}) } };
+      }
+    }
+    const u = await prisma.$transaction(async (tx) => {
+      const u = await tx.task.update({ where: { id: t.id }, data, include: TASK_INCLUDE });
+      await addEvent(tx, t.id, me.id, event.action, event.data);
+      return u;
+    });
+    if (op === 'propose') await notifyMany([t.createdById], me.id, { title: 'Ijrochi yangi muddat taklif qildi', lines: [t.title, `Taklif: ${formatTashkentDateTime(u.proposedDueDate)}`, `Sabab: ${note}`] });
+    if (op === 'agree') await notifyMany([t.assigneeId, ...t.watcherIds], me.id, { title: 'Vazifa muddati surildi', lines: [t.title, `Yangi muddat: ${formatTashkentDateTime(u.dueDate)}`] });
+    if (op === 'decline') await notifyMany([t.assigneeId], me.id, { title: 'Muddatni surish rad etildi', lines: [t.title, `Muddat o'zgarmadi: ${formatTashkentDateTime(t.dueDate)}`, ...(note ? [note] : [])] });
+    return res.json((await viewTasks([u], me))[0]);
+  } catch (e) {
+    return fail(res, e, 'Muddatni surishda xatolik');
+  }
+});
+
+// Tarix: kim, qachon, nima o'zgardi
+router.get('/tasks/:id/events', async (req: AuthRequest, res: Response) => {
+  try {
+    const t = await loadTaskFor(req.user!, req.params.id);
+    if (!t) return res.status(404).json({ error: 'Vazifa topilmadi' });
+    const list = await prisma.taskEvent.findMany({ where: { taskId: t.id }, orderBy: { createdAt: 'asc' } });
+    const ids = list.flatMap((e) => {
+      const d = (e.data || {}) as Record<string, any>;
+      return [e.userId, d.assigneeId, d.checkerId, d.sentToManagerId, d.proposedBy, typeof d.from === 'string' && e.action === 'REASSIGNED' ? d.from : null, e.action === 'REASSIGNED' ? d.to : null];
+    });
+    const names = await namesById(ids);
+    return res.json(list.map((e) => ({ ...e, userName: e.userId ? names.get(e.userId) || null : null, names: Object.fromEntries(names) })));
+  } catch (e) {
+    return fail(res, e, 'Tarixni olishda xatolik');
   }
 });
 
@@ -297,8 +561,7 @@ router.post('/tasks/:id/comments', async (req: AuthRequest, res: Response) => {
       data: { taskId: t.id, userId: me.id, text, fileName: file?.name, mimeType: file?.mime, size: file?.data.length, data: file?.data },
       select: { id: true, userId: true, text: true, fileName: true, mimeType: true, size: true, createdAt: true },
     });
-    const other = [t.assigneeId, t.createdById].find((x) => x && x !== me.id);
-    if (other) await notifyUser(other, { title: 'Vazifaga izoh', lines: [t.title, `${me.fullName}: ${text || file?.name || ''}`] });
+    await notifyMany([t.assigneeId, t.createdById, t.checkerId, ...t.watcherIds], me.id, { title: 'Vazifaga izoh', lines: [t.title, `${me.fullName}: ${text || file?.name || ''}`] });
     return res.status(201).json({ ...c, userName: me.fullName });
   } catch (e) {
     return fail(res, e, 'Izoh yozishda xatolik');
@@ -376,9 +639,16 @@ router.post('/ideas/:id/accept', async (req: AuthRequest, res: Response) => {
     if (!idea) return res.status(404).json({ error: 'Taklif topilmadi' });
     if (!['TAKLIF', 'RAD'].includes(idea.stage)) return res.status(409).json({ error: 'Taklif allaqachon qabul qilingan' });
     const b = req.body || {};
-    const taskData = await readTaskBody({ title: b.title || idea.title, description: b.description || idea.proposal || idea.problem, assigneeId: b.assigneeId, dueDate: b.dueDate, priority: b.priority }, me, false);
+    const taskData = await readTaskBody({ title: b.title || idea.title, description: b.description || idea.proposal || idea.problem, dueDate: b.dueDate, priority: b.priority }, 'idea');
+    // Ijrochi tanlanmasa — rahbarning o'zi; turi (vazifa / so'rov) tuzilma daraxtidan
+    const { target, kind } = await resolveAssignee(me, b.assigneeId || me.id, await loadOrg());
     const { task } = await prisma.$transaction(async (tx) => {
-      const task = await tx.task.create({ data: { ...(taskData as any), assigneeId: taskData.assigneeId || me.id, createdById: me.id, ideaId: idea.id, status: 'YANGI' } });
+      const task = await tx.task.create({
+        data: {
+          ...(taskData as any), assigneeId: target.id, kind, createdById: me.id, ideaId: idea.id, status: 'YANGI',
+          events: { create: { userId: me.id, action: 'CREATED', data: { kind, assigneeId: target.id, ideaId: idea.id } } },
+        },
+      });
       await tx.kaizenIdea.update({ where: { id: idea.id }, data: { stage: 'QABUL', reviewerId: me.id, reviewNote: str(b.note, 2000) } });
       return { task };
     });
@@ -419,40 +689,214 @@ router.post('/ideas/:id/stage', async (req: AuthRequest, res: Response) => {
 });
 
 // ─────────────── Natija ───────────────
+// Xodimlar bo'yicha: ochiq vazifalar, muddati o'tgan, davrda o'z vaqtida bajarilganlar ulushi (+ takliflar).
+// Ko'rinish tuzilma bo'yicha: admin/ops — hamma; rahbar — o'zi va bo'ysunuvchilari; xodim — o'zi.
 router.get('/stats', async (req: AuthRequest, res: Response) => {
   try {
     const me = req.user!;
     const { start, end } = tashkentDayRange(str(req.query.from, 10), str(req.query.to, 10));
     const range = start || end ? { ...(start ? { gte: start } : {}), ...(end ? { lte: end } : {}) } : undefined;
-    const taskWhere: Prisma.TaskWhereInput = { assigneeId: { not: null }, ...(range ? { createdAt: range } : {}), ...(isTaskManager(me.role) ? {} : { assigneeId: me.id }) };
-    const [tasks, ideas] = await Promise.all([
-      prisma.task.findMany({ where: taskWhere, select: { assigneeId: true, status: true, dueDate: true, completedAt: true } }),
+    const visible = visibleUserIds(await loadOrg(), me);
+    const emps = await prisma.employee.findMany({ where: { userId: { not: null } }, select: { userId: true, position: true, department: true } });
+    const empBy = new Map(emps.map((e) => [e.userId!, e]));
+    const department = str(req.query.department, 100);
+    const onePerson = str(req.query.assigneeId, 64);
+    const priority = normalizePriority(req.query.priority);
+
+    let allowed: string[] | null = visible;
+    if (department) {
+      const inDep = emps.filter((e) => e.department === department).map((e) => e.userId!);
+      allowed = allowed === null ? inDep : allowed.filter((id) => inDep.includes(id));
+    }
+    if (onePerson) allowed = allowed === null || allowed.includes(onePerson) ? [onePerson] : [];
+    const who: Prisma.TaskWhereInput = {
+      assigneeId: allowed === null ? { not: null } : { in: allowed },
+      ...(priority ? { priority: priority === 'ORTA' ? { in: ['ORTA', 'PAST'] } : priority } : {}),
+    };
+    const select = { id: true, title: true, assigneeId: true, status: true, priority: true, dueDate: true, completedAt: true, submittedAt: true, lateHours: true, overdueAt: true } as const;
+    const [openTasks, doneTasks, lateTasks, ideas] = await Promise.all([
+      // Ochiq vazifalar — hozirgi holat (davrga bog'liq emas)
+      prisma.task.findMany({ where: { ...who, status: { notIn: CLOSED_STATUSES } }, select }),
+      // Bajarilganlar — shu davrda yopilganlar
+      prisma.task.findMany({ where: { ...who, status: 'BAJARILDI', ...(range ? { completedAt: range } : {}) }, select }),
+      // Kechikishlar daftari: kim, qaysi vazifa, muhimligi, necha soat (davrda muddati o'tganlar)
+      prisma.task.findMany({ where: { ...who, OR: [{ lateHours: { gt: 0 } }, { overdueAt: { not: null } }], ...(range ? { dueDate: range } : {}) }, select, orderBy: { dueDate: 'desc' }, take: 300 }),
       prisma.kaizenIdea.findMany({ where: range ? { createdAt: range } : {}, select: { authorId: true, stage: true } }),
     ]);
-    const rows = summarizeTasks(tasks);
+    const now = new Date();
+    const rows = summarizeTasks([...openTasks, ...doneTasks], now);
+    const lateSum = new Map<string, number>();
+    for (const t of lateTasks) if (t.assigneeId) lateSum.set(t.assigneeId, Math.round(((lateSum.get(t.assigneeId) || 0) + (t.lateHours ?? lateHours(t.dueDate, now) ?? 0)) * 10) / 10);
+
     const ideaBy = new Map<string, { submitted: number; accepted: number; implemented: number }>();
     for (const i of ideas) {
       const k = i.authorId || '-';
+      if (allowed !== null && !allowed.includes(k)) continue;
       const g = ideaBy.get(k) || { submitted: 0, accepted: 0, implemented: 0 };
       g.submitted++;
       if (!['TAKLIF', 'RAD'].includes(i.stage)) g.accepted++;
       if (i.stage === 'JORIY') g.implemented++;
       ideaBy.set(k, g);
     }
-    const names = await namesById([...rows.map((r) => r.assigneeId), ...[...ideaBy.keys()].filter((k) => k !== '-')]);
     const people = new Set<string>([...rows.map((r) => r.assigneeId || '-'), ...ideaBy.keys()]);
-    const out = [...people].filter((k) => k !== '-').map((id) => {
-      const t = rows.find((r) => r.assigneeId === id) || { total: 0, done: 0, review: 0, inProgress: 0, overdue: 0, onTime: 0, onTimePct: 0 };
-      const i = ideaBy.get(id) || { submitted: 0, accepted: 0, implemented: 0 };
-      return { userId: id, fullName: names.get(id) || '—', tasks: t, ideas: i };
-    });
+    people.delete('-');
+    const names = await namesById([...people, ...lateTasks.map((t) => t.assigneeId)]);
+    const empty = { total: 0, open: 0, done: 0, review: 0, inProgress: 0, overdue: 0, onTime: 0, onTimePct: 0 };
+    const out = [...people].map((id) => ({
+      userId: id,
+      fullName: names.get(id) || '—',
+      position: empBy.get(id)?.position || null,
+      department: empBy.get(id)?.department || null,
+      tasks: { ...(rows.find((r) => r.assigneeId === id) || empty), lateHours: lateSum.get(id) || 0 },
+      ideas: ideaBy.get(id) || { submitted: 0, accepted: 0, implemented: 0 },
+    }));
+    const sum = (k: 'total' | 'open' | 'done' | 'overdue' | 'review' | 'onTime') => rows.reduce((a, r) => a + r[k], 0);
+    const done = sum('done');
+    const ideaList = [...ideaBy.values()];
     const totals = {
-      tasks: rows.reduce((a, r) => ({ total: a.total + r.total, done: a.done + r.done, overdue: a.overdue + r.overdue, review: a.review + r.review }), { total: 0, done: 0, overdue: 0, review: 0 }),
-      ideas: { submitted: ideas.length, accepted: ideas.filter((i) => !['TAKLIF', 'RAD'].includes(i.stage)).length, implemented: ideas.filter((i) => i.stage === 'JORIY').length },
+      tasks: { total: sum('total'), open: sum('open'), done, overdue: sum('overdue'), review: sum('review'), onTimePct: done ? Math.round((sum('onTime') / done) * 1000) / 10 : 0 },
+      ideas: {
+        submitted: ideaList.reduce((a, g) => a + g.submitted, 0),
+        accepted: ideaList.reduce((a, g) => a + g.accepted, 0),
+        implemented: ideaList.reduce((a, g) => a + g.implemented, 0),
+      },
     };
-    return res.json({ totals, people: out.sort((a, b) => b.tasks.done + b.ideas.implemented - (a.tasks.done + a.ideas.implemented)) });
+    return res.json({
+      totals,
+      people: out.sort((a, b) => b.tasks.overdue - a.tasks.overdue || b.tasks.open - a.tasks.open || a.fullName.localeCompare(b.fullName)),
+      late: lateTasks.map((t) => ({
+        id: t.id, title: t.title, assigneeId: t.assigneeId, assigneeName: t.assigneeId ? names.get(t.assigneeId) || '—' : '—', priority: t.priority,
+        dueDate: t.dueDate, status: t.status, lateHours: t.lateHours ?? lateHours(t.dueDate, now),
+      })),
+      departments: [...new Set(emps.filter((e) => visible === null || visible.includes(e.userId!)).map((e) => e.department))].sort(),
+    });
   } catch (e) {
     return fail(res, e, 'Natijani olishda xatolik');
+  }
+});
+
+// ─────────────── Takroriy shablonlar (TZ 3.5) — faqat ADMIN ───────────────
+const adminOnly = (req: AuthRequest, res: Response): boolean => {
+  if (req.user!.role === 'ADMIN') return true;
+  res.status(403).json({ error: 'Shablonlarni faqat admin boshqaradi' });
+  return false;
+};
+
+async function readTemplateBody(b: any, partial: boolean) {
+  const data: Prisma.TaskTemplateUncheckedUpdateInput = {};
+  if (!partial || b.title !== undefined) {
+    const title = String(b.title ?? '').trim();
+    if (!title) throw bad('Shablon nomini yozing');
+    if (title.length > TITLE_MAX) throw bad(`Nom ${TITLE_MAX} belgidan oshmasin`);
+    data.title = title;
+  }
+  if (b.description !== undefined) data.description = str(b.description, 4000);
+  if (!partial || b.criterion !== undefined) {
+    const c = str(b.criterion, 1000);
+    if (!c) throw bad('Natija mezonini yozing');
+    data.criterion = c;
+  }
+  if (!partial || b.priority !== undefined) data.priority = normalizePriority(b.priority) || 'ORTA';
+  if (!partial || b.repeat !== undefined || b.repeatValue !== undefined) {
+    const repeat = String(b.repeat || 'DAILY');
+    const value = b.repeatValue === null || b.repeatValue === undefined || b.repeatValue === '' ? null : Number(b.repeatValue);
+    const problem = templateRepeatProblem(repeat, value);
+    if (problem) throw bad(problem);
+    data.repeat = repeat;
+    data.repeatValue = repeat === 'WEEKDAY' || repeat === 'MONTHDAY' ? value : null;
+  }
+  if (!partial || b.dueTime !== undefined) {
+    const time = cleanDueTime(b.dueTime ?? '18:00');
+    if (!time) throw bad("Muddat vaqti noto'g'ri (masalan 18:00)");
+    data.dueTime = time;
+  }
+  if (!partial || b.assigneeId !== undefined || b.position !== undefined) {
+    const assigneeId = str(b.assigneeId, 64);
+    const position = str(b.position, 100);
+    if (!assigneeId && !position) throw bad('Ijrochi yoki lavozimni tanlang');
+    if (assigneeId && !(await prisma.user.findUnique({ where: { id: assigneeId }, select: { id: true } }))) throw bad('Xodim topilmadi');
+    // Aniq ijrochi tanlansa — lavozim ishlatilmaydi
+    data.assigneeId = assigneeId;
+    data.position = assigneeId ? null : position;
+  }
+  if (b.isActive !== undefined) data.isActive = !!b.isActive;
+  return data;
+}
+
+async function viewTemplates(list: any[]) {
+  const names = await namesById(list.map((x) => x.assigneeId));
+  // Lavozim bo'yicha shablon hozir kimga tushishini ko'rsatamiz (yo'q bo'lsa — ogohlantirish)
+  const emps = await prisma.employee.findMany({
+    where: { isActive: true, status: { not: 'BOSHAGAN' }, userId: { not: null } },
+    select: { fullName: true, position: true },
+    orderBy: { fullName: 'asc' },
+  });
+  const byPos = (pos: string) => emps.find((e) => e.position.trim().toLowerCase() === pos.trim().toLowerCase())?.fullName || null;
+  return list.map((x) => ({ ...x, assigneeName: x.assigneeId ? names.get(x.assigneeId) || null : x.position ? byPos(x.position) : null }));
+}
+
+router.get('/templates', async (req: AuthRequest, res: Response) => {
+  try {
+    if (!adminOnly(req, res)) return;
+    const [list, positions] = await Promise.all([
+      prisma.taskTemplate.findMany({ orderBy: [{ isActive: 'desc' }, { title: 'asc' }] }),
+      prisma.employee.findMany({ where: { isActive: true }, select: { position: true }, distinct: ['position'], orderBy: { position: 'asc' } }),
+    ]);
+    return res.json({ templates: await viewTemplates(list), positions: positions.map((p) => p.position).filter(Boolean) });
+  } catch (e) {
+    return fail(res, e, 'Shablonlarni olishda xatolik');
+  }
+});
+
+router.post('/templates/seed', async (req: AuthRequest, res: Response) => {
+  try {
+    if (!adminOnly(req, res)) return;
+    const have = new Set((await prisma.taskTemplate.findMany({ select: { title: true } })).map((x) => x.title));
+    const fresh = TEMPLATE_SEED.filter((s) => !have.has(s.title));
+    if (fresh.length) {
+      await prisma.taskTemplate.createMany({
+        data: fresh.map((s) => ({ title: s.title, criterion: s.criterion, position: s.position, repeat: s.repeat || 'DAILY', repeatValue: s.repeatValue ?? null, dueTime: '18:00', priority: 'ORTA', createdById: req.user!.id })),
+      });
+    }
+    return res.json({ added: fresh.length, skipped: TEMPLATE_SEED.length - fresh.length });
+  } catch (e) {
+    return fail(res, e, "Boshlang'ich to'plamni qo'shishda xatolik");
+  }
+});
+
+router.post('/templates', async (req: AuthRequest, res: Response) => {
+  try {
+    if (!adminOnly(req, res)) return;
+    const data = await readTemplateBody(req.body || {}, false);
+    const tpl = await prisma.taskTemplate.create({ data: { ...(data as any), createdById: req.user!.id } });
+    return res.status(201).json((await viewTemplates([tpl]))[0]);
+  } catch (e) {
+    return fail(res, e, 'Shablon yaratishda xatolik');
+  }
+});
+
+router.put('/templates/:id', async (req: AuthRequest, res: Response) => {
+  try {
+    if (!adminOnly(req, res)) return;
+    const old = await prisma.taskTemplate.findUnique({ where: { id: req.params.id } });
+    if (!old) return res.status(404).json({ error: 'Shablon topilmadi' });
+    const data = await readTemplateBody(req.body || {}, true);
+    const tpl = await prisma.taskTemplate.update({ where: { id: old.id }, data });
+    return res.json((await viewTemplates([tpl]))[0]);
+  } catch (e) {
+    return fail(res, e, 'Shablonni saqlashda xatolik');
+  }
+});
+
+// O'chirish: shablon yo'qoladi, undan yaratilgan vazifalar joyida qoladi
+router.delete('/templates/:id', async (req: AuthRequest, res: Response) => {
+  try {
+    if (!adminOnly(req, res)) return;
+    const r = await prisma.taskTemplate.deleteMany({ where: { id: req.params.id } });
+    if (!r.count) return res.status(404).json({ error: 'Shablon topilmadi' });
+    return res.json({ ok: true });
+  } catch (e) {
+    return fail(res, e, "Shablonni o'chirishda xatolik");
   }
 });
 

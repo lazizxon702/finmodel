@@ -4,7 +4,8 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { SocketProvider } from './context/SocketContext';
 import { LanguageProvider, useTranslation } from './context/LanguageContext';
 import { ThemeProvider } from './context/ThemeContext';
-import { Sidebar, ROLE_DEFAULT_HOME, isPathAllowed } from './components/Sidebar';
+import { Sidebar, ROLE_DEFAULT_HOME, isPathAllowed, useNavBadges } from './components/Sidebar';
+import { NavRail, SectionTabs } from './components/NavRail';
 import { Header } from './components/Header';
 import { BottomNav } from './components/BottomNav';
 import { ExportModal } from './components/ExportModal';
@@ -40,6 +41,12 @@ import { StoresPage } from './pages/StoresPage';
 import { DaftarPage } from './pages/DaftarPage';
 import { ControlPage } from './pages/ControlPage';
 import { KaizenPage } from './pages/KaizenPage';
+import { PeriodsPage } from './pages/PeriodsPage';
+import { StaffPage } from './pages/StaffPage';
+import { RulesPage } from './pages/RulesPage';
+import { AttendancePage } from './pages/AttendancePage';
+import { installPeriodReasonRetry } from './services/periods';
+import { AttendanceCard } from './components/attendance/AttendanceCard';
 import { StoreDetailPage } from './pages/StoreDetailPage';
 import { LoadingBlock } from './components/ui';
 
@@ -55,6 +62,7 @@ const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user } = useAuth();
   // Registratura: moliyaviy raqamlar yashirin — eksport va AI yordamchi ochilmaydi
   const financeHidden = user?.role === 'REGISTRATURA';
+  const badges = useNavBadges();
 
   // Push bildirishnoma bosilganda tegishli sahifaga o'tish (faqat native ilovada ishlaydi)
   useEffect(() => {
@@ -79,6 +87,10 @@ const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     '/daftar': 'title.daftar',
     '/control': 'title.control',
     '/kaizen': 'title.kaizen',
+    '/periods': 'title.periods',
+    '/staff': 'title.staff',
+    '/settings': 'title.rules',
+    '/attendance': 'title.attendance',
     '/team': 'title.team',
     '/registratura': 'title.registratura',
     '/balance': 'title.balance',
@@ -115,10 +127,15 @@ const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
         onOpenInstall={() => setInstallOpen(true)}
         onOpenExport={() => setExportOpen(true)}
         onOpenNotifications={() => setNotificationsOpen(true)}
+        badges={badges}
       />
 
+      {/* Keng ekran: chap rels (bo'limlar) va pastki tasma (bo'lim sahifalari) */}
+      <NavRail badges={badges} />
+      <SectionTabs badges={badges} />
+
       {/* Main Content Area */}
-      <div className="flex-1 flex flex-col min-w-0 lg:pl-64">
+      <div className="flex min-w-0 flex-1 flex-col lg:pl-[6.25rem]">
         <Header
           onOpenSidebar={() => setSidebarOpen(true)}
           onOpenExport={() => setExportOpen(true)}
@@ -127,8 +144,20 @@ const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
           title={getPageTitle(location.pathname)}
         />
 
-        <main className="mx-auto w-full min-w-0 max-w-[1920px] flex-1 px-3 py-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] sm:px-6 sm:py-6 lg:px-8 lg:pb-10">
-          {children}
+        <main className="mx-auto w-full min-w-0 max-w-[1920px] flex-1 px-3 py-4 pb-[calc(6.5rem+env(safe-area-inset-bottom))] sm:px-4 lg:pb-6 lg:pt-4">
+          {/* Kontent "taxta"si (keng ekranda bo'rtma panel, burchaklarida vintlar) */}
+          <div className="fm-board lg:min-h-[calc(100vh-6.5rem)] lg:px-7 lg:pb-24 lg:pt-6">
+            <span className="fm-screw left-3 top-3" aria-hidden="true" />
+            <span className="fm-screw right-3 top-3" aria-hidden="true" />
+            <span className="fm-screw bottom-3 left-3" aria-hidden="true" />
+            <span className="fm-screw bottom-3 right-3" aria-hidden="true" />
+            {/* Sahifa almashganda "portal" animatsiyasi (key — har yo'lda qayta ishga tushadi) */}
+            <div key={location.pathname} className="fm-page">
+              {/* Har rolning bosh sahifasida "Keldim / Ketdim" (login xodimga biriktirilgan bo'lsa) */}
+              {location.pathname === (ROLE_DEFAULT_HOME[user?.role || 'OPERATOR'] || '/') && <AttendanceCard hideWhenUnlinked />}
+              {children}
+            </div>
+          </div>
         </main>
       </div>
 
@@ -181,6 +210,8 @@ const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) =
 };
 
 export const App: React.FC = () => {
+  // O'tgan (tekshiruvdagi) oyga yozishda server sabab so'rasa — sabab oynasi va qayta yuborish
+  useEffect(() => installPeriodReasonRetry(), []);
   return (
     <BrowserRouter>
       <ThemeProvider>
@@ -206,6 +237,10 @@ export const App: React.FC = () => {
                 <Route path="/daftar" element={<ProtectedRoute><DaftarPage /></ProtectedRoute>} />
                 <Route path="/control" element={<ProtectedRoute><ControlPage /></ProtectedRoute>} />
                 <Route path="/kaizen" element={<ProtectedRoute><KaizenPage /></ProtectedRoute>} />
+                <Route path="/periods" element={<ProtectedRoute><PeriodsPage /></ProtectedRoute>} />
+                <Route path="/staff" element={<ProtectedRoute><StaffPage /></ProtectedRoute>} />
+                <Route path="/settings" element={<ProtectedRoute><RulesPage /></ProtectedRoute>} />
+                <Route path="/attendance" element={<ProtectedRoute><AttendancePage /></ProtectedRoute>} />
                 <Route path="/team" element={<ProtectedRoute><TeamPage /></ProtectedRoute>} />
                 <Route path="/registratura" element={<ProtectedRoute><RegistraturaPage /></ProtectedRoute>} />
                 <Route path="/balance" element={<ProtectedRoute><BalancePage /></ProtectedRoute>} />

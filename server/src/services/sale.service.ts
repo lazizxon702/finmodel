@@ -477,6 +477,8 @@ export interface AddSalePaymentInput {
   date?: Date | null;
   note?: string | null;
   userId?: string | null;
+  /** Davr tekshiruvi: sana o'tgan ("Tekshiruvda") oyda bo'lsa — yozuvchining roli va sababi */
+  actor?: { role?: string | null; reason?: string | null };
 }
 
 /** Sotuv qarziga to'lov: SalePayment + DDS kirimi (yadro orqali) + ulushlar qayta hisoblanadi */
@@ -501,6 +503,7 @@ async function addSalePaymentInTx(tx: Tx, saleId: string, input: AddSalePaymentI
     const when = input.date || new Date();
     const fullyPaid = debt - input.amount <= 0;
     const dds = await createDdsInTx(tx, {
+      actor: input.actor,
       dateTime: when,
       type: TransactionType.INCOME,
       account: input.account,
@@ -606,7 +609,9 @@ export interface ReturnSaleResult {
 export async function returnSale(
   saleId: string,
   dealIds: string[] | undefined,
-  userId?: string | null
+  userId?: string | null,
+  /** Davr tekshiruvi: o'chiriladigan to'lov o'tgan ("Tekshiruvda") oyda bo'lsa — kim va qaysi sabab bilan */
+  actor?: { role?: string | null; reason?: string | null }
 ): Promise<ReturnSaleResult> {
   return prisma.$transaction(async (tx) => {
     await lockSale(tx, saleId);
@@ -630,7 +635,7 @@ export async function returnSale(
 
     if (whole) {
       for (const p of sale.payments) {
-        if (p.ddsTransactionId) await deleteDdsInTx(tx, p.ddsTransactionId);
+        if (p.ddsTransactionId) await deleteDdsInTx(tx, p.ddsTransactionId, actor);
       }
       const ids = sale.deals.map((d) => d.id);
       await resetDealsToWarehouse(tx, { saleId });

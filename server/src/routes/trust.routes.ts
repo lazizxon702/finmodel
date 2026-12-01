@@ -60,8 +60,9 @@ router.get('/', authenticateToken, requireRoles(VIEW_ROLES), async (req: AuthReq
 
 router.post('/payment', authenticateToken, requireRoles(WRITE_ROLES), async (req: AuthRequest, res: Response) => {
   try {
-    const { amount, account, dateTime, description } = req.body || {};
+    const { amount, account, dateTime, description, periodReason } = req.body || {};
     const tx = await createDds({
+      actor: { role: req.user!.role, reason: typeof periodReason === 'string' ? periodReason : null },
       dateTime,
       type: TransactionType.INCOME,
       account: account || 'CASH',
@@ -76,7 +77,9 @@ router.post('/payment', authenticateToken, requireRoles(WRITE_ROLES), async (req
     const [ledger, balances] = await Promise.all([getTrustLedger(), getAccountBalances()]);
     return res.status(201).json({ transaction: tx, overall: ledger.overall, balances });
   } catch (error: any) {
-    if (error instanceof LedgerError) return res.status(error.status).json({ error: error.message });
+    if (error instanceof LedgerError) {
+      return res.status(error.status).json({ error: error.message, ...(error.code ? { code: error.code } : {}) });
+    }
     console.error('Trust payment error:', error);
     return res.status(500).json({ error: "Trust to'lovini yozishda xatolik: " + (error.message || error) });
   }

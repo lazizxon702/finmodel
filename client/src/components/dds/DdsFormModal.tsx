@@ -3,6 +3,7 @@ import axios from 'axios';
 import { AlertCircle, Info } from 'lucide-react';
 import { Button, Field, Input, Modal, SegmentedControl, Select, Textarea, cn, controlClass } from '../ui';
 import { AmountInput } from '../AmountInput';
+import { minWritableYmd, usePeriods } from '../../services/periods';
 import { useTranslation } from '../../context/LanguageContext';
 import { formatMoney, todayYmd } from '../../utils/format';
 import { apiErrorMessage } from '../dashboard/period';
@@ -44,6 +45,8 @@ interface FormState {
   sourcePerson: string;
   amount: number;
   description: string;
+  /** "Tuzatish": o'tgan (yopilgan) oydagi asl operatsiya raqami, masalan TX-1042 */
+  correctsTxNumber: string;
   /** Faqat «Do'kondan tushum» kirimi uchun — qaysi do'kon to'lagani */
   storeId: string;
 }
@@ -58,6 +61,8 @@ interface FormState {
  */
 export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categories, defaultPerson, onSaved }) => {
   const { t } = useTranslation();
+  // Yopilgan oy sanasi kalendarda tanlanmaydi
+  const minDate = minWritableYmd(usePeriods());
 
   // Oddiy (hisob-kitobga ta'sir qilmaydigan) kategoriya — standart tanlov; qarz tasodifan kamayib ketmasin
   const neutralCategory = () => categories.find((c) => !isSettlementCategory(c)) || CHECK_EXPENSE_CATEGORY;
@@ -71,6 +76,7 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
     sourcePerson: defaultPerson,
     amount: 0,
     description: '',
+    correctsTxNumber: '',
     storeId: '',
   });
 
@@ -220,6 +226,7 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
         sourcePerson: form.sourcePerson.trim(),
         amount: Number(form.amount), // AmountInput butun son qaytaradi
         description: form.description.trim(),
+        ...(form.correctsTxNumber.trim() ? { correctsTxNumber: form.correctsTxNumber.trim() } : {}),
         // Faqat «Do'kondan tushum» kirimida — server shu do'kon qarzini kamaytiradi
         ...(needsStore ? { storeId: form.storeId } : {}),
       });
@@ -334,6 +341,7 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
               id="dds-form-date"
               type="date"
               value={form.date}
+              min={minDate}
               max={todayYmd()}
               onChange={(e) => patch({ date: e.target.value })}
               disabled={saving}
@@ -484,6 +492,17 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
             onChange={(e) => patch({ description: e.target.value })}
             disabled={saving}
             placeholder={t('ddsPage.form_description_placeholder')}
+          />
+        </Field>
+
+        {/* "Tuzatish": yopilgan oydagi xato joriy oyda shu yozuv bilan tuzatiladi (asl operatsiyaga havola) */}
+        <Field label={t('periods.corrects_label')} hint={t('periods.corrects_hint')} htmlFor="dds-form-corrects">
+          <Input
+            id="dds-form-corrects"
+            value={form.correctsTxNumber}
+            onChange={(e) => patch({ correctsTxNumber: e.target.value })}
+            disabled={saving}
+            placeholder="TX-1042"
           />
         </Field>
       </form>

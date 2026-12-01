@@ -3,6 +3,7 @@ import axios from 'axios';
 import { Info, ShieldAlert } from 'lucide-react';
 import { Badge, Button, Field, Input, Modal, Select, Textarea, controlClass, cn } from '../ui';
 import { AmountInput } from '../AmountInput';
+import { minWritableYmd, usePeriods } from '../../services/periods';
 import { useTranslation } from '../../context/LanguageContext';
 import { useAuth } from '../../context/AuthContext';
 import { formatMoney, todayYmd, toYmdTashkent } from '../../utils/format';
@@ -179,6 +180,7 @@ const sectionTitle = 'text-sm font-semibold text-fg';
  */
 export const DealFormModal: React.FC<Props> = ({ deal, prefill, stores, providers, agencies, role, onClose, onSaved }) => {
   const { t } = useTranslation();
+  const minDate = minWritableYmd(usePeriods()); // yopilgan oy sanasi tanlanmaydi
   const { user } = useAuth();
   const isEdit = Boolean(deal);
   const scoped = isScopedRole(role);
@@ -505,7 +507,7 @@ export const DealFormModal: React.FC<Props> = ({ deal, prefill, stores, provider
         {/* Sana, sotuvchi, provayder, do'kon */}
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label={t('dealsPage.field_date')} required hint={t('dealsPage.field_date_hint')}>
-            <Input type="date" className="tabular-nums" value={form.date} onChange={(e) => set({ date: e.target.value })} />
+            <Input type="date" className="tabular-nums" value={form.date} min={minDate} onChange={(e) => set({ date: e.target.value })} />
           </Field>
           {/* Registrator: ADMIN tanlaydi, registratura o'z ismini ko'radi, qolganlarga ko'rsatilmaydi */}
           {admin && (

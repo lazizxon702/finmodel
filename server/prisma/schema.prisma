@@ -223,6 +223,9 @@ model Partner {
 }
 
 model Deal {
+  // Davrlar (01.12.2026): chek sanasi kiritilgan oydan oldingi oyda — "Kechikib kiritilgan" (+ sabab)
+  isLate              Boolean       @default(false)
+  lateReason          String?
   id                  String            @id @default(uuid())
   dealNumber          Int               @unique
   date                DateTime          @default(now())
@@ -367,6 +370,10 @@ model DealItem {
 
 model DdsTransaction {
   id           String              @id @default(uuid())
+  // Davrlar (01.12.2026): operatsiya sanasi (dateTime) kiritilgan oydan oldingi oyda bo'lsa — "Kechikib kiritilgan"
+  isLate       Boolean             @default(false)
+  lateReason   String?
+  correctsId   String? // "Tuzatish": qaysi (yopilgan oydagi) operatsiya tuzatilmoqda
   txNumber     String              @unique
   dateTime     DateTime            @default(now())
   type         TransactionType
@@ -714,6 +721,17 @@ model Employee {
   kpiBonus    Decimal         @default(0)
   schedule    String?         @default("09:00 - 18:00")
   isActive    Boolean         @default(true)
+  // Tuzilma (TZ 1-bosqich, 1-bo'lim; 01.12.2026)
+  userId      String?         @unique // ERP logini — davomat belgisi va vazifalar shu orqali bog'lanadi
+  telegram    String?
+  managerId   String? // rahbar (boshqa xodim)
+  manager     Employee?       @relation("EmployeeManager", fields: [managerId], references: [id], onDelete: SetNull)
+  reports     Employee[]      @relation("EmployeeManager")
+  weeklyDayOff Int? // haftalik dam olish kuni: 1 = dushanba … 7 = yakshanba (6/1 jadval)
+  status      String          @default("ISHLAYDI") // SINOVDA | ISHLAYDI | BOSHAGAN
+  level       String? // STAJYOR | ASOSIY | KUCHLI (keyingi bosqich; oklad bilan birga faqat admin ko'radi)
+  workDays    WorkDay[]
+  leaveRequests LeaveRequest[]
   attendances Attendance[]
   advances    SalaryAdvance[]
   createdAt   DateTime        @default(now())
@@ -777,6 +795,26 @@ model Task {
   returnNote   String?
   dueNotifiedAt     DateTime?
   overdueNotifiedAt DateTime?
+  // TZ 1-bosqich, 3-bo'lim (01.12.2026)
+  kind         String    @default("TASK") // TASK — yuqoridan pastga; REQUEST — "So'rov" (gorizontal / pastdan yuqoriga)
+  criterion    String? // natija mezoni: nima bajarilgan hisoblanadi
+  watcherIds   String[]  @default([]) // kuzatuvchilar (User.id) — ko'radi va bildirishnoma oladi
+  storeId      String? // bog'liq hamkor (do'kon)
+  employeeId   String? // bog'liq xodim
+  acceptedAt   DateTime?
+  proposedDueDate DateTime? // ijrochi taklif qilgan yangi muddat (beruvchi rozi bo'lishi kerak)
+  proposedDueNote String?
+  checkerId    String? // beruvchi 24 soatda tekshirmasa — tekshiruv shu odamga (ops) o'tadi
+  escalatedAt  DateTime?
+  overdueAt    DateTime? // "Muddati o'tgan" belgisi qo'yilgan vaqt
+  lateHours    Float? // necha soat kechikdi (topshirilganda / yopilganda qotadi)
+  cancelReason String?
+  rejectReason String? // rad etilgan so'rov sababi
+  templateId   String? // takroriy shablondan yaratilgan
+  autoKey      String?   @unique // jarayondan avtomatik yaratilgan vazifa kaliti (takror yaratilmasin)
+  acceptNotifiedAt DateTime?
+  hourNotifiedAt   DateTime?
+  events       TaskEvent[]
   comments     TaskComment[]
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
@@ -884,4 +922,119 @@ model ReconciliationAct {
   createdAt     DateTime @default(now())
 
   @@index([providerId, periodStart])
+}
+
+// Davr (oy) — "yangi oydan ishlash" (TZ 1-bosqich, 2-bo'lim; 01.12.2026)
+//   OPEN   — oddiy ish;
+//   REVIEW — "Tekshiruvda": shu oyga faqat moliyachi (CFO) va admin, SABAB bilan yozadi/tuzatadi;
+//   CLOSED — hech kim o'zgartirmaydi (faqat admin "Davrni yopish" bilan o'tkazadi; xulosa snapshot'da qotadi).
+enum PeriodStatus {
+  OPEN
+  REVIEW
+  CLOSED
+}
+
+model Period {
+  ym         String       @id // "2026-11" (Toshkent vaqti bo'yicha oy)
+  status     PeriodStatus @default(OPEN)
+  closedAt   DateTime?
+  closedById String?
+  snapshot   Json? // yopilgan paytdagi xulosa (kirim, chiqim, qoldiqlar, qarzlar)
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+}
+
+// Vazifa tarixi: kim, qachon, nimani o'zgartirgan (holat, muddat surish, qayta tayinlash …)
+model TaskEvent {
+  id        String   @id @default(uuid())
+  taskId    String
+  task      Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  userId    String?
+  action    String
+  data      Json?
+  createdAt DateTime @default(now())
+
+  @@index([taskId, createdAt])
+}
+
+// Takroriy vazifa shabloni — ERP shu bo'yicha vazifalarni o'zi yaratadi (faqat admin tahrirlaydi)
+model TaskTemplate {
+  id               String   @id @default(uuid())
+  title            String
+  description      String?
+  criterion        String
+  assigneeId       String? // aniq ijrochi (User.id) …
+  position         String? // … yoki lavozim (shu lavozimdagi faol xodim)
+  priority         String   @default("ORTA")
+  repeat           String   @default("DAILY") // DAILY | WEEKDAY | MONTHDAY | MONTH_LAST
+  repeatValue      Int? // WEEKDAY: 1 = dushanba … 7 = yakshanba; MONTHDAY: 1…31
+  dueTime          String   @default("18:00")
+  isActive         Boolean  @default(true)
+  lastGeneratedYmd String?
+  createdById      String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+}
+
+// Davomat (TZ 1-bosqich, 4-bo'lim): xodimning bir ish kuni — "Keldim" / "Ketdim" belgilari va kun holati
+model WorkDay {
+  id            String    @id @default(uuid())
+  employeeId    String
+  employee      Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  ymd           String // "2026-12-01" (Toshkent kuni)
+  checkInAt     DateTime?
+  checkOutAt    DateTime?
+  inMethod      String? // IP | GEO
+  outMethod     String?
+  inIp          String?
+  outIp         String?
+  inLat         Float?
+  inLng         Float?
+  outLat        Float?
+  outLng        Float?
+  // ON_TIME | LATE_50 | LATE_0 | EARLY_LEAVE | EXCUSED (ruxsatli) | UNEXCUSED (sababsiz) | DAY_OFF
+  status        String
+  share         Int? // kunlik ulush (KPI uchun): 100 | 50 | 0; null — kun hisobga olinmaydi
+  correctedById String?
+  correctedAt   DateTime?
+  correctReason String?
+  selfies       WorkSelfie[]
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@unique([employeeId, ymd])
+  @@index([ymd])
+}
+
+// Belgi paytidagi selfi (old kamera) — 60 kun saqlanadi
+model WorkSelfie {
+  id        String   @id @default(uuid())
+  workDayId String
+  workDay   WorkDay  @relation(fields: [workDayId], references: [id], onDelete: Cascade)
+  kind      String // IN | OUT
+  mimeType  String
+  size      Int
+  data      Bytes
+  createdAt DateTime @default(now())
+
+  @@index([workDayId])
+  @@index([createdAt])
+}
+
+// "Erta ketish" yoki "Ruxsat" arizasi — operatsion menejer yoki admin tasdiqlaydi
+model LeaveRequest {
+  id          String    @id @default(uuid())
+  employeeId  String
+  employee    Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  ymd         String
+  kind        String // EARLY_LEAVE | PERMIT
+  reason      String
+  status      String    @default("PENDING") // PENDING | APPROVED | REJECTED
+  decidedById String?
+  decidedAt   DateTime?
+  decideNote  String?
+  createdAt   DateTime  @default(now())
+
+  @@index([employeeId, ymd])
+  @@index([status])
 }

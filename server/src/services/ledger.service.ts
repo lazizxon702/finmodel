@@ -46,13 +46,9 @@ async function settleWithin(p: Promise<unknown>, ms = 5000): Promise<void> {
   await Promise.race([p.catch(() => undefined), new Promise((r) => setTimeout(r, ms))]);
 }
 
-export class LedgerError extends Error {
-  status: number;
-  constructor(message: string, status = 400) {
-    super(message);
-    this.status = status;
-  }
-}
+import { LedgerError } from './ledgerError';
+import { assertPeriodWritable, type PeriodActor } from './period.service';
+export { LedgerError };
 
 const ACCOUNTS = Object.values(AccountType) as string[];
 const TYPES = Object.values(TransactionType) as string[];
@@ -108,6 +104,13 @@ export interface CreateDdsInput {
   source?: DdsSource;
   /** "Do'kondan tushum" kirimi uchun majburiy: qaysi do'konning qarzi kamayadi */
   storeId?: string | null;
+  /**
+   * Davr tekshiruvi (01.12.2026): sana "Tekshiruvda" turgan oyga tushsa — yozuvchining roli va sababi kerak
+   * (faqat moliyachi/admin). Berilmasa bunday oyga yozilmaydi; ochiq oyga — har doim yoziladi.
+   */
+  actor?: PeriodActor;
+  /** "Tuzatish": qaysi (o'tgan oydagi) operatsiya tuzatilmoqda — DdsTransaction.id */
+  correctsId?: string | null;
 }
 
 /**
@@ -181,11 +184,17 @@ export async function createDdsInTx(tx: Tx, input: CreateDdsInput) {
     sourcePerson = storeTarget.name;
   }
 
+  // Davr: yopilgan oyga yozilmaydi; "Tekshiruvda" oyga — faqat moliyachi/admin sabab bilan
+  const period = await assertPeriodWritable(dateTime, input.actor, tx);
+
   const txNumber = await nextTxNumber(tx);
   const created = await tx.ddsTransaction.create({
     data: {
       txNumber,
       dateTime,
+      isLate: period.isLate,
+      lateReason: period.lateReason,
+      correctsId: input.correctsId || null,
       type: type as TransactionType,
       account: account as AccountType,
       expenseType: expenseType as ExpenseCategoryType,
@@ -244,9 +253,11 @@ export async function createDds(input: CreateDdsInput) {
  * DDS yozuvini BERILGAN tranzaksiya ichida o'chiradi va hisob qoldig'ini orqaga qaytaradi
  * (sotuvni qaytarish kabi bir nechta amal bitta tranzaksiyada bajarilishi kerak bo'lgan joylar uchun).
  */
-export async function deleteDdsInTx(tx: Tx, id: string) {
+export async function deleteDdsInTx(tx: Tx, id: string, actor?: PeriodActor) {
   const existing = await tx.ddsTransaction.findUnique({ where: { id } });
   if (!existing) throw new LedgerError('Tranzaksiya topilmadi', 404);
+  // Davr: yopilgan oy yozuvi o'chirilmaydi; "Tekshiruvda" oyniki — faqat moliyachi/admin sabab bilan
+  await assertPeriodWritable(existing.dateTime, actor, tx);
   // Trust va do'kon daftarlaridagi bog'liq PAYMENT yozuvi onDelete: Cascade orqali o'chadi
   await tx.ddsTransaction.delete({ where: { id } });
   await applyBalance(tx, existing.account, -balanceDelta(existing.type, Number(existing.amount)));
@@ -254,7 +265,7 @@ export async function deleteDdsInTx(tx: Tx, id: string) {
 }
 
 /** DDS yozuvini o'chiradi va qoldiqni (hamda Trust to'lovini) orqaga qaytaradi */
-export async function deleteDds(id: string) {
+export async function deleteDds(id: string, actor?: PeriodActor) {
   const removed = await prisma.$transaction(async (tx) => {
     // Sotuv to'loviga bog'langan yozuv alohida o'chirilmaydi — aks holda sotuvdagi "olingan pul" kassa bilan mos kelmay qoladi
     const salePayment = await tx.salePayment.findUnique({
@@ -267,7 +278,7 @@ export async function deleteDds(id: string) {
         409
       );
     }
-    return deleteDdsInTx(tx, id);
+    return deleteDdsInTx(tx, id, actor);
   });
   emitRealtime('dds:updated', { id });
   if (removed.source === DdsSource.TRUST_PAYMENT) emitRealtime('trust:updated', {});

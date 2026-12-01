@@ -121,7 +121,7 @@ export const AgentsPage: React.FC = () => {
   const [approval, setApproval] = useState<ApprovalFilter>(isAgent ? 'all' : 'APPROVED');
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
-  const [range, setRange] = useState(() => defaultDateRange('all'));
+  const [range, setRange] = useState(() => defaultDateRange('month'));
   const [page, setPage] = useState(1);
 
   // AGENT: tab yonidagi sonlar (o'z doirasi bo'yicha)
@@ -241,7 +241,7 @@ export const AgentsPage: React.FC = () => {
     setAgentId('');
     setStatus('');
     setSearchInput('');
-    setRange(defaultDateRange('all'));
+    setRange(defaultDateRange('month'));
     setPage(1);
   };
 

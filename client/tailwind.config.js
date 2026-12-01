@@ -21,6 +21,7 @@ export default {
       colors: {
         // Fonlar
         app: token('--bg-app'),
+        sheet: token('--bg-sheet'),
         surface: {
           DEFAULT: token('--bg-surface'),
           2: token('--bg-surface-2'),
@@ -94,13 +95,16 @@ export default {
       },
       borderRadius: {
         // Ierarxiya: boshqaruv elementi (control) < karta (card) < modal (sheet)
-        control: '0.625rem',
-        card: '1rem',
-        sheet: '1.25rem',
+        control: '0.8rem',
+        card: '1.25rem',
+        sheet: '1.5rem',
       },
       boxShadow: {
         // Yumshoq qatlamli soyalar (ko'kimtir). --shadow-strength dark rejimda kuchaytiradi.
-        card: '0 1px 2px rgb(var(--shadow-color) / calc(0.05 * var(--shadow-strength))), 0 8px 24px -12px rgb(var(--shadow-color) / calc(0.12 * var(--shadow-strength)))',
+        card: 'inset 0 1px 0 rgb(var(--hl) / var(--hl-strength)), 0 1px 2px rgb(var(--shadow-color) / calc(0.1 * var(--shadow-strength))), 0 12px 24px -14px rgb(var(--shadow-color) / calc(0.32 * var(--shadow-strength)))',
+        // Bo'rtma boshqaruv elementi (tugma, segment) va botiq maydon (input)
+        raised: 'inset 0 1px 0 rgb(var(--hl) / var(--hl-strength)), 0 1px 2px rgb(var(--shadow-color) / calc(0.16 * var(--shadow-strength))), 0 4px 8px -4px rgb(var(--shadow-color) / calc(0.3 * var(--shadow-strength)))',
+        well: 'inset 0 2px 3px rgb(var(--shadow-color) / calc(0.16 * var(--shadow-strength))), inset 0 -1px 0 rgb(var(--hl) / var(--hl-strength))',
         pop: '0 2px 6px rgb(var(--shadow-color) / calc(0.08 * var(--shadow-strength))), 0 24px 48px -12px rgb(var(--shadow-color) / calc(0.26 * var(--shadow-strength)))',
       },
       minHeight: {

@@ -87,7 +87,7 @@ export const DealsPage: React.FC = () => {
   const [storeFilter, setStoreFilter] = useState('');
   const [daftarFilter, setDaftarFilter] = useState('');
   const [approvalFilter, setApprovalFilter] = useState<ApprovalFilter>('all');
-  const [range, setRange] = useState<DateRangeValue>(() => defaultDateRange('all'));
+  const [range, setRange] = useState<DateRangeValue>(() => defaultDateRange('month'));
   const [page, setPage] = useState(1);
   // Registratura: "O'zimning cheklarim" (mine=1) yoki "Hamma bitimlar"; boshqa rollarda ishlatilmaydi
   const [mineOnly, setMineOnly] = useState(true);
@@ -303,7 +303,7 @@ export const DealsPage: React.FC = () => {
     setStoreFilter('');
     setDaftarFilter('');
     setApprovalFilter('all');
-    setRange(defaultDateRange('all'));
+    setRange(defaultDateRange('month'));
     setPage(1);
   };
 

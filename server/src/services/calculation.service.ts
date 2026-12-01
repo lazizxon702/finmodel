@@ -1393,3 +1393,240 @@ export function calcSaleShares(input: SaleShareInput): SaleDealShare[] {
     };
   });
 }
+
+// ─────────────────────────── Davrlar (oy) qoidalari — 01.12.2026 ───────────────────────────
+// TZ 1-bosqich, 2-bo'lim: OPEN — oddiy ish; REVIEW ("Tekshiruvda") — shu oyga faqat moliyachi (CFO) va
+// admin SABAB bilan yozadi/tuzatadi; CLOSED — hech kim. Operatsiya sanasi kiritilgan oydan oldingi oyda
+// bo'lsa yozuv "Kechikib kiritilgan" belgisini oladi.
+export type PeriodStatusName = 'OPEN' | 'REVIEW' | 'CLOSED';
+export const PERIOD_REVIEW_ROLES = ['ADMIN', 'CFO'];
+export const PERIOD_REASON_MIN = 5;
+const UZ_MONTHS = ['yanvar', 'fevral', 'mart', 'aprel', 'may', 'iyun', 'iyul', 'avgust', 'sentabr', 'oktabr', 'noyabr', 'dekabr'];
+
+/** "2026-11" → "2026-yil noyabr" */
+export function monthLabelUz(ym: string): string {
+  const [y, m] = ym.split('-').map(Number);
+  return `${y}-yil ${UZ_MONTHS[(m || 1) - 1] || ym}`;
+}
+
+/** "2026-12" → "2026-11"; "2026-01" → "2025-12" */
+export function prevMonthKey(ym: string): string {
+  const [y, m] = ym.split('-').map(Number);
+  return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
+}
+
+/** "YYYY-MM" → shu oyning Toshkent bo'yicha boshlanishi va oxiri */
+export function monthRangeOf(ym: string): { start: Date; end: Date } {
+  const [y, m] = ym.split('-').map(Number);
+  const start = new Date(`${ym}-01T00:00:00+05:00`);
+  const next = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
+  return { start, end: new Date(new Date(`${next}-01T00:00:00+05:00`).getTime() - 1) };
+}
+
+/** Bazada yozuvi yo'q oyning holati: joriy/kelgusi — ochiq, o'tgan oy — tekshiruvda, undan oldingilari — yopilgan */
+export function defaultPeriodStatus(ym: string, currentYm: string): PeriodStatusName {
+  if (ym >= currentYm) return 'OPEN';
+  return ym === prevMonthKey(currentYm) ? 'REVIEW' : 'CLOSED';
+}
+
+/** Operatsiya sanasi kiritilgan vaqtdan OLDINGI oyga tegishlimi */
+export function isLateEntry(businessDate: Date, enteredAt: Date = new Date()): boolean {
+  return tashkentMonthKey(businessDate) < tashkentMonthKey(enteredAt);
+}
+
+/** Shu holatdagi oyga yozish mumkinmi. null — mumkin; aks holda sabab (kod, matn, HTTP holati). */
+export function periodWriteProblem(
+  status: PeriodStatusName,
+  ym: string,
+  role: string | null | undefined,
+  reason: string | null | undefined
+): { code: 'PERIOD_CLOSED' | 'PERIOD_ROLE' | 'PERIOD_REASON'; message: string; status: number } | null {
+  if (status === 'OPEN') return null;
+  const label = monthLabelUz(ym);
+  if (status === 'CLOSED') {
+    return {
+      code: 'PERIOD_CLOSED',
+      status: 403,
+      message: `${label} yopilgan — o'zgartirib bo'lmaydi. Xatoni joriy oyda "Tuzatish" yozuvi bilan tuzating`,
+    };
+  }
+  if (!role || !PERIOD_REVIEW_ROLES.includes(role)) {
+    return {
+      code: 'PERIOD_ROLE',
+      status: 403,
+      message: `${label} tekshiruvda — bu oyga faqat moliyachi yoki admin (sabab bilan) yozadi`,
+    };
+  }
+  if (String(reason || '').trim().length < PERIOD_REASON_MIN) {
+    return {
+      code: 'PERIOD_REASON',
+      status: 400,
+      message: `${label} tekshiruvda — sababini yozing (kamida ${PERIOD_REASON_MIN} belgi)`,
+    };
+  }
+  return null;
+}
+
+// ─────────────────────────── "Sozlamalar" ma'lumotnomasi (TZ 0-bo'lim) — 01.12.2026 ───────────────────────────
+// Barcha raqamli qoidalar (vaqtlar, muddatlar, radius) shu yerda standart qiymat bilan turadi va
+// bazadagi AppSetting ("rule.<nom>") orqali admin tomonidan o'zgartiriladi. Kodga boshqa joyda yozilmaydi.
+export const WORK_RULE_DEFAULTS = {
+  attOpenFrom: '08:00', // "Keldim" shu vaqtdan ishlaydi
+  attOnTimeUntil: '10:00', // shu vaqtgacha (shu daqiqa ham) — O'z vaqtida (100%)
+  attLate50Until: '10:15', // shu vaqtgacha (shu daqiqa ham) — Kech (50%); keyin — Kech (0%)
+  attAbsentAfter: '12:00', // shu vaqtgacha belgi bo'lmasa — Kelmadi
+  attLeaveFrom: '20:00', // bundan oldin "Ketdim" (tasdiqlangan arizasiz) — Erta ketdi (0%)
+  attNotifyAt: '10:05', // operatsion menejerga belgi qo'ymaganlar ro'yxati
+  officeIps: '', // ofis IP-manzillari, vergul bilan
+  officeLat: '', // ofis koordinatalari (zaxira: geolokatsiya)
+  officeLng: '',
+  officeRadiusM: '100',
+  selfieKeepDays: '60',
+  taskAcceptHours: '2', // yangi vazifa shu soat ichida qabul qilinmasa — eslatma
+  taskCheckHours: '24', // beruvchi shu soat ichida tekshirmasa — operatsion menejerga o'tadi
+  taskRemindMinutes: '60', // muddatdan shuncha daqiqa oldin eslatma
+  dealGoodsDays: '3', // chek bo'yicha tovar shuncha kunda kelmasa — avto-vazifa
+  dealStageMinutes: '30', // chek tasdiq kutishda shuncha daqiqadan ortiq tursa — avto-vazifa
+  partnerPayDays: '', // hamkor bilan kelishilgan to'lov muddati, kun (bo'sh — nazorat o'chiq): eng eski qarz shundan oshsa — avto-vazifa
+} as const;
+export type WorkRuleKey = keyof typeof WORK_RULE_DEFAULTS;
+export type WorkRules = Record<WorkRuleKey, string>;
+export const WORK_RULE_KEYS = Object.keys(WORK_RULE_DEFAULTS) as WorkRuleKey[];
+const TIME_RULES: WorkRuleKey[] = ['attOpenFrom', 'attOnTimeUntil', 'attLate50Until', 'attAbsentAfter', 'attLeaveFrom', 'attNotifyAt'];
+const NUMBER_RULES: WorkRuleKey[] = ['officeRadiusM', 'selfieKeepDays', 'taskAcceptHours', 'taskCheckHours', 'taskRemindMinutes', 'dealGoodsDays', 'dealStageMinutes'];
+
+/** Sozlama qiymatini tekshiradi: to'g'ri bo'lsa tozalangan qiymat, aks holda xato matni */
+export function cleanWorkRule(key: WorkRuleKey, raw: unknown): { value: string } | { error: string } {
+  const v = String(raw ?? '').trim();
+  // Ixtiyoriy son: bo'sh — o'chiq
+  if (key === 'partnerPayDays') {
+    if (!v) return { value: '' };
+    const n = Number(v);
+    return Number.isInteger(n) && n > 0 && n <= 365 ? { value: String(n) } : { error: "Kun soni 1 dan 365 gacha butun son bo'lishi kerak (yoki bo'sh)" };
+  }
+  if (TIME_RULES.includes(key)) {
+    return /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? { value: v } : { error: 'Vaqt SS:DD ko\'rinishida bo\'lishi kerak (masalan 10:15)' };
+  }
+  if (NUMBER_RULES.includes(key)) {
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0 && n <= 100000 ? { value: String(n) } : { error: "Musbat son bo'lishi kerak" };
+  }
+  if (key === 'officeLat' || key === 'officeLng') {
+    if (!v) return { value: '' };
+    const n = Number(v.replace(',', '.'));
+    const max = key === 'officeLat' ? 90 : 180;
+    return Number.isFinite(n) && Math.abs(n) <= max ? { value: String(n) } : { error: "Koordinata noto'g'ri" };
+  }
+  // officeIps: vergul/bo'sh joy bilan ajratilgan IPv4/IPv6 manzillar
+  const ips = v.split(/[\s,;]+/).filter(Boolean);
+  const bad = ips.find((ip) => !/^[0-9a-fA-F:.]{3,45}$/.test(ip));
+  return bad ? { error: `IP manzil noto'g'ri: ${bad}` } : { value: ips.join(', ') };
+}
+
+/** "10:15" → 615 (daqiqa) */
+export function hmToMinutes(hm: string): number {
+  const [h, m] = hm.split(':').map(Number);
+  return (h || 0) * 60 + (m || 0);
+}
+
+/** Lahzaning Toshkentdagi kuni va daqiqasi: { ymd: "2026-12-01", minutes: 615, weekday: 1…7 (1 = dushanba) } */
+export function tashkentClock(date: Date = new Date()): { ymd: string; minutes: number; weekday: number } {
+  const t = new Date(date.getTime() + 5 * 3600 * 1000);
+  const wd = t.getUTCDay();
+  return { ymd: t.toISOString().slice(0, 10), minutes: t.getUTCHours() * 60 + t.getUTCMinutes(), weekday: wd === 0 ? 7 : wd };
+}
+
+// ─────────────────────────── Davomat qoidalari (TZ 4-bo'lim) ───────────────────────────
+export type WorkDayStatus = 'ON_TIME' | 'LATE_50' | 'LATE_0' | 'EARLY_LEAVE' | 'EXCUSED' | 'UNEXCUSED' | 'DAY_OFF';
+
+/** "Keldim" vaqti → holat va kunlik ulush: 10:00 gacha — 100%; 10:01–10:15 — 50%; keyin — 0% */
+export function checkInStatus(minutes: number, rules: WorkRules): { status: WorkDayStatus; share: number } {
+  if (minutes <= hmToMinutes(rules.attOnTimeUntil)) return { status: 'ON_TIME', share: 100 };
+  if (minutes <= hmToMinutes(rules.attLate50Until)) return { status: 'LATE_50', share: 50 };
+  return { status: 'LATE_0', share: 0 };
+}
+
+/** "Ketdim" belgilanganda: belgilangan vaqtdan oldin va tasdiqlangan ariza yo'q — "Erta ketdi" (0%) */
+export function checkOutStatus(
+  current: { status: string; share: number | null },
+  minutes: number,
+  hasApprovedLeave: boolean,
+  rules: WorkRules
+): { status: string; share: number | null } {
+  if (minutes >= hmToMinutes(rules.attLeaveFrom) || hasApprovedLeave) return current;
+  return { status: 'EARLY_LEAVE', share: 0 };
+}
+
+/** Kunlik ulush: holat bo'yicha (qo'lda tuzatishda ishlatiladi). null — kun hisobga olinmaydi */
+export function shareOfStatus(status: string): number | null {
+  if (status === 'ON_TIME') return 100;
+  if (status === 'LATE_50') return 50;
+  if (status === 'LATE_0' || status === 'EARLY_LEAVE' || status === 'UNEXCUSED') return 0;
+  return null; // EXCUSED, DAY_OFF
+}
+
+/**
+ * Belgisi yo'q kun holati (bazaga yozilmaydi, ko'rsatish uchun):
+ *   DAY_OFF — xodimning dam olish kuni; ABSENT — "Kelmadi" (ops Ruxsatli/Sababsiz tanlaydi);
+ *   PENDING — bugun, hali belgi vaqti o'tmagan; NONE — kelajak yoki ishga qabuldan oldingi kun.
+ */
+export function unmarkedDayState(
+  ymd: string,
+  weekday: number,
+  emp: { weeklyDayOff: number | null; hireYmd: string | null },
+  now: { ymd: string; minutes: number },
+  rules: WorkRules
+): 'DAY_OFF' | 'ABSENT' | 'PENDING' | 'NONE' {
+  if (ymd > now.ymd || (emp.hireYmd && ymd < emp.hireYmd)) return 'NONE';
+  if (emp.weeklyDayOff && emp.weeklyDayOff === weekday) return 'DAY_OFF';
+  if (ymd === now.ymd && now.minutes < hmToMinutes(rules.attAbsentAfter)) return 'PENDING';
+  return 'ABSENT';
+}
+
+/** Ikki nuqta orasidagi masofa, metr (haversine) */
+export function distanceMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const R = 6371000;
+  const rad = (d: number) => (d * Math.PI) / 180;
+  const a =
+    Math.sin(rad(lat2 - lat1) / 2) ** 2 + Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(rad(lng2 - lng1) / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+
+/**
+ * Belgi qayerdan qo'yilgani: ofis IP ro'yxatida bo'lsa — "IP"; aks holda ofisdan radius ichidagi
+ * geolokatsiya bo'lsa — "GEO" (zaxira, ops'ga ko'rinadi); ikkalasi ham bo'lmasa — null (rad etiladi).
+ */
+export function attendancePlace(ip: string, geo: { lat: number; lng: number } | null, rules: WorkRules): 'IP' | 'GEO' | null {
+  const ips = rules.officeIps.split(/[\s,;]+/).filter(Boolean);
+  const clean = ip.replace(/^::ffff:/, '');
+  if (clean && ips.includes(clean)) return 'IP';
+  const lat = Number(rules.officeLat);
+  const lng = Number(rules.officeLng);
+  if (geo && rules.officeLat && rules.officeLng && Number.isFinite(lat) && Number.isFinite(lng)) {
+    if (distanceMeters(lat, lng, geo.lat, geo.lng) <= Number(rules.officeRadiusM)) return 'GEO';
+  }
+  return null;
+}
+
+// ─────────────────────────── Hamkor qarzi muddati va agentlarga to'lov (TZ 2.3, 3.6) ───────────────────────────
+/**
+ * Daftardagi (DEBT / PAYMENT) yozuvlar bo'yicha ENG ESKI TO'LANMAGAN qarz sanasi: to'lovlar eng eski qarzdan
+ * boshlab yopiladi (FIFO). Qarz qolmagan bo'lsa — null.
+ */
+export function oldestUnpaidDebtDate(entries: { type: string; amount: number; dateTime: Date }[]): Date | null {
+  let paid = 0;
+  for (const e of entries) if (e.type === 'PAYMENT') paid += Number(e.amount) || 0;
+  const debts = entries.filter((e) => e.type === 'DEBT').sort((a, b) => a.dateTime.getTime() - b.dateTime.getTime());
+  for (const d of debts) {
+    const a = Number(d.amount) || 0;
+    if (paid >= a - 0.005) paid -= a;
+    else return d.dateTime;
+  }
+  return null;
+}
+
+/** Agentlarga to'lov DDS chiqimi shu kategoriya bilan yoziladi — yopish xulosasidagi "agentlarga qarz" shundan ayriladi */
+export const AGENT_PAYOUT_CATEGORY = "Agentlarga to'lov";
+export function isAgentPayoutCategory(categoryName: string | null | undefined): boolean {
+  return /agent|агент/i.test(String(categoryName || ''));
+}

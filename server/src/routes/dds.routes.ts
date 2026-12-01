@@ -89,6 +89,12 @@ export function parseAmountInput(value: unknown): number {
   return NaN;
 }
 
+/** So'rovdagi davr sababi (o'tgan oyga yozish/o'chirish uchun): periodReason yoki reason */
+function periodReasonOf(body: Record<string, unknown>): string | null {
+  const v = body.periodReason ?? body.reason;
+  return typeof v === 'string' && v.trim() ? v.trim().slice(0, 500) : null;
+}
+
 /** Forma sanasi → Date. Faqat sana kelsa: bugun bo'lsa hozirgi vaqt, aks holda Toshkent bo'yicha 12:00. */
 function resolveDateTime(input: unknown): Date | undefined {
   if (input === undefined || input === null || input === '') return undefined; // ledger hozirgi vaqtni qo'yadi
@@ -135,6 +141,10 @@ function serializeTx(tx: DdsRow | (Omit<DdsRow, 'deal'> & { deal?: DdsRow['deal'
     description: tx.description,
     createdById: tx.createdById,
     createdAt: tx.createdAt,
+    // Davr: sanasi kiritilgan oydan oldingi oyda — "Kechikib kiritilgan" (+ sabab)
+    isLate: tx.isLate,
+    lateReason: tx.lateReason,
+    correctsId: tx.correctsId,
     source: tx.source, // MANUAL | DEAL_CHECK | TRUST_PAYMENT | SYNC | QODIR_PAYMENT | STORE_PAYMENT
     dealId: tx.dealId,
     deal: tx.deal ? { id: tx.deal.id, dealNumber: tx.deal.dealNumber } : null,
@@ -143,7 +153,10 @@ function serializeTx(tx: DdsRow | (Omit<DdsRow, 'deal'> & { deal?: DdsRow['deal'
 
 /** Xatoni tushunarli javobga aylantiradi (Prisma ichki matni va fayl yo'llari klientga chiqmaydi) */
 function sendError(res: Response, error: any, fallback: string) {
-  if (error instanceof LedgerError) return res.status(error.status).json({ error: error.message });
+  if (error instanceof LedgerError) {
+    // code: PERIOD_REASON — klient sabab so'rab qayta yuboradi
+    return res.status(error.status).json({ error: error.message, ...(error.code ? { code: error.code } : {}) });
+  }
   if (error instanceof Prisma.PrismaClientKnownRequestError) {
     if (error.code === 'P2002') {
       return res.status(409).json({ error: "Bir xil yozuv allaqachon mavjud. Sahifani yangilab, qayta urinib ko'ring" });
@@ -444,7 +457,17 @@ router.post('/', authenticateToken, requireRoles(WRITE_ROLES), async (req: AuthR
       (typeof body.sourcePerson === 'string' && body.sourcePerson.trim()) || author.fullName || req.user!.fullName;
     const description = typeof body.description === 'string' && body.description.trim() ? body.description.trim() : null;
 
+    // "Tuzatish": asl operatsiya raqami (TX-…) berilsa — yozuv unga havola qiladi (asl yozuv o'zgarmaydi)
+    let correctsId: string | null = null;
+    const correctsTx = typeof body.correctsTxNumber === 'string' ? body.correctsTxNumber.trim().toUpperCase() : '';
+    if (correctsTx) {
+      const original = await prisma.ddsTransaction.findUnique({ where: { txNumber: correctsTx }, select: { id: true } });
+      if (!original) throw new LedgerError(`Tuzatilayotgan operatsiya topilmadi: ${correctsTx}`);
+      correctsId = original.id;
+    }
+
     const created = await createDds({
+      correctsId,
       dateTime: resolveDateTime(body.dateTime),
       type,
       account,
@@ -456,7 +479,22 @@ router.post('/', authenticateToken, requireRoles(WRITE_ROLES), async (req: AuthR
       createdById: author.id,
       // "Do'kondan tushum" kirimi uchun: qaysi do'konning qarzi kamayadi (ledger tekshiradi)
       storeId: typeof body.storeId === 'string' && body.storeId.trim() ? body.storeId.trim() : null,
+      // Davr: o'tgan ("Tekshiruvda") oyga faqat moliyachi/admin, sabab bilan
+      actor: { role: req.user!.role, reason: periodReasonOf(body) },
     });
+    if (created.isLate) {
+      await prisma.auditLog
+        .create({
+          data: {
+            userId: author.id,
+            entity: 'DdsTransaction',
+            entityId: created.id,
+            action: 'LATE_ENTRY',
+            newValues: { txNumber: created.txNumber, dateTime: created.dateTime, amount: Number(created.amount), reason: created.lateReason },
+          },
+        })
+        .catch(() => undefined);
+    }
 
     const isTrustPayment = created.source === DdsSource.TRUST_PAYMENT;
     const [balances, trustLedger] = await Promise.all([
@@ -607,7 +645,23 @@ router.delete('/all', authenticateToken, requireRoles([Role.ADMIN]), requireAdmi
 // DELETE /api/dds/:id — yozuvni o'chiradi, hisob qoldig'i va Trust to'lovi orqaga qaytadi
 router.delete('/:id', authenticateToken, requireRoles(DELETE_ROLES), async (req: AuthRequest, res: Response) => {
   try {
-    const removed = await deleteDds(req.params.id);
+    const reason = periodReasonOf({ ...(req.query as Record<string, unknown>), ...((req.body as Record<string, unknown>) || {}) });
+    const removed = await deleteDds(req.params.id, { role: req.user!.role, reason });
+    await prisma.auditLog
+      .create({
+        data: {
+          userId: req.user!.id,
+          entity: 'DdsTransaction',
+          entityId: removed.id,
+          action: 'DELETE',
+          oldValues: {
+            txNumber: removed.txNumber, dateTime: removed.dateTime, type: removed.type, account: removed.account,
+            categoryName: removed.categoryName, amount: Number(removed.amount), description: removed.description,
+          },
+          ...(reason ? { newValues: { reason } } : {}),
+        },
+      })
+      .catch(() => undefined);
     const balances = await getAccountBalances();
     return res.json({
       success: true,

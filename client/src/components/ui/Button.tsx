@@ -20,10 +20,9 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
 const VARIANTS: Record<ButtonVariant, string> = {
   primary:
     'bg-brand text-brand-fg border border-transparent hover:bg-brand-hover ' +
-    'shadow-[0_1px_2px_rgb(var(--shadow-color)/0.18),0_6px_14px_-6px_rgb(var(--brand)/0.65)]',
+    'shadow-[inset_0_1px_0_rgb(255_255_255/0.2),inset_0_-1px_0_rgb(0_0_0/0.3),0_1px_2px_rgb(var(--shadow-color)/0.3),0_8px_14px_-8px_rgb(var(--brand)/0.8)]',
   secondary:
-    'bg-surface text-fg border border-line-strong hover:border-accent/50 hover:bg-surface-2 ' +
-    'shadow-[0_1px_2px_rgb(var(--shadow-color)/0.05)]',
+    'bg-surface text-fg border border-line hover:border-line-strong hover:bg-elevated shadow-raised',
   soft: 'bg-brand-soft text-accent border border-transparent hover:bg-brand/20',
   ghost: 'bg-transparent text-fg-secondary border border-transparent hover:bg-surface-2 hover:text-fg',
   danger:
@@ -59,7 +58,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       disabled={disabled || loading}
       aria-busy={loading || undefined}
       className={cn(
-        'inline-flex select-none items-center justify-center whitespace-nowrap rounded-control font-semibold',
+        'inline-flex select-none items-center justify-center whitespace-nowrap rounded-full font-semibold',
         'transition-[background-color,border-color,color,filter,transform] duration-150 active:translate-y-px',
         'disabled:cursor-not-allowed disabled:opacity-55 disabled:shadow-none disabled:active:translate-y-0',
         VARIANTS[variant],

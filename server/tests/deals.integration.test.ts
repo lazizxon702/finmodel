@@ -508,9 +508,21 @@ describe.skipIf(!LOCAL)('Bitimlar API (lokal baza)', () => {
   it("Kaizen vazifalari: berish → boshlash → topshirish → qaytarish/tasdiqlash, takrorlanish, izoh, ko'rinish", async () => {
     const notif = await import('../src/services/notification.service');
     (notif.notifyUser as any).mockClear();
-    // operator boshqaga vazifa bera olmaydi
-    expect((await api('opA', 'POST', '/api/kaizen/tasks', { title: 'x', assigneeId: users.opB.id })).status).toBe(403);
-    const created = await api('admin', 'POST', '/api/kaizen/tasks', { title: `${TAG} kassani topshirish`, assigneeId: users.opA.id, dueDate: '2026-11-30', recurrence: 'DAILY', priority: 'YUQORI' });
+    // TZ 3.2: natija mezoni va muddat majburiy
+    expect((await api('opA', 'POST', '/api/kaizen/tasks', { title: 'x', assigneeId: users.opB.id })).status).toBe(400);
+    // TZ 3.1: operator boshqa operatorga VAZIFA bera olmaydi — bu "So'rov" bo'lib yoziladi (klient turini tanlay olmaydi)
+    const request = await api('opA', 'POST', '/api/kaizen/tasks', {
+      title: `${TAG} so'rov`, assigneeId: users.opB.id, criterion: 'Javob yozilgan', dueDate: '2099-01-01T10:00', priority: 'ORTA', kind: 'TASK',
+    });
+    expect(request.status).toBe(201);
+    expect(request.data.kind).toBe('REQUEST');
+    // so'rovni ijrochi sabab bilan rad etadi
+    expect((await api('opB', 'POST', `/api/kaizen/tasks/${request.data.id}/reject`, {})).status).toBe(400);
+    expect((await api('opB', 'POST', `/api/kaizen/tasks/${request.data.id}/reject`, { note: 'Bu mening ishim emas' })).data.task.status).toBe('RAD');
+    const created = await api('admin', 'POST', '/api/kaizen/tasks', {
+      title: `${TAG} kassani topshirish`, assigneeId: users.opA.id, criterion: 'Kassa topshirildi, akt biriktirilgan', dueDate: '2099-01-01T10:00', recurrence: 'DAILY', priority: 'YUQORI',
+    });
+    expect(created.data.kind).toBe('TASK');
     expect(created.status).toBe(201);
     expect(notif.notifyUser).toHaveBeenCalledWith(users.opA.id, expect.objectContaining({ title: 'Sizga yangi vazifa' }));
     const id = created.data.id;
@@ -523,8 +535,10 @@ describe.skipIf(!LOCAL)('Bitimlar API (lokal baza)', () => {
     expect((await api('opA', 'POST', `/api/kaizen/tasks/${id}/submit`, { note: 'topshirdim' })).data.task.status).toBe('TEKSHIRUVDA');
     expect((await api('opA', 'POST', `/api/kaizen/tasks/${id}/approve`, {})).status).toBe(403);
     expect((await api('admin', 'POST', `/api/kaizen/tasks/${id}/return`, {})).status).toBe(400);
-    expect((await api('admin', 'POST', `/api/kaizen/tasks/${id}/return`, { note: 'summa mos emas' })).data.task.status).toBe('JARAYONDA');
-    await api('opA', 'POST', `/api/kaizen/tasks/${id}/submit`, {});
+    expect((await api('admin', 'POST', `/api/kaizen/tasks/${id}/return`, { note: 'summa mos emas' })).data.task.status).toBe('QAYTARILDI');
+    // topshirishda izoh yoki fayl majburiy (TZ 3.3)
+    expect((await api('opA', 'POST', `/api/kaizen/tasks/${id}/submit`, {})).status).toBe(400);
+    await api('opA', 'POST', `/api/kaizen/tasks/${id}/submit`, { note: 'tuzatdim' });
     const ok = await api('admin', 'POST', `/api/kaizen/tasks/${id}/approve`, {});
     expect(ok.data.task.status).toBe('BAJARILDI');
     // takrorlanuvchi: keyingi kunga yangi vazifa
@@ -551,7 +565,7 @@ describe.skipIf(!LOCAL)('Bitimlar API (lokal baza)', () => {
     const taskId = acc.data.tasks[0].id;
     await api('opB', 'POST', `/api/kaizen/tasks/${taskId}/start`, {});
     expect((await api('admin', 'GET', '/api/kaizen/ideas')).data.find((i: any) => i.id === idea.data.id).stage).toBe('BAJARILMOQDA');
-    await api('opB', 'POST', `/api/kaizen/tasks/${taskId}/submit`, {});
+    await api('opB', 'POST', `/api/kaizen/tasks/${taskId}/submit`, { note: 'katalog yangilandi' });
     await api('admin', 'POST', `/api/kaizen/tasks/${taskId}/approve`, {});
     expect((await api('admin', 'GET', '/api/kaizen/ideas')).data.find((i: any) => i.id === idea.data.id).stage).toBe('TEKSHIRUV');
     expect((await api('admin', 'POST', `/api/kaizen/ideas/${idea.data.id}/stage`, { stage: 'JORIY' })).status).toBe(400);

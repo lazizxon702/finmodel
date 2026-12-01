@@ -103,7 +103,7 @@ export const DdsPage: React.FC = () => {
 
   // Filtrlar
   // Davr: standart "Hammasi" (sana chegarasiz) — avvalgi ko'rinish saqlanadi; "dan–gacha" qo'lda tanlanadi
-  const [range, setRange] = useState<DateRangeValue>(() => defaultDateRange('all'));
+  const [range, setRange] = useState<DateRangeValue>(() => defaultDateRange('month'));
   const [typeFilter, setTypeFilter] = useState('');
   const [accountFilter, setAccountFilter] = useState('');
   const [sourceFilter, setSourceFilter] = useState('');
@@ -299,7 +299,7 @@ export const DdsPage: React.FC = () => {
   };
 
   const resetFilters = () => {
-    setRange(defaultDateRange('all'));
+    setRange(defaultDateRange('month'));
     setTypeFilter('');
     setAccountFilter('');
     setSourceFilter('');
@@ -574,6 +574,16 @@ export const DdsPage: React.FC = () => {
                     <Tr key={tx.id}>
                       <Td numeric className="font-medium text-fg-secondary">
                         {tx.txNumber}
+                        {tx.correctsId && (
+                          <span className="ml-1.5 inline-block rounded-full bg-info-soft px-1.5 py-0.5 align-middle text-[10px] font-semibold text-info">
+                            {t('periods.correction')}
+                          </span>
+                        )}
+                        {tx.isLate && (
+                          <span title={tx.lateReason || undefined} className="ml-1.5 inline-block rounded-full bg-warning-soft px-1.5 py-0.5 align-middle text-[10px] font-semibold text-warning">
+                            {t('periods.late')}
+                          </span>
+                        )}
                       </Td>
                       <Td numeric className="text-fg-secondary">
                         {tx.dateTimeLabel || formatDateTime(tx.dateTime)}

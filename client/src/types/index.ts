@@ -209,6 +209,9 @@ export interface Deal {
 export interface DdsTransaction {
   id: string;
   txNumber: string;
+  isLate?: boolean;
+  lateReason?: string | null;
+  correctsId?: string | null;
   dateTime: string;
   type: 'INCOME' | 'EXPENSE';
   account: 'CASH' | 'BANK_CARD' | 'SETTLEMENT_ACCOUNT';

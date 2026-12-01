@@ -1,5 +1,6 @@
 import React from 'react';
 import { cn } from '../../lib/cn';
+import { CountUp } from './CountUp';
 
 export type Tone = 'neutral' | 'brand' | 'success' | 'warning' | 'danger' | 'info' | 'violet';
 
@@ -89,7 +90,7 @@ export const StatCard: React.FC<StatCardProps> = ({
           hero ? 'fm-stat-value-hero text-fg' : ['fm-stat-value', VALUE_TONE[tone]]
         )}
       >
-        {value}
+        <CountUp value={value} />
       </p>
       {hint && <p className="mt-1.5 text-xs leading-snug text-fg-muted">{hint}</p>}
     </>

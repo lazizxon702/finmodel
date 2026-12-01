@@ -35,6 +35,7 @@ import { DailyTable, SegmentTable } from '../components/dashboard/DashboardTable
 import { KpiDetailsModal, type KpiMetric } from '../components/dashboard/KpiDetailsModal';
 import { apiErrorMessage, periodLabel, rangeParams } from '../components/dashboard/period';
 import { useTranslation } from '../context/LanguageContext';
+import { monthLabel, usePeriods } from '../services/periods';
 import { useRealtime } from '../context/SocketContext';
 import { formatDate, formatMoney, formatNumber, todayYmd } from '../utils/format';
 
@@ -55,8 +56,11 @@ const KPI_CARDS: { metric: KpiMetric; icon: React.ReactNode; tone: Tone; big?: b
 const axisTick = { fontSize: 11, fill: chartColors.tick };
 
 export const DashboardPage: React.FC = () => {
-  const { t } = useTranslation();
-  const [range, setRange] = useState<DateRangeValue>(() => defaultDateRange('today'));
+  const { t, language } = useTranslation();
+  // O'tgan oy hali "Tekshiruvda" bo'lsa — qoldiqlar dastlabki ekani eslatiladi
+  const periodsState = usePeriods();
+  const reviewMonth = periodsState?.periods.find((x) => x.status === 'REVIEW' && !x.isCurrent)?.ym || null;
+  const [range, setRange] = useState<DateRangeValue>(() => defaultDateRange('month'));
   const [swotData, setSwotData] = useState<any>(null);
   const [activeTab, setActiveTab] = useState<SegmentTab>('daily');
   const [loading, setLoading] = useState(true);
@@ -116,6 +120,11 @@ export const DashboardPage: React.FC = () => {
 
   return (
     <div className="space-y-5 sm:space-y-6">
+      {reviewMonth && (
+        <p className="rounded-control bg-warning-soft px-4 py-2.5 text-sm font-medium text-warning">
+          {t('periods.not_closed_hint', { month: monthLabel(reviewMonth, language) })}
+        </p>
+      )}
       <PageHeader
         icon={<LayoutDashboard />}
         title={t('dashboardPage.title')}

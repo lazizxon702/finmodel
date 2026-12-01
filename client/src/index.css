@@ -5,7 +5,7 @@
 /* ==========================================================================
    Macmobi ERP dizayn tizimi — rang tokenlari
    --------------------------------------------------------------------------
-   G'oya: sovuq, toza yorug' fon + oq sirtlar + siyoh-ko'k matn; brend rangi —
+   G'oya (01.12.2026 dan): sovuq oq-ko'k fon + bo'rtma (skevomorf) sirtlar + to'q ko'k panellar; brend rangi —
    logotipdagi to'yingan ko'k, logotipdagi to'q sariq nuqta esa "uchqun" (spark)
    sifatida faqat faol menyu bandida ishlatiladi. Pul ma'nolari barqaror:
    kirim — zumrad, chiqim — marjon-qizil, kutilmoqda — qahrabo, Trust/agent — binafsha.
@@ -19,29 +19,30 @@
   :root {
     color-scheme: light;
 
-    /* Fonlar */
-    --bg-app: 241 245 251;        /* sahifa foni — sovuq oq-ko'k */
-    --bg-surface: 255 255 255;    /* karta, panel, jadval */
-    --bg-surface-2: 240 244 250;  /* jadval sarlavhasi, ichki blok, hover */
+    /* Fonlar — sovuq oq-ko'k (skevomorf uslub, 01.12.2026; egasi jigarrangni ko'kka almashtirdi) */
+    --bg-app: 212 223 240;        /* sahifa foni — och ko'k-kulrang */
+    --bg-sheet: 231 238 249;      /* kontent "taxta"si (desktop) */
+    --bg-surface: 248 250 254;    /* karta, panel, jadval */
+    --bg-surface-2: 227 235 247;  /* jadval sarlavhasi, ichki blok, hover */
     --bg-elevated: 255 255 255;   /* modal, dropdown */
 
-    /* Matn — siyoh-ko'k (logotip yozuvi rangi) */
+    /* Matn — siyoh-ko'k */
     --fg: 14 27 61;
     --fg-secondary: 56 70 104;
     --fg-muted: 92 105 135;
     --fg-inverse: 255 255 255;
 
     /* Chegaralar */
-    --line: 224 230 241;
-    --line-strong: 196 206 224;
+    --line: 215 224 240;
+    --line-strong: 186 200 224;
 
-    /* Brend (to'ldirilgan tugma) va accent (sirt ustidagi matn/ikonka) */
+    /* Brend (to'ldirilgan tugma — ko'k) va accent (sirt ustidagi matn/ikonka) */
     --brand: 35 96 240;
     --brand-hover: 26 79 214;
     --brand-fg: 255 255 255;
-    --brand-soft: 229 237 255;
+    --brand-soft: 225 235 255;
     --accent: 29 82 219;
-    --spark: 255 138 31;          /* logotipdagi to'q sariq nuqta */
+    --spark: 255 138 31;           /* logotipdagi to'q sariq nuqta (kichik urg'u) */
 
     /* Holat ranglari: asosiy (matn/ikonka), -soft (yumshoq fon), -solid (to'ldirilgan fon) */
     --success: 4 120 87;
@@ -61,25 +62,28 @@
     --violet-soft: 239 233 255;
     --violet-solid: 124 77 255;
 
-    /* Yon menyu — ikkala mavzuda ham to'q ko'k */
-    --nav-bg: 13 27 77;
-    --nav-bg-2: 8 17 52;
+    /* To'q panellar (yuqori tasma, rels, pastki tablar, mobil menyu) — to'q ko'k */
+    --nav-bg: 24 44 110;
+    --nav-bg-2: 9 18 54;
     --nav-fg: 255 255 255;
-    --nav-muted: 172 186 226;
+    --nav-muted: 176 190 228;
 
-    --overlay: 9 16 40;           /* modal orqa foni */
-    --shadow-color: 23 43 99;     /* soyalar ko'kimtir — kulrang "kir" bo'lmasin */
+    --overlay: 9 16 40;          /* modal orqa foni */
+    --shadow-color: 23 43 99;     /* soyalar ko'kimtir */
     --shadow-strength: 1;
+    --hl: 255 255 255;            /* bo'rtma sirtning yuqori "yorug'lik" chizig'i */
+    --hl-strength: 0.85;
   }
 
   .dark {
     color-scheme: dark;
 
-    /* Kulrang-qora emas — chuqur to'q ko'k; har qatlam aniq ochroq */
-    --bg-app: 9 15 38;
-    --bg-surface: 17 26 58;
-    --bg-surface-2: 24 35 74;
-    --bg-elevated: 30 43 88;
+    /* To'q rejim — chuqur to'q ko'k; har qatlam aniq ochroq */
+    --bg-app: 7 12 32;
+    --bg-sheet: 12 19 46;
+    --bg-surface: 18 27 60;
+    --bg-surface-2: 25 36 76;
+    --bg-elevated: 31 44 90;
 
     --fg: 238 242 255;
     --fg-secondary: 196 205 234;
@@ -113,7 +117,7 @@
     --violet-soft: 44 34 100;
     --violet-solid: 124 77 255;
 
-    --nav-bg: 14 25 70;
+    --nav-bg: 20 36 92;
     --nav-bg-2: 8 14 40;
     --nav-fg: 255 255 255;
     --nav-muted: 164 178 220;
@@ -121,6 +125,8 @@
     --overlay: 2 5 16;
     --shadow-color: 0 0 0;
     --shadow-strength: 2.4;
+    --hl: 255 255 255;
+    --hl-strength: 0.06;
   }
 
   /* Chop etishda har doim yorug' palitra (dark rejimda ham qog'oz oq bo'ladi) */
@@ -149,6 +155,8 @@
   body {
     @apply font-sans antialiased;
     background-color: rgb(var(--bg-app)) !important;
+    background-image: radial-gradient(120% 80% at 50% 0%, rgb(var(--hl) / calc(var(--hl-strength) * 0.45)) 0%, transparent 60%);
+    background-attachment: fixed;
     color: rgb(var(--fg)) !important;
     text-rendering: optimizeLegibility;
   }
@@ -271,9 +279,14 @@
     --line: 104 146 246;
     --line-strong: 140 174 250;
   }
+  /* To'q panel ichida sirtlar ham to'q — ichidagi odatiy tugmalar (til, mavzu) o'zi moslashadi */
   .fm-nav {
-    --line: 36 52 112;
-    --line-strong: 58 78 150;
+    --line: 46 66 132;
+    --line-strong: 70 92 164;
+    --bg-surface: 40 60 128;
+    --bg-surface-2: 54 76 148;
+    --bg-elevated: 40 60 128;
+    --brand-soft: 54 76 148;
   }
 
   .fm-hero {
@@ -286,8 +299,9 @@
       radial-gradient(120% 140% at 100% 0%, rgb(96 152 255 / 0.55) 0%, transparent 55%),
       linear-gradient(135deg, rgb(20 48 150) 0%, rgb(35 96 240) 100%);
     box-shadow:
-      0 1px 2px rgb(var(--shadow-color) / 0.1),
-      0 14px 32px -14px rgb(35 96 240 / 0.55);
+      inset 0 1px 0 rgb(255 255 255 / 0.14),
+      0 1px 2px rgb(var(--shadow-color) / 0.2),
+      0 16px 32px -16px rgb(var(--shadow-color) / 0.7);
   }
   /* Ichidagi chegaralar va ichki bloklar shaffof oq bo'ladi */
   .fm-hero :is(.border-line, .border-line-strong, .divide-line > :not([hidden]) ~ :not([hidden])) {
@@ -302,9 +316,7 @@
 
   .fm-nav {
     background-color: rgb(var(--nav-bg));
-    background-image:
-      radial-gradient(90% 40% at 0% 0%, rgb(47 107 245 / 0.32) 0%, transparent 70%),
-      linear-gradient(180deg, rgb(var(--nav-bg)) 0%, rgb(var(--nav-bg-2)) 100%);
+    background-image: linear-gradient(180deg, rgb(var(--nav-bg)) 0%, rgb(var(--nav-bg-2)) 100%);
     scrollbar-color: rgb(255 255 255 / 0.2) transparent;
   }
   .fm-nav ::-webkit-scrollbar-thumb {
@@ -312,6 +324,58 @@
   }
   .fm-nav :where(a, button):focus-visible {
     outline-color: rgb(var(--spark));
+  }
+
+  /* ---- Skevomorf qobiq (01.12.2026) ---- */
+  /* To'q "tabletka" panel: yuqori tasma, chap rels, pastki tablar */
+  .fm-pill {
+    border: 1px solid rgb(0 0 0 / 0.35);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.16),
+      inset 0 -1px 0 rgb(0 0 0 / 0.35),
+      0 2px 4px rgb(var(--shadow-color) / calc(0.25 * var(--shadow-strength))),
+      0 16px 28px -14px rgb(var(--shadow-color) / calc(0.6 * var(--shadow-strength)));
+  }
+  /* To'q panel ichidagi botiq maydon (AI so'rov qatori) */
+  .fm-pill-well {
+    background: rgb(0 0 0 / 0.38);
+    box-shadow: inset 0 2px 4px rgb(0 0 0 / 0.5), inset 0 -1px 0 rgb(255 255 255 / 0.08);
+  }
+  /* To'q panel ustidagi faol band — och bo'rtma tugma */
+  .fm-knob {
+    color: rgb(14 27 61);
+    background: linear-gradient(180deg, rgb(255 255 255) 0%, rgb(210 224 247) 100%);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.9),
+      inset 0 -2px 3px rgb(52 80 150 / 0.35),
+      0 3px 8px rgb(0 0 0 / 0.45);
+  }
+  /* Kontent "taxta"si — faqat keng ekranda; burchaklarida "vint"lar */
+  @media (min-width: 1024px) {
+    .fm-board {
+      position: relative;
+      border-radius: 1.75rem;
+      border: 1px solid rgb(var(--hl) / calc(var(--hl-strength) * 0.7));
+      background: rgb(var(--bg-sheet));
+      box-shadow:
+        inset 0 1px 0 rgb(var(--hl) / var(--hl-strength)),
+        0 2px 4px rgb(var(--shadow-color) / calc(0.1 * var(--shadow-strength))),
+        0 30px 60px -30px rgb(var(--shadow-color) / calc(0.55 * var(--shadow-strength)));
+    }
+    .fm-screw {
+      position: absolute;
+      width: 9px;
+      height: 9px;
+      border-radius: 9999px;
+      background: radial-gradient(circle at 35% 30%, rgb(var(--hl) / 0.9), rgb(var(--line-strong)) 60%, rgb(var(--shadow-color) / 0.5));
+      box-shadow: 0 1px 1px rgb(var(--shadow-color) / 0.4), inset 0 0 0 1px rgb(var(--shadow-color) / 0.15);
+      pointer-events: none;
+    }
+  }
+  @media (max-width: 1023.98px) {
+    .fm-screw {
+      display: none;
+    }
   }
 
   /* StatCard: qiymat o'lchami kartaning o'z kengligiga bog'liq (tor ustunda kichrayadi, sinmaydi).
@@ -600,10 +664,11 @@
 .card-3d {
   background: rgb(var(--bg-surface));
   border: 1px solid rgb(var(--line));
-  border-radius: 1rem;
+  border-radius: 1.25rem;
   box-shadow:
-    0 1px 2px rgb(var(--shadow-color) / 0.05),
-    0 8px 24px -12px rgb(var(--shadow-color) / 0.12);
+    inset 0 1px 0 rgb(var(--hl) / var(--hl-strength)),
+    0 1px 2px rgb(var(--shadow-color) / calc(0.1 * var(--shadow-strength))),
+    0 12px 24px -14px rgb(var(--shadow-color) / calc(0.32 * var(--shadow-strength)));
   color: rgb(var(--fg));
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
@@ -1223,4 +1288,116 @@
   .no-print {
     display: none !important;
   }
+}
+
+/* ==========================================================================
+   Sayt animatsiyalari (01.12.2026): sahifa "portal"dan ochiladi, bloklar navbat bilan ko'tariladi,
+   ko'rsatkich kartalari va jadval qatorlari ketma-ket chiqadi. Faqat "backwards" to'ldirish —
+   animatsiya tugagach transform/filter qolmaydi (fixed elementlar buzilmaydi).
+   Harakatni kamaytirish sozlamasida hammasi darhol ko'rinadi (yuqoridagi umumiy qoida).
+   ========================================================================== */
+@keyframes fm-portal-in {
+  from {
+    opacity: 0;
+    transform: perspective(1200px) translateZ(-60px) scale(0.985);
+    filter: blur(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    filter: none;
+  }
+}
+@keyframes fm-rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes fm-row-in {
+  from {
+    opacity: 0;
+    transform: translateX(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes fm-dot-pop {
+  0% { transform: scale(0); }
+  60% { transform: scale(1.8); }
+  100% { transform: scale(1); }
+}
+@keyframes fm-shine {
+  from { background-position: 150% 0; }
+  to { background-position: -50% 0; }
+}
+.fm-page {
+  animation: fm-portal-in 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  transform-origin: 50% 0;
+}
+/* Sahifa ildizining bevosita bloklari navbat bilan */
+.fm-page > * > * {
+  animation: fm-rise 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+.fm-page > * > *:nth-child(1) { animation-delay: 60ms; }
+.fm-page > * > *:nth-child(2) { animation-delay: 120ms; }
+.fm-page > * > *:nth-child(3) { animation-delay: 180ms; }
+.fm-page > * > *:nth-child(4) { animation-delay: 240ms; }
+.fm-page > * > *:nth-child(5) { animation-delay: 300ms; }
+.fm-page > * > *:nth-child(n + 6) { animation-delay: 360ms; }
+/* Ko'rsatkich kartalari — panjarada ketma-ket */
+.fm-page .fm-stat {
+  animation: fm-rise 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+.fm-page :nth-child(1) > .fm-stat, .fm-page .fm-stat:nth-child(1) { animation-delay: 140ms; }
+.fm-page :nth-child(2) > .fm-stat, .fm-page .fm-stat:nth-child(2) { animation-delay: 200ms; }
+.fm-page :nth-child(3) > .fm-stat, .fm-page .fm-stat:nth-child(3) { animation-delay: 260ms; }
+.fm-page :nth-child(4) > .fm-stat, .fm-page .fm-stat:nth-child(4) { animation-delay: 320ms; }
+.fm-page .fm-stat:nth-child(n + 5) { animation-delay: 380ms; }
+/* Kartaga sichqoncha kelganda ozgina ko'tariladi */
+.fm-stat {
+  transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.2s ease, border-color 0.15s ease;
+}
+@media (hover: hover) {
+  .fm-stat:hover {
+    transform: translateY(-2px);
+  }
+}
+/* Asosiy (ko'k) kartada bir marta yaltiroq o'tadi */
+.fm-page .fm-hero.fm-stat::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(110deg, transparent 35%, rgb(255 255 255 / 0.16) 50%, transparent 65%) no-repeat;
+  background-size: 250% 100%;
+  background-position: -50% 0;
+  animation: fm-shine 1.4s ease-in-out 0.6s backwards;
+}
+/* Jadval qatorlari — dastlabki 12 tasi ketma-ket */
+.fm-page tbody > tr {
+  animation: fm-row-in 0.35s ease-out backwards;
+}
+.fm-page tbody > tr:nth-child(1) { animation-delay: 180ms; }
+.fm-page tbody > tr:nth-child(2) { animation-delay: 210ms; }
+.fm-page tbody > tr:nth-child(3) { animation-delay: 240ms; }
+.fm-page tbody > tr:nth-child(4) { animation-delay: 270ms; }
+.fm-page tbody > tr:nth-child(5) { animation-delay: 300ms; }
+.fm-page tbody > tr:nth-child(6) { animation-delay: 330ms; }
+.fm-page tbody > tr:nth-child(7) { animation-delay: 360ms; }
+.fm-page tbody > tr:nth-child(8) { animation-delay: 390ms; }
+.fm-page tbody > tr:nth-child(9) { animation-delay: 420ms; }
+.fm-page tbody > tr:nth-child(10) { animation-delay: 450ms; }
+.fm-page tbody > tr:nth-child(11) { animation-delay: 480ms; }
+.fm-page tbody > tr:nth-child(n + 12) { animation-delay: 500ms; }
+/* Menyuda tanlangan bo'lim nuqtasi "otilib" chiqadi */
+.fm-nav-dot {
+  animation: fm-dot-pop 0.4s cubic-bezier(0.2, 0.8, 0.2, 1);
 }

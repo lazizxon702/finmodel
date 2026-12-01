@@ -70,7 +70,7 @@ const profitClass = (v: unknown) => (Number(v) < 0 ? 'text-danger' : 'text-succe
 // P&L va pul oqimi — tanlangan davr uchun; kartochkalar, debitorlik/kreditorlik va balans — joriy holat.
 export const FinancesSummaryPage: React.FC = () => {
   const { t } = useTranslation();
-  const [range, setRange] = useState<DateRangeValue>(() => defaultDateRange('all'));
+  const [range, setRange] = useState<DateRangeValue>(() => defaultDateRange('month'));
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);

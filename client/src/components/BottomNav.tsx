@@ -98,17 +98,17 @@ export const BottomNav: React.FC<BottomNavProps> = ({ onOpenSidebar }) => {
   const itemClass = (active: boolean) =>
     cn(
       'relative flex min-w-0 flex-col items-center justify-center gap-0.5 px-1 text-[11px] leading-tight transition-colors',
-      active ? 'font-semibold text-accent' : 'font-medium text-fg-muted hover:text-fg'
+      active ? 'font-semibold text-white' : 'font-medium text-nav-muted hover:text-white'
     );
 
   // Ikonka atrofidagi "tabletka": faol tabda yumshoq brend foni
   const iconWrap = (active: boolean) =>
-    cn('relative flex h-8 w-14 items-center justify-center rounded-full transition-colors', active && 'bg-brand-soft');
+    cn('relative flex h-8 w-14 items-center justify-center rounded-full transition-colors', active && 'fm-knob');
 
   return (
     <nav
       aria-label={t('layout.bottom_nav')}
-      className="no-print fixed bottom-0 left-0 right-0 z-40 border-t border-line bg-surface/95 pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_24px_-12px_rgb(var(--shadow-color)/0.18)] backdrop-blur-md lg:hidden"
+      className="fm-nav fm-pill no-print fixed bottom-[calc(0.5rem+env(safe-area-inset-bottom))] left-2 right-2 z-40 mx-auto max-w-md rounded-[2rem] lg:hidden"
     >
       <div
         className="mx-auto grid h-16 max-w-md items-stretch"
@@ -133,7 +133,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({ onOpenSidebar }) => {
             <Menu className="h-5 w-5" aria-hidden="true" />
             {notifications.length > 0 && (
               <span
-                className="absolute right-3 top-0.5 h-2.5 w-2.5 rounded-full border-2 border-surface bg-danger-solid"
+                className="absolute right-3 top-0.5 h-2.5 w-2.5 rounded-full border-2 border-nav bg-danger-solid"
                 aria-label={t('layout.new_notifications', { count: notifications.length })}
               />
             )}

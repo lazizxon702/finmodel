@@ -4,6 +4,9 @@ import { useTranslation } from '../../context/LanguageContext';
 import { periodRange, todayYmd, type PeriodMode, type PeriodRange } from '../../utils/format';
 import { SegmentedControl } from './Tabs';
 import { controlClass } from './Field';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { Badge } from './Badge';
+import { lastDayOfYm, monthLabel, shiftYm, statusOf, usePeriods } from '../../services/periods';
 
 export type DateRangeValue = PeriodRange;
 
@@ -15,6 +18,8 @@ export interface DateRangeFilterProps {
   modes?: Exclude<PeriodMode, 'custom'>[];
   /** Sana oralig'i maydonlarini yashirish */
   hideCustomRange?: boolean;
+  /** Oy almashtirgichni (◀ Dekabr 2026 ▶) yashirish */
+  hideMonthSwitcher?: boolean;
   className?: string;
 }
 
@@ -36,9 +41,21 @@ export const DateRangeFilter: React.FC<DateRangeFilterProps> = ({
   onChange,
   modes = ['today', 'week', 'month', 'all'],
   hideCustomRange,
+  hideMonthSwitcher,
   className,
 }) => {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
+  const periods = usePeriods();
+
+  // Oy almashtirgich: ko'rsatilayotgan oy = oraliq boshlanishining oyi (oraliq bo'sh bo'lsa — joriy oy)
+  const currentYm = todayYmd().slice(0, 7);
+  const shownYm = (value.startDate || todayYmd()).slice(0, 7);
+  const wholeMonth = value.startDate.slice(0, 7) === value.endDate.slice(0, 7) && value.startDate.endsWith('-01');
+  const goMonth = (ym: string) =>
+    onChange(ym === currentYm ? periodRange('month') : { mode: 'custom', startDate: `${ym}-01`, endDate: lastDayOfYm(ym) });
+  const shownStatus = statusOf(periods, shownYm);
+  const stepClass =
+    'flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-fg-secondary transition-colors hover:bg-surface hover:text-fg disabled:cursor-not-allowed disabled:opacity-40 sm:h-8 sm:w-8';
 
   const items = modes.map((mode) => ({ value: mode as PeriodMode, label: t(`period.${mode}`) }));
 
@@ -56,6 +73,36 @@ export const DateRangeFilter: React.FC<DateRangeFilterProps> = ({
 
   return (
     <div className={cn('flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center', className)}>
+      {!hideMonthSwitcher && (
+        <div className="inline-flex items-center gap-1 self-start rounded-full border border-line bg-surface-2 p-[3px] shadow-well">
+          <button type="button" onClick={() => goMonth(shiftYm(shownYm, -1))} aria-label={t('periods.prev_month')} title={t('periods.prev_month')} className={stepClass}>
+            <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            onClick={() => goMonth(shownYm)}
+            className={cn(
+              'flex min-w-[8.5rem] items-center justify-center gap-2 rounded-full px-3 py-1.5 text-sm transition-colors',
+              wholeMonth || value.mode === 'month' ? 'bg-surface font-semibold text-fg shadow-raised' : 'font-medium text-fg-secondary hover:text-fg'
+            )}
+          >
+            {monthLabel(shownYm, language)}
+            {shownStatus && shownStatus !== 'OPEN' && (
+              <Badge tone={shownStatus === 'REVIEW' ? 'warning' : 'neutral'}>{t(`periods.status.${shownStatus}`)}</Badge>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => goMonth(shiftYm(shownYm, 1))}
+            disabled={shownYm >= currentYm}
+            aria-label={t('periods.next_month')}
+            title={t('periods.next_month')}
+            className={stepClass}
+          >
+            <ChevronRight className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+      )}
       <SegmentedControl
         ariaLabel={t('period.label')}
         items={items}

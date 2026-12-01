@@ -25,6 +25,7 @@ import {
   normalizeName,
   personNameKey,
   isDaftarDeal,
+  tashkentMonthKey,
 } from './calculation.service';
 import { isTrustIncomeCategory, rebuildAccountBalances, syncStoreDebtForDeal, syncTrustDebtForDeal } from './ledger.service';
 import { applySaleToDeals, lockSale } from './sale.service';
@@ -1577,6 +1578,24 @@ export async function syncDdsFromGoogleSheets(customUrl?: string, options: SyncD
           txNumber: e.txNumber,
           reason: `bazada shu raqamli boshqa yozuv bor (manba: ${e.source}, summa: ${Number(e.amount)}) — varaqdagi qator yozilmadi`,
         });
+      }
+    }
+    // Davrlar (01.12.2026): YOPILGAN oy o'zgarmaydi — bazadagi shu oy yozuvi almashtirilmaydi, varaqdagi shu oy
+    // sanali qator ham yozilmaydi (eski import qayta yozilib ketmasin). Ochiq va tekshiruvdagi oylar avvalgidek.
+    const closedYms = new Set(
+      (await prisma.period.findMany({ where: { status: 'CLOSED' }, select: { ym: true } })).map((p) => p.ym)
+    );
+    if (closedYms.size) {
+      const inClosed = (d: Date) => closedYms.has(tashkentMonthKey(d));
+      const lockedTx = new Set<string>();
+      for (const e of existing) if (inClosed(e.dateTime)) lockedTx.add(e.txNumber);
+      for (const i of items) if (inClosed(new Date(i.dateTime))) lockedTx.add(i.txNumber);
+      if (lockedTx.size) {
+        const lockedIds = new Set(existing.filter((e) => lockedTx.has(e.txNumber)).map((e) => e.id));
+        for (let k = replaceIds.length - 1; k >= 0; k--) if (lockedIds.has(replaceIds[k])) replaceIds.splice(k, 1);
+        for (const tx of lockedTx) {
+          if (!conflicts.some((c) => c.txNumber === tx)) conflicts.push({ txNumber: tx, reason: "yopilgan oyga tegishli — o'zgartirilmadi" });
+        }
       }
     }
     const conflictSet = new Set(conflicts.map((c) => c.txNumber));

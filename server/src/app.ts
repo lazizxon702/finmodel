@@ -40,6 +40,9 @@ import daftarRoutes from './routes/daftar.routes';
 import salesRoutes from './routes/sales.routes';
 import controlRoutes from './routes/control.routes';
 import kaizenRoutes from './routes/kaizen.routes';
+import periodsRoutes from './routes/periods.routes';
+import staffRoutes from './routes/staff.routes';
+import attendanceRoutes from './routes/attendance.routes';
 
 const app = express();
 
@@ -84,6 +87,9 @@ app.use('/api/daftar-reports', daftarRoutes);
 app.use('/api/sales', salesRoutes);
 app.use('/api/control', controlRoutes);
 app.use('/api/kaizen', kaizenRoutes);
+app.use('/api/periods', periodsRoutes);
+app.use('/api/staff', staffRoutes);
+app.use('/api/attendance', attendanceRoutes);
 
 // Health check
 app.get('/api/health', (req, res) => {
