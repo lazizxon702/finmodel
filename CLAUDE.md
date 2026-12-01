@@ -49,11 +49,11 @@ Oqibat: bu operatorlar ham davomat jadvalida chiqadi ("Keldim" bosmasa "Kelmadi"
 "Erkin nom (admin)" tugmasi olib tashlandi. Server `productCatalog.ts` `productItemProblem`: to'ldirgich nom ("-", ".", 3 belgidan kam/harfsiz) rad; telefonga o'xshasa (`looksLikePhone` — iphone, samsung, redmi, "pro max" …) rang va xotira majburiy.
 Klient `PhoneSelector.tsx` (xuddi shu so'zlar ro'yxati). Bu 29.11 dagi "erkin nom faqat admin" qoidasini ALMASHTIRADI. Testlar: product.catalog + deals.integration o'tdi.
 
-**01.12 tun — maishiy texnika omborga IMEI'SIZ qabul qilinadi (egasi; LOKALDA, jonliga CHIQMAGAN — "chiqar" kutilmoqda):** `productCatalog.ts` `needsImei` — IMEI faqat telefonda majburiy
+**01.12 tun — maishiy texnika omborga IMEI'SIZ qabul qilinadi (egasi; JONLIDA — deploy 01.12 tun, commit 6792439):** `productCatalog.ts` `needsImei` — IMEI faqat telefonda majburiy
 (katalog modeli, "Telefon" turi, nomi telefonga o'xshash yoki nomi BO'SH tovar); `dealChecks.service.ts` `warehouseImeiProblem` shuni ishlatadi (inventory `/status`, deals POST/PUT). Yozilgan IMEI baribir tekshiriladi.
 `looksLikePhone`: nomda telefon bo'lmagan tur so'zi bo'lsa ("Samsung muzlatgich") telefon emas. Skaner bilan qabul (`/receive`) hamon IMEI so'raydi. Bu 23.11 dagi "IMEI'siz tovar — admin sabab bilan" qoidasini ALMASHTIRADI. Testlar 457/457.
 
-**01.12 tun — KASSA YANGI OYDAN (egasi: "pul harakati yangi oydan, eski oy bilan aralashmasin"; LOKALDA, jonliga CHIQMAGAN — "chiqar" kutilmoqda; bazaga sxema o'zgarishi YO'Q):**
+**01.12 tun — KASSA YANGI OYDAN (egasi: "pul harakati yangi oydan, eski oy bilan aralashmasin"; JONLIDA — server+klient deploy 01.12 tun, commit 530002e; bazaga sxema o'zgarishi YO'Q; boshlang'ich qoldiq jonlida hali 0 — egasi kiritadi):**
 hisob qoldiqlari = boshlang'ich qoldiq + `CASH_START_YMD` ('2026-12-01', `calculation.service.ts`) dan keyingi DDS yozuvlari; eski oy yozuvlari o'chirilmaydi, faqat joriy kassaga qo'shilmaydi.
 `ledger.service.ts`: `getAccountBalances` (yangi hisob — DDS, Trust, sotuv, P&L/Balans, AI hammasi shundan oladi), `getStoredAccountBalances` (AccountBalance jadvali — boshidan beri, faqat moslik tekshiruvi uchun),
 `cashStartDate` (avtotestda o'chiq, `CASH_START=on` bilan yoqiladi), `getCashOpening`/`saveCashOpening` (AppSetting `cash_opening.<hisob>`, standart 0; jurnal `CashOpening`). API `PUT /api/dds/opening` (ADMIN/CFO, sabab ≥5 belgi);
