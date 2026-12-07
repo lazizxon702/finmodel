@@ -142,7 +142,8 @@ export function dealPermissions(role: Role | string | null | undefined, deal: De
     // Tasdiqlangan chekni faqat ADMIN o'zgartiradi/o'chiradi (sabab bilan — egasi, 23.11.2026)
     edit: status === 'APPROVED' ? admin : role !== 'VIEWER',
     remove: status === 'APPROVED' ? admin : admin || role === 'MANAGER' || (scoped && status === 'PENDING_APPROVAL'),
-    approve: admin && status !== 'APPROVED',
+    // Kassir pul berayotganda o'zi tasdiqlaydi — faqat tasdiq kutayotgan chekni (egasi, 07.12.2026); rad etish faqat adminda
+    approve: (admin && status !== 'APPROVED') || (role === 'CASHIER' && status === 'PENDING_APPROVAL'),
     reject: admin && status === 'PENDING_APPROVAL',
     expense: canUseExpense(role) && status === 'APPROVED' && !deal.checkExpense,
   };

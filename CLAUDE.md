@@ -69,6 +69,11 @@ QARZNI KAMAYTIRISH (egasi "qo'shish kerak" dedi, 01.12 tun; jonlida): sahifada "
 Qarz qoldig'i = `APP_DEBT_START_YMD` (2026-12-01) dan beri tasdiqlangan cheklar limiti − to'lovlar (`appDebtBalance`), davr filtriga bog'liq emas; ortiqcha to'lov cheklanmagan (qoldiq manfiy bo'ladi). TAXMIN (egasi tasdiqlamagan): ilova TO'LIQ yechilgan limitni beradi; qarz 01.12 dan boshlanadi.
 OCHIQ: Uzum, Hamroh, Open provayderlari va ularning foizi Spravochnikda yo'q (egasi qo'shadi — foizsiz provayderda chek saqlanmaydi); PUT'da provayder ilovaga almashtirilsa eski tovar o'chmaydi. Testlar 464/464.
 
+**07.12 — KASSIR CHEKNI O'ZI TASDIQLAYDI (egasi: "kassir pul berayotganda tasdiqlashi kerak"; LOKALDA, lokal commit; JONLIGA CHIQMAGAN — egasining "chiqar"i kutilmoqda; bazaga yozilmaydi):**
+`calculation.service.ts` `canApproveDeal` — ADMIN: kutayotgan va rad etilgan chek; KASSIR: FAQAT tasdiq kutayotgan chek. `deals.routes.ts` `/approve` → ADMIN+CASHIER; hujjatsiz chek / faktik summa farqi (bardoshdan katta) — kassir sabab bilan O'TKAZA OLMAYDI (`overridable: false`), faqat admin.
+Rad etish, tasdiqlangan chekni tahrirlash/o'chirish — hamon faqat admin. Klient: kassir menyusida "Bitimlar" (`Sidebar.tsx` ROLE_PERMISSIONS, nishon bilan; `BottomNav`), sahifa "Tasdiq kutilmoqda" yorlig'ida ochiladi (`DealsPage`), `dealUtils.dealPermissions.approve`.
+Kassir Bitimlar sahifasida HAMMA cheklarni va foyda/agent summalarini ko'radi (yashirilmagan — egasi so'ramagan); o'zi kiritgan chekni ham o'zi tasdiqlay oladi. Bu 20.11 dagi "faqat admin tasdiqlaydi" qoidasini kengaytiradi. Testlar 466/466; lokalda kassir akkaunti bilan ko'rilgan (tugma va oyna; tasdiq bosilmagan).
+
 ## 01.12 — YANGI DIZAYN + MENYU + DAVRLAR (lokal ish tarixi; yuqoridagi band bo'yicha JONLIDA)
 Egasi video (skevomorf dashboard) va TZ hujjati berdi: Claude Docs "Dasturchi uchun TZ — 1-bosqich" (`claude.ai/artifact/TDRvhSt3y5dWNBAZN1PyCJ`, docs connector bilan o'qiladi) —
 4 blok, tartibi: (2) yangi oydan ishlash/davrlar → (1) tuzilma/xodimlar → (4) davomat (Keldim/Ketdim, selfi, ofis IP) → (3) vazifalar (so'rov, kuzatuvchi, shablonlar, avto-vazifalar).

@@ -697,6 +697,17 @@ export function initialApprovalStatus(role?: string | null): 'PENDING_APPROVAL' 
   return !role || role === 'ADMIN' ? 'APPROVED' : 'PENDING_APPROVAL';
 }
 
+/**
+ * Chekni kim tasdiqlaydi (egasi, 07.12.2026: "kassir pul berayotganda o'zi tasdiqlaydi"):
+ * ADMIN — tasdiq kutayotgan va rad etilgan chekni; KASSIR — FAQAT tasdiq kutayotganini
+ * (admin rad etgan chekni kassir qaytadan tasdiqlay olmaydi). Rad etish — hamon faqat ADMIN.
+ */
+export function canApproveDeal(role?: string | null, approvalStatus?: string | null): boolean {
+  if (approvalStatus === 'APPROVED') return false;
+  if (role === 'ADMIN') return true;
+  return role === 'CASHIER' && approvalStatus === 'PENDING_APPROVAL';
+}
+
 /** DDS yozuvi hisob qoldig'ini qanchaga o'zgartiradi: kirim → +, chiqim → − */
 export function balanceDelta(type: 'INCOME' | 'EXPENSE' | string, amount: number): number {
   const a = Math.abs(Number(amount) || 0);

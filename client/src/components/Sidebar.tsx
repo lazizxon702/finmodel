@@ -115,7 +115,8 @@ export const ROLE_PERMISSIONS: Record<string, string[]> = {
     '/', '/periods', '/app-debts', '/deals', '/finances', '/finmodel', '/agents-swot', '/trust', '/stores', '/qodir-ledger', '/daftar', '/control'
   ],
   MANAGER: ['/deals', '/warehouse', '/sales', '/debtors', '/agents', '/daily', '/trust', '/stores', '/qodir-ledger', '/daftar', '/control', '/app-debts'],
-  CASHIER: ['/dds', '/daily', '/balance', '/bot-payments', '/trust', '/stores', '/qodir-ledger', '/daftar']
+  // Kassir: Bitimlar — pul berayotganda chekni o'zi tasdiqlaydi (egasi, 07.12.2026)
+  CASHIER: ['/deals', '/dds', '/daily', '/balance', '/bot-payments', '/trust', '/stores', '/qodir-ledger', '/daftar']
 };
 // Vazifalar (Kaizen) — HAMMA rol uchun ochiq (har kim o'z vazifasini ko'radi va taklif yozadi; egasi, 29.11.2026)
 for (const list of Object.values(ROLE_PERMISSIONS)) if (!list.includes('/kaizen')) list.push('/kaizen');
@@ -234,7 +235,7 @@ export interface NavBadges {
 export function useNavBadges(): NavBadges {
   const { user } = useAuth();
   const { notifications } = useSocket();
-  const isAdmin = user?.role === 'ADMIN';
+  const isAdmin = user?.role === 'ADMIN' || user?.role === 'CASHIER'; // tasdiqlovchilar: admin va kassir
   const [pendingDeals, setPendingDeals] = useState(0);
   const loadPendingDeals = useCallback(() => {
     axios
@@ -276,7 +277,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose, onOpenInstall
   const financeHidden = userRole === 'REGISTRATURA';
 
   // ADMIN: tasdiq kutayotgan bitimlar soni ("Bitimlar" yonidagi nishon). Xato bo'lsa nishon ko'rinmaydi.
-  const isAdmin = user?.role === 'ADMIN';
+  const isAdmin = user?.role === 'ADMIN' || user?.role === 'CASHIER'; // tasdiqlovchilar: admin va kassir
   // Bitta-ikkita bandi bor rollarda (operator) bo'lim sarlavhasi ortiqcha
   const showGroupLabels = visibleMenuItems.length > 4;
 

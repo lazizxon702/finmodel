@@ -72,7 +72,7 @@ function tabsForRole(role?: string): TabDef[] {
     case 'CFO':
       return [TAB.dds, TAB.balance, TAB.finances, TAB.debtors];
     case 'CASHIER':
-      return [TAB.dds, TAB.trust, TAB.daily, TAB.balance];
+      return [TAB.deals, TAB.dds, TAB.trust, TAB.daily];
     case 'COO':
     case 'MANAGER':
       return [TAB.deals, TAB.warehouse, TAB.sales, TAB.debtors];

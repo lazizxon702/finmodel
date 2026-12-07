@@ -12,6 +12,7 @@ import {
   operatorShareRuleFor,
   formatTashkentDateTime,
   initialApprovalStatus,
+  canApproveDeal,
   isQodirStore,
   normalizeDealItems,
   tashkentDayRange,
@@ -2285,8 +2286,9 @@ router.put('/:id', authenticateToken, denyViewer, async (req: AuthRequest, res: 
   }
 });
 
-// POST /api/deals/:id/approve — faqat ADMIN. Bitim hisob-kitobga qo'shiladi, Trust qarzi va chek xarajati yoziladi
-router.post('/:id/approve', authenticateToken, requireRoles([Role.ADMIN]), async (req: AuthRequest, res: Response) => {
+// POST /api/deals/:id/approve — ADMIN va KASSIR (kassir pul berayotganda tasdiqlaydi — egasi, 07.12.2026).
+// Bitim hisob-kitobga qo'shiladi, Trust qarzi va chek xarajati yoziladi. Qoidalarni chetlab o'tish (sabab bilan) — faqat ADMIN.
+router.post('/:id/approve', authenticateToken, requireRoles([Role.ADMIN, Role.CASHIER]), async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
     const user = req.user!;
@@ -2297,12 +2299,16 @@ router.post('/:id/approve', authenticateToken, requireRoles([Role.ADMIN]), async
       select: { calculatedAmount: true, actualPaidAmount: true, approvalStatus: true, _count: { select: { attachments: true } } },
     });
     if (!deal0) return res.status(404).json({ error: 'Bitim topilmadi' });
+    if (deal0.approvalStatus !== 'APPROVED' && !canApproveDeal(user.role, deal0.approvalStatus)) {
+      return res.status(403).json({ error: 'Rad etilgan chekni faqat administrator tasdiqlaydi' });
+    }
     const overrides: { rule: string; reason: string }[] = [];
     const reason = overrideReasonOf(user.role, req.body);
+    const overridable = user.role === Role.ADMIN;
     // Hujjatsiz chek tasdiqlanmaydi (egasi, 23.11.2026): shartnoma surati, ilova skrini yoki tasdiq xati — kamida bittasi
     if (deal0.approvalStatus !== 'APPROVED' && deal0._count.attachments === 0) {
       const msg = "Chekka hujjat biriktirilmagan (shartnoma surati, provayder ilovasidan skrin yoki tasdiq xati) — tasdiqlab bo'lmaydi";
-      if (!reason) return res.status(400).json({ error: msg, code: 'NO_ATTACHMENT', overridable: true });
+      if (!reason) return res.status(400).json({ error: msg, code: 'NO_ATTACHMENT', overridable });
       overrides.push({ rule: msg, reason });
     }
     // Faktik berilgan summa: so'rovdan → kassir kiritgani → hisoblangan summa
@@ -2317,7 +2323,7 @@ router.post('/:id/approve', authenticateToken, requireRoles([Role.ADMIN]), async
     const tolerance = await getPayoutTolerance();
     if (Math.abs(payoutDiff) > tolerance) {
       const msg = `Faktik berilgan summa hisoblangandan ${Math.round(Math.abs(payoutDiff)).toLocaleString('ru-RU').replace(/ /g, ' ')} so'm farq qiladi (ruxsat: ${Math.round(tolerance).toLocaleString('ru-RU').replace(/ /g, ' ')})`;
-      if (!reason) return res.status(400).json({ error: msg, code: 'PAYOUT_DIFF', overridable: true });
+      if (!reason) return res.status(400).json({ error: msg, code: 'PAYOUT_DIFF', overridable });
       overrides.push({ rule: msg, reason });
     }
 

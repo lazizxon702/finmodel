@@ -257,9 +257,12 @@ describe.skipIf(!LOCAL)('Bitimlar API (lokal baza)', () => {
     const swotBefore = (await api('admin', 'GET', `/api/deals/swot-daily?${dayQuery}${store.id}`)).data;
     expect(swotBefore.summary.totalDeals).toBe(0);
 
-    // faqat ADMIN tasdiqlaydi
+    // ADMIN va KASSIR tasdiqlaydi (egasi, 07.12.2026); operator — yo'q
     expect((await api('opA', 'POST', `/api/deals/${id}/approve`, { overrideReason: 'integratsion sinov' })).status).toBe(403);
-    expect((await api('cashier', 'POST', `/api/deals/${id}/approve`, { overrideReason: 'integratsion sinov' })).status).toBe(403);
+    // kassir qoidani sabab bilan chetlab o'ta olmaydi: hujjatsiz chek — 400, "sabab yozing" taklifi yo'q
+    const cashNoDoc = await api('cashier', 'POST', `/api/deals/${id}/approve`, { overrideReason: 'integratsion sinov' });
+    expect(cashNoDoc.status).toBe(400);
+    expect(cashNoDoc.data).toMatchObject({ code: 'NO_ATTACHMENT', overridable: false });
     // tasdiqlanmagan bitimga xarajat yozilmaydi
     expect((await api('admin', 'POST', `/api/deals/${id}/expense-to-dds`, { amount: 3_500_000, account: 'CASH' })).status).toBe(409);
     // noto'g'ri hisob turi → 400, bitim tasdiqlanmay qoladi
@@ -382,6 +385,40 @@ describe.skipIf(!LOCAL)('Bitimlar API (lokal baza)', () => {
     expect(z.data.created).toBe(false);
     expect(z.data.skippedReason).toBeTruthy();
     expect(await prisma.ddsTransaction.count({ where: { dealId: zero.data.id } })).toBe(0);
+  });
+
+  it("kassir pul berayotganda chekni o'zi tasdiqlaydi: chiqim DDS'ga yoziladi; rad eta olmaydi; rad etilganni tasdiqlay olmaydi", async () => {
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    const mkDeal = async () => {
+      const r = await api('opA', 'POST', '/api/deals', dealBody());
+      expect(r.status).toBe(201);
+      expect((await api('opA', 'POST', `/api/deals/${r.data.id}/attachments`, { kind: 'CONTRACT', fileName: 's.png', mimeType: 'image/png', dataBase64: png })).status).toBe(201);
+      return r.data as { id: string; calculatedAmount: number };
+    };
+    const d = await mkDeal();
+    // faktik summa farqi katta — kassirda sabab bilan o'tkazish yo'q
+    const far = await api('cashier', 'POST', `/api/deals/${d.id}/approve`, { account: 'CASH', actualPaidAmount: Number(d.calculatedAmount) + 500_000, overrideReason: 'integratsion sinov' });
+    expect(far.status).toBe(400);
+    expect(far.data).toMatchObject({ code: 'PAYOUT_DIFF', overridable: false });
+
+    const ok = await api('cashier', 'POST', `/api/deals/${d.id}/approve`, { account: 'CASH' });
+    expect(ok.status).toBe(200);
+    expect(ok.data.deal.approvalStatus).toBe('APPROVED');
+    expect(ok.data.deal.approvedBy.id).toBe(users.cashier.id);
+    expect(ok.data.check.transaction).toMatchObject({ type: 'EXPENSE', account: 'CASH', source: 'DEAL_CHECK', dealId: d.id });
+
+    // rad etish — faqat admin; admin rad etgan chekni kassir tasdiqlay olmaydi
+    const d2 = await mkDeal();
+    expect((await api('cashier', 'POST', `/api/deals/${d2.id}/reject`, { reason: 'x' })).status).toBe(403);
+    expect((await api('admin', 'POST', `/api/deals/${d2.id}/reject`, { reason: "Summa noto'g'ri" })).status).toBe(200);
+    expect((await api('cashier', 'POST', `/api/deals/${d2.id}/approve`, { account: 'CASH' })).status).toBe(403);
+    expect(await prisma.ddsTransaction.count({ where: { dealId: d2.id } })).toBe(0);
+
+    // keyingi testlar sanog'i buzilmasin — ikkala chek o'chiriladi (chiqim ham qaytadi)
+    for (const x of [d, d2]) {
+      expect((await api('admin', 'DELETE', `/api/deals/${x.id}`, { editReason: 'integratsion sinov tozalash' })).status).toBe(200);
+    }
+    expect(await prisma.ddsTransaction.count({ where: { dealId: d.id } })).toBe(0);
   });
 
   it("admin yaratgan bitim + autoDdsExpense: darhol APPROVED va chiqim bir marta yoziladi", async () => {

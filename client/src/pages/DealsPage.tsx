@@ -86,7 +86,8 @@ export const DealsPage: React.FC = () => {
   const [providerFilter, setProviderFilter] = useState('');
   const [storeFilter, setStoreFilter] = useState('');
   const [daftarFilter, setDaftarFilter] = useState('');
-  const [approvalFilter, setApprovalFilter] = useState<ApprovalFilter>('all');
+  // Kassir sahifani tasdiq kutayotgan cheklar bilan ochadi (pul berayotganda tasdiqlaydi)
+  const [approvalFilter, setApprovalFilter] = useState<ApprovalFilter>(role === 'CASHIER' ? 'PENDING_APPROVAL' : 'all');
   const [range, setRange] = useState<DateRangeValue>(() => defaultDateRange('month'));
   const [page, setPage] = useState(1);
   // Registratura: "O'zimning cheklarim" (mine=1) yoki "Hamma bitimlar"; boshqa rollarda ishlatilmaydi
