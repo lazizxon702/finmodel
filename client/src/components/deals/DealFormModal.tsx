@@ -195,7 +195,6 @@ export const DealFormModal: React.FC<Props> = ({ deal, prefill, stores, provider
     const existing = deal ? dealItems(deal) : [];
     return existing.length ? existing.map((it) => newItemRow(it)) : [newItemRow()];
   });
-  const [debtAlert, setDebtAlert] = useState<{ hasDebt: boolean; totalDebt: number } | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   // Diskont chegarasi (egasi, 23.11.2026): server spravochnikdan beradi — min (provayder ulushi), maks 45%, Green Bazar — aniq
@@ -341,20 +340,6 @@ export const DealFormModal: React.FC<Props> = ({ deal, prefill, stores, provider
     set({ withdrawnLimit: withdrawn, calculatedAmount: Math.round(withdrawn * (1 - pct / 100)) });
   };
 
-  // Mijoz qarzdorligini tekshirish (ism maydonidan chiqilganda)
-  const checkCustomerDebt = async (name: string) => {
-    if (!name.trim()) {
-      setDebtAlert(null);
-      return;
-    }
-    try {
-      const res = await axios.get('/api/debtors/check-customer', { params: { name: name.trim() } });
-      setDebtAlert(res.data?.hasDebt ? res.data : null);
-    } catch {
-      // tekshiruv ishlamasa formani to'xtatmaymiz
-    }
-  };
-
   // Enter faqat ko'p qatorli maydon va tugmalarda ishlaydi; oddiy inputda formani yubormaydi
   const blockEnterSubmit = (e: React.KeyboardEvent<HTMLFormElement>) => {
     if (e.key === 'Enter' && (e.target as HTMLElement).tagName === 'INPUT') e.preventDefault();
@@ -389,23 +374,6 @@ export const DealFormModal: React.FC<Props> = ({ deal, prefill, stores, provider
 
     setSaving(true);
     try {
-      // Qarzdor mijoz: administrator kodi serverda tekshiriladi (brauzerda saqlanmaydi)
-      if (debtAlert?.hasDebt) {
-        let overrideOk = false;
-        if (form.adminOverrideCode.trim()) {
-          try {
-            const vr = await axios.post('/api/auth/verify-override', { code: form.adminOverrideCode });
-            overrideOk = Boolean(vr.data?.valid);
-          } catch {
-            overrideOk = false;
-          }
-        }
-        if (!overrideOk) {
-          setError(t('dealsPage.err_debt_override', { amount: formatMoney(debtAlert.totalDebt) }));
-          return;
-        }
-      }
-
       const payload: Record<string, unknown> = {
         ...form,
         // Sana "YYYY-MM-DD" — vaqtni server o'zi qo'yadi
@@ -578,7 +546,6 @@ export const DealFormModal: React.FC<Props> = ({ deal, prefill, stores, provider
                 value={form.customerName}
                 autoComplete="off"
                 onChange={(e) => set({ customerName: e.target.value })}
-                onBlur={(e) => checkCustomerDebt(e.target.value)}
               />
             </Field>
             <Field
@@ -638,24 +605,6 @@ export const DealFormModal: React.FC<Props> = ({ deal, prefill, stores, provider
             </div>
           )}
 
-          {debtAlert?.hasDebt && (
-            <div className="space-y-2 rounded-control bg-warning-soft p-3">
-              <p className="flex items-start gap-2 text-sm font-medium text-warning">
-                <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                {t('dealsPage.debt_alert', { amount: formatMoney(debtAlert.totalDebt) })}
-              </p>
-              <p className="text-xs text-fg-secondary">{t('dealsPage.debt_alert_hint')}</p>
-              <Input
-                type="password"
-                autoComplete="off"
-                className="font-mono"
-                placeholder={t('dealsPage.admin_code')}
-                aria-label={t('dealsPage.admin_code')}
-                value={form.adminOverrideCode}
-                onChange={(e) => set({ adminOverrideCode: e.target.value })}
-              />
-            </div>
-          )}
         </section>
 
         {/* Summalar */}

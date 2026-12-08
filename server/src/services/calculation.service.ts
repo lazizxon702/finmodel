@@ -444,6 +444,11 @@ export function discountLimitsFor(
   if (isNoAgentProvider(providerName)) {
     return { minPct: c.rate, maxPct: MAX_DISCOUNT_PCT, exactPct: null, label: String(providerName || ''), missing: false };
   }
+  // Uzum Bank (egasi, 08.12.2026: "20% dan kam ham ursa bo'ladi"): minimal diskont cheklanmaydi, maksimal 45% qoladi.
+  // Diskont kompaniya ulushidan kam bo'lsa agentga 0, kompaniyaga — diskontning o'zi (calculateDeal).
+  if (c.source !== 'NONE' && appProviderOf(providerName) === 'Uzum Bank') {
+    return { minPct: 0, maxPct: MAX_DISCOUNT_PCT, exactPct: null, label: 'Uzum Bank', missing: false };
+  }
   const storeKey = normalizeName(canonicalStoreName(storeName));
   const isGreen = storeKey === 'green bazar';
   const storeLabelled = isGreen || isQodirStore(storeName) || isTrustName(storeName);

@@ -74,6 +74,11 @@ OCHIQ: Uzum, Hamroh, Open provayderlari va ularning foizi Spravochnikda yo'q (eg
 Rad etish, tasdiqlangan chekni tahrirlash/o'chirish — hamon faqat admin. Klient: kassir menyusida "Bitimlar" (`Sidebar.tsx` ROLE_PERMISSIONS, nishon bilan; `BottomNav`), sahifa "Tasdiq kutilmoqda" yorlig'ida ochiladi (`DealsPage`), `dealUtils.dealPermissions.approve`.
 Kassir Bitimlar sahifasida HAMMA cheklarni va foyda/agent summalarini ko'radi (yashirilmagan — egasi so'ramagan); o'zi kiritgan chekni ham o'zi tasdiqlay oladi. Bu 20.11 dagi "faqat admin tasdiqlaydi" qoidasini kengaytiradi. Testlar 466/466; lokalda kassir akkaunti bilan ko'rilgan (tugma va oyna; tasdiq bosilmagan).
 
+**08.12 — UZUM BANK MINIMAL DISKONTSIZ; CHEK FORMASIDA "QARZI BOR" YO'Q (egasi; LOKALDA, lokal commit; JONLIGA CHIQMAGAN — "chiqar" kutilmoqda; bazaga yozilmaydi):**
+`calculation.service.ts` `discountLimitsFor`: provayder Uzum Bank — `minPct: 0` (egasi: "20% dan kam ham ursa bo'ladi"; maks 45% qoladi; diskont ulushdan kam bo'lsa agentga 0). FAQAT Uzum Bank — boshqa ilovalar/provayderlarda minimal = ulush (egasi boshqasini aytmagan).
+`DealFormModal.tsx`: ism maydonidan chiqilganda mijoz qarzini tekshirish (`/api/debtors/check-customer`), sariq ogohlantirish va admin kodi so'rash OLIB TASHLANDI (tekshiruv faqat klientda edi; server yo'li qolgan, ishlatilmaydi). Sotuv oynalaridagi (nasiya) qarz tekshiruvi tegilmagan. Testlar 467/467; brauzerda ko'rilmagan.
+`scripts/report-dec-expense.ts [YYYY-MM]` — oy chiqimlari tahlili (faqat o'qiydi). 07.12: egasi "real 739 839 900, platformada 710 mln" dedi — 710 791 720 = 01–06.12 DDS chiqimi; 01–07.12 = 789 277 700; uning raqami manbasi so'ralgan, javob yo'q.
+
 ## 01.12 — YANGI DIZAYN + MENYU + DAVRLAR (lokal ish tarixi; yuqoridagi band bo'yicha JONLIDA)
 Egasi video (skevomorf dashboard) va TZ hujjati berdi: Claude Docs "Dasturchi uchun TZ — 1-bosqich" (`claude.ai/artifact/TDRvhSt3y5dWNBAZN1PyCJ`, docs connector bilan o'qiladi) —
 4 blok, tartibi: (2) yangi oydan ishlash/davrlar → (1) tuzilma/xodimlar → (4) davomat (Keldim/Ketdim, selfi, ofis IP) → (3) vazifalar (so'rov, kuzatuvchi, shablonlar, avto-vazifalar).

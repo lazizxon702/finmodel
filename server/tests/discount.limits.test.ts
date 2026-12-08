@@ -23,6 +23,14 @@ describe('diskont chegarasi', () => {
     }
   });
 
+  it("Uzum Bank: minimal diskont cheklanmaydi (egasi, 08.12.2026), maksimal 45% qoladi; foizi yo'q bo'lsa — saqlanmaydi", () => {
+    const rules: CommissionRuleItem[] = [{ providerName: 'Uzum Bank', ratePercent: 0.25, priority: 0 } as CommissionRuleItem];
+    expect(v('Uzum', 'Uzum Bank', 0.2, '2026-12-08', rules)).toBeNull();
+    expect(v('Uzum', 'Uzum Bank', 0.1, '2026-12-08', rules)).toBeNull();
+    expect(v('Uzum', 'Uzum Bank', 0.46, '2026-12-08', rules)).toMatch(/maksimal 45%/);
+    expect(v('Uzum', 'Uzum Bank', 0.2, '2026-12-08')).toMatch(/spravochnikda yo'q/);
+  });
+
   it('maksimal 45%', () => {
     expect(v('Novza', 'Alif Offline', 0.45)).toBeNull();
     expect(v('Novza', 'Alif Offline', 0.46)).toMatch(/maksimal 45%/);
