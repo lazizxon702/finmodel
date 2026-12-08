@@ -49,3 +49,17 @@ describe('Davrlar (oy) qoidalari', () => {
     expect(p?.message).toContain('2026-yil noyabr');
   });
 });
+
+import { checkExpenseDate } from '../src/services/calculation.service';
+describe('Chek chiqimi sanasi (tasdiqlashda)', () => {
+  const at = (s: string) => new Date(`${s}+05:00`);
+  it('shu oy cheki keyingi kuni tasdiqlansa — chiqim chek sanasida', () => {
+    expect(checkExpenseDate(at('2026-12-07T15:00:00'), at('2026-12-08T10:00:00'))).toEqual(at('2026-12-07T15:00:00'));
+  });
+  it("o'tgan oy cheki yangi oyda tasdiqlansa — tasdiqlangan kun (yopiladigan oyga tushmaydi)", () => {
+    expect(checkExpenseDate(at('2026-11-30T15:00:00'), at('2026-12-01T10:00:00'))).toEqual(at('2026-12-01T10:00:00'));
+  });
+  it('kelajak sanali chek — tasdiqlangan vaqt', () => {
+    expect(checkExpenseDate(at('2026-12-20T15:00:00'), at('2026-12-08T10:00:00'))).toEqual(at('2026-12-08T10:00:00'));
+  });
+});

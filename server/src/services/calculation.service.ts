@@ -1032,6 +1032,16 @@ export function tashkentMonthKey(date: Date): string {
 }
 
 /**
+ * Tasdiqlashda chek chiqimi DDS'ga qaysi sana bilan yoziladi (egasi, 08.12.2026: "chek 07.12 da urilgan,
+ * 08.12 da tasdiqlangan — moliyada 08.12 da turibdi" — CHEK SANASI bilan turishi kerak).
+ * Chek shu oyniki bo'lsa — chek sanasi; o'tgan oy cheki keyingi oyda tasdiqlansa — tasdiqlangan kun
+ * (tekshiruvdagi/yopilgan oyga yozuv tushmasin).
+ */
+export function checkExpenseDate(dealDate: Date, now: Date = new Date()): Date {
+  return tashkentMonthKey(dealDate) === tashkentMonthKey(now) && dealDate.getTime() <= now.getTime() ? dealDate : now;
+}
+
+/**
  * BITTA operatorning bitimlari bo'yicha ulushni bitimma-bitim hisoblaydi (id -> so'm, yaxlitlanmagan).
  * Bitimlar sana bo'yicha tartiblanadi; har oy uchun limit alohida yig'iladi. Chegarani kesib o'tgan bitim
  * ikkiga bo'linadi (limitning chegaragacha qismi basePct, oshgan qismi bonusPct).

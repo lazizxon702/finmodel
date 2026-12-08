@@ -79,6 +79,10 @@ Kassir Bitimlar sahifasida HAMMA cheklarni va foyda/agent summalarini ko'radi (y
 `DealFormModal.tsx`: ism maydonidan chiqilganda mijoz qarzini tekshirish (`/api/debtors/check-customer`), sariq ogohlantirish va admin kodi so'rash OLIB TASHLANDI (tekshiruv faqat klientda edi; server yo'li qolgan, ishlatilmaydi). Sotuv oynalaridagi (nasiya) qarz tekshiruvi tegilmagan. Testlar 467/467; brauzerda ko'rilmagan.
 `scripts/report-dec-expense.ts [YYYY-MM]` — oy chiqimlari tahlili (faqat o'qiydi). 07.12: egasi "real 739 839 900, platformada 710 mln" dedi — 710 791 720 = 01–06.12 DDS chiqimi; 01–07.12 = 789 277 700; uning raqami manbasi so'ralgan, javob yo'q.
 
+**08.12 kech — CHEK CHIQIMI DDS'GA CHEK SANASI BILAN (egasi: "07.12 da urilgan, 08.12 da tasdiqlangan — moliyada 08.12 da turibdi"; LOKALDA, lokal commit; JONLIGA CHIQMAGAN, jonli bazaga YOZILMAGAN — "ha" kutilmoqda):**
+`calculation.service.ts` `checkExpenseDate(dealDate, now)` — chek shu oyniki bo'lsa chek sanasi, o'tgan oy cheki yangi oyda tasdiqlansa tasdiqlangan kun (tekshiruvdagi oyga tushmasin); `ledger.approveDeal` chek chiqimi va "Yaxlitlash farqi"ni shu sana bilan yozadi. Testlar 470/470.
+Eski yozuvlar: `scripts/fix-check-expense-dates.ts [--from=] [--apply]` (faqat `dateTime` ni chek sanasiga o'zgartiradi; summa/hisob/kassa qoldig'i o'zgarmaydi). Jonli dry-run 08.12: 169 chek yozuvidan 30 tasi boshqa kunda, jami 125 382 980 (shundan 21 tasi 04.12 → 03.12, 99 332 180). TAXMIN: egasi chiqim chek sanasida turishini xohlaydi (aniq "shunday qil" demagan — javobida tasdiqlansin).
+
 ## 01.12 — YANGI DIZAYN + MENYU + DAVRLAR (lokal ish tarixi; yuqoridagi band bo'yicha JONLIDA)
 Egasi video (skevomorf dashboard) va TZ hujjati berdi: Claude Docs "Dasturchi uchun TZ — 1-bosqich" (`claude.ai/artifact/TDRvhSt3y5dWNBAZN1PyCJ`, docs connector bilan o'qiladi) —
 4 blok, tartibi: (2) yangi oydan ishlash/davrlar → (1) tuzilma/xodimlar → (4) davomat (Keldim/Ketdim, selfi, ofis IP) → (3) vazifalar (so'rov, kuzatuvchi, shablonlar, avto-vazifalar).

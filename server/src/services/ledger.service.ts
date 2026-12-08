@@ -19,6 +19,7 @@ import {
   TRUST_INCOME_CATEGORY,
   balanceDelta,
   calcCheckExpense,
+  checkExpenseDate,
   CalculationService,
   calcStoreDebtParts,
   calcTrustDebt,
@@ -713,10 +714,13 @@ export async function approveDeal(
     });
     const trustDebt = await syncTrustDebtForDeal(tx, dealId);
     const storeDebt = await syncStoreDebtForDeal(tx, dealId);
+    // Chiqim CHEK SANASI bilan yoziladi (keyingi kuni tasdiqlansa ham) — checkExpenseDate
+    const expenseDate = checkExpenseDate(deal.date, now);
     const check = await createCheckExpenseInTx(tx, dealId, {
       account: opts.account,
       createdById: admin.id,
       sourcePerson: admin.fullName,
+      dateTime: expenseDate,
     });
     // Chek xarajati — hisoblangan summa; faktik farq alohida "Yaxlitlash farqi" qatori (jami chiqim = faktik berilgan summa)
     let rounding: { amount: number; type: 'EXPENSE' | 'INCOME' } | null = null;
@@ -726,7 +730,7 @@ export async function approveDeal(
       if (diff !== 0) {
         rounding = { amount: Math.abs(diff), type: diff > 0 ? 'EXPENSE' : 'INCOME' };
         await createDdsInTx(tx, {
-          dateTime: now,
+          dateTime: expenseDate,
           type: rounding.type,
           account: check.transaction!.account,
           expenseType: diff > 0 ? ExpenseCategoryType.COGS : ExpenseCategoryType.INCOME_TRANSFER,
