@@ -10,6 +10,8 @@
  *   npx ts-node --transpile-only scripts/recalc-deals.ts            (DRY-RUN: faqat ko'rsatadi)
  *   npx ts-node --transpile-only scripts/recalc-deals.ts --apply    (bazaga yozadi)
  *
+ * Cheklash (ixtiyoriy): --provider="Uzum Bank" (provayder nomi, aniq) va --from=YYYY-MM-DD (chek sanasi shu kundan).
+ *
  * Natija FinModel/backups/recalc-deals-dry-run.txt (yoki recalc-deals-apply-<vaqt>.txt) fayliga ham yoziladi.
  */
 import 'dotenv/config';
@@ -57,7 +59,17 @@ async function main() {
   if (USE_DEFAULTS && APPLY) throw new Error("--default-rules faqat dry-run uchun. Avval seed-commission-rules --apply ni bajaring.");
   const rules = USE_DEFAULTS ? [] : await loadActiveCommissionRules();
   if (USE_DEFAULTS) out(">>> Standart qoidalar ro'yxati bilan (spravochnik hali yangilanmagan holat uchun)\n");
+  const argOf = (k: string) => (process.argv.find((a) => a.startsWith(`--${k}=`)) || '').slice(k.length + 3).trim();
+  const onlyProvider = argOf('provider');
+  const fromYmd = argOf('from');
+  if (fromYmd && !/^d{4}-d{2}-d{2}$/.test(fromYmd)) throw new Error('--from=YYYY-MM-DD');
+  if (onlyProvider || fromYmd) out(`>>> CHEKLANGAN: ${onlyProvider ? 'provayder "' + onlyProvider + '"' : ''} ${fromYmd ? 'sana ' + fromYmd + ' dan' : ''}
+`);
   const deals = await prisma.deal.findMany({
+    where: {
+      ...(onlyProvider ? { provider: { name: { equals: onlyProvider, mode: 'insensitive' as const } } } : {}),
+      ...(fromYmd ? { date: { gte: new Date(`${fromYmd}T00:00:00+05:00`) } } : {}),
+    },
     orderBy: [{ date: 'asc' }, { dealNumber: 'asc' }],
     select: {
       id: true,

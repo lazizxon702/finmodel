@@ -79,9 +79,14 @@ Kassir Bitimlar sahifasida HAMMA cheklarni va foyda/agent summalarini ko'radi (y
 `DealFormModal.tsx`: ism maydonidan chiqilganda mijoz qarzini tekshirish (`/api/debtors/check-customer`), sariq ogohlantirish va admin kodi so'rash OLIB TASHLANDI (tekshiruv faqat klientda edi; server yo'li qolgan, ishlatilmaydi). Sotuv oynalaridagi (nasiya) qarz tekshiruvi tegilmagan. Testlar 467/467; brauzerda ko'rilmagan.
 `scripts/report-dec-expense.ts [YYYY-MM]` — oy chiqimlari tahlili (faqat o'qiydi). 07.12: egasi "real 739 839 900, platformada 710 mln" dedi — 710 791 720 = 01–06.12 DDS chiqimi; 01–07.12 = 789 277 700; uning raqami manbasi so'ralgan, javob yo'q.
 
-**08.12 kech — CHEK CHIQIMI DDS'GA CHEK SANASI BILAN (egasi: "07.12 da urilgan, 08.12 da tasdiqlangan — moliyada 08.12 da turibdi"; LOKALDA, lokal commit; JONLIGA CHIQMAGAN, jonli bazaga YOZILMAGAN — "ha" kutilmoqda):**
+**08.12 kech — CHEK CHIQIMI DDS'GA CHEK SANASI BILAN (egasi: "07.12 da urilgan, 08.12 da tasdiqlangan — moliyada 08.12 da turibdi"; JONLIDA — server deploy 08.12 kech, commit d5f0660; eski yozuvlar JONLI BAZAGA YOZILDI 09.12: zaxira `backups/db-raw-db-2026-12-09T07-35-11-478Z.json` (115 MB), `fix-check-expense-dates.ts --apply` 30 ta yozuv, qayta dry-run 0):**
 `calculation.service.ts` `checkExpenseDate(dealDate, now)` — chek shu oyniki bo'lsa chek sanasi, o'tgan oy cheki yangi oyda tasdiqlansa tasdiqlangan kun (tekshiruvdagi oyga tushmasin); `ledger.approveDeal` chek chiqimi va "Yaxlitlash farqi"ni shu sana bilan yozadi. Testlar 470/470.
 Eski yozuvlar: `scripts/fix-check-expense-dates.ts [--from=] [--apply]` (faqat `dateTime` ni chek sanasiga o'zgartiradi; summa/hisob/kassa qoldig'i o'zgarmaydi). Jonli dry-run 08.12: 169 chek yozuvidan 30 tasi boshqa kunda, jami 125 382 980 (shundan 21 tasi 04.12 → 03.12, 99 332 180). TAXMIN: egasi chiqim chek sanasida turishini xohlaydi (aniq "shunday qil" demagan — javobida tasdiqlansin).
+
+**09.12 — UZUM BANK ULUSHI 10%, QOLGANI AGENTGA (egasi: "foizi 10% bo'lsin, qolgani agent foydasiga, kechagi cheklarni ham"; JONLI BAZAGA HALI YOZILMAGAN — dry-run ko'rsatilgan, "ha" kutilmoqda):**
+Sabab: Spravochnikda "Uzum bank" (do'kon Uzum) qoidasi 2 ta — ulush 25%/foyda 15% va ulush 20%/foyda 10%; 01–07.12 cheklari 10% ulush bilan hisoblangan, 08.12 dan agent 0 bo'lib qolgan.
+Reja: `scripts/apply-uzum-bank-rate-0912.ts --apply` (ikkala qoida → ulush 10%, profitPercent bo'sh) → `recalc-deals.ts --provider="Uzum Bank" --from=2026-12-01` dry-run/--apply (yangi filtrlar `--provider`, `--from`).
+Dry-run 09.12: 10 ta dekabr cheki o'zgaradi (#8494, #8496, #8504, #8508, #8509, #8511, #8512, #8513, #8514, #8516): agent 9 200 → 868 920. #8492 (sanasi 28.11, agent 460 000, foyda 0) — noyabr, tegilmaydi (egasidan so'ralgan).
 
 ## 01.12 — YANGI DIZAYN + MENYU + DAVRLAR (lokal ish tarixi; yuqoridagi band bo'yicha JONLIDA)
 Egasi video (skevomorf dashboard) va TZ hujjati berdi: Claude Docs "Dasturchi uchun TZ — 1-bosqich" (`claude.ai/artifact/TDRvhSt3y5dWNBAZN1PyCJ`, docs connector bilan o'qiladi) —
