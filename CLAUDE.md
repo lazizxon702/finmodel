@@ -90,9 +90,9 @@ Dry-run 09.12: 10 ta dekabr cheki o'zgaradi (#8494, #8496, #8504, #8508, #8509, 
 
 **09.12 — Noyabr cheklari kunma-kun hisoboti (egasi so'rovi):** Google Sheets `1iTDDEFisRlvS_7bz54sENdB8GlAdHa1szGZjO6zmB8U` — "Jami" + har kun alohida varaq (30 ta); `scripts/report-month-days-xlsx.ts <fayl.xlsx> [YYYY-MM]` (faqat o'qiydi; rad etilgan chek jamiga kirmaydi). Noyabr: 440 chek, yechilgan limit 3 882 095 800.
 
-**09.12 kech — JAHONGIR JAMOASI OPERATOR ULUSHI DEKABRDAN POG'ONALI (egasi; FAQAT LOKALDA, lokal commit; JONLIGA CHIQMAGAN — "ha" kutilmoqda; bazaga yozilmaydi):**
+**09.12 kech — JAHONGIR JAMOASI OPERATOR ULUSHI DEKABRDAN POG'ONALI (egasi; JONLIDA — server+klient deploy 09.12 kech, commit 7fd4bd0; bazaga yozilmaydi; jonlida login qilib ko'rilmagan; push qilinmagan):**
 `calculation.service.ts` `OPERATOR_SHARE_RULES` Jahongir `tiered` (`fromMonth` 2026-12, fiksa 3 000 000/oy, oylik yechilgan limit 500 mln gacha 0.5%, oshsa 0.7%, 600 mln dan oshsa 1%), `operatorTierPct`, `isTieredMonth`, `calcOperatorShares`. Noyabr va boshqa jamoalar eski qoidada.
-TAXMIN (egasidan so'ralgan): foiz oyning BUTUN limitiga (faqat oshgan qismiga emas); fiksa ulush summasiga QO'SHILMAGAN — faqat izohda va `report-operator-shares.ts 2026-12-01` da ko'rinadi (kimga beriladi — hamma operatorgami, aniq emas). Izoh kaliti `team.share_hint_tiers`. Testlar 471/471. 01–09.12: 16 operator, eng kattasi 154 989 000 — hammasi 0.5% pog'onasida.
+Egasi "Ha, chiqar" dedi: foiz oyning BUTUN limitiga (faqat oshgan qismiga emas). OCHIQ: fiksa ulush summasiga QO'SHILMAGAN — faqat izohda va `report-operator-shares.ts 2026-12-01` da ko'rinadi (kimga beriladi — hamma operatorgami, aniq emas). Izoh kaliti `team.share_hint_tiers`. Testlar 471/471. 01–09.12: 16 operator, eng kattasi 154 989 000 — hammasi 0.5% pog'onasida.
 
 ## 01.12 — YANGI DIZAYN + MENYU + DAVRLAR (lokal ish tarixi; yuqoridagi band bo'yicha JONLIDA)
 Egasi video (skevomorf dashboard) va TZ hujjati berdi: Claude Docs "Dasturchi uchun TZ — 1-bosqich" (`claude.ai/artifact/TDRvhSt3y5dWNBAZN1PyCJ`, docs connector bilan o'qiladi) —
