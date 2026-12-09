@@ -88,6 +88,8 @@ Sabab: Spravochnikda "Uzum bank" (do'kon Uzum) qoidasi 2 ta — ulush 25%/foyda 
 Reja: `scripts/apply-uzum-bank-rate-0912.ts --apply` (ikkala qoida → ulush 10%, profitPercent bo'sh) → `recalc-deals.ts --provider="Uzum Bank" --from=2026-12-01` dry-run/--apply (yangi filtrlar `--provider`, `--from`).
 Dry-run 09.12: 10 ta dekabr cheki o'zgaradi (#8494, #8496, #8504, #8508, #8509, #8511, #8512, #8513, #8514, #8516): agent 9 200 → 868 920. #8492 (sanasi 28.11, agent 460 000, foyda 0) — noyabr, tegilmaydi (egasidan so'ralgan).
 
+**09.12 — Noyabr cheklari kunma-kun hisoboti (egasi so'rovi):** Google Sheets `1iTDDEFisRlvS_7bz54sENdB8GlAdHa1szGZjO6zmB8U` — "Jami" + har kun alohida varaq (30 ta); `scripts/report-month-days-xlsx.ts <fayl.xlsx> [YYYY-MM]` (faqat o'qiydi; rad etilgan chek jamiga kirmaydi). Noyabr: 440 chek, yechilgan limit 3 882 095 800.
+
 ## 01.12 — YANGI DIZAYN + MENYU + DAVRLAR (lokal ish tarixi; yuqoridagi band bo'yicha JONLIDA)
 Egasi video (skevomorf dashboard) va TZ hujjati berdi: Claude Docs "Dasturchi uchun TZ — 1-bosqich" (`claude.ai/artifact/TDRvhSt3y5dWNBAZN1PyCJ`, docs connector bilan o'qiladi) —
 4 blok, tartibi: (2) yangi oydan ishlash/davrlar → (1) tuzilma/xodimlar → (4) davomat (Keldim/Ketdim, selfi, ofis IP) → (3) vazifalar (so'rov, kuzatuvchi, shablonlar, avto-vazifalar).
