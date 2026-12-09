@@ -21,6 +21,7 @@ import { prisma } from '../src/lib/prisma';
 import { CalculationService, formatTashkentDateTime, resolveCommission } from '../src/services/calculation.service';
 import { syncStoreDebtForDeal } from '../src/services/ledger.service';
 import { loadActiveCommissionRules } from '../src/services/sale.service';
+import { operatorSharePctForDeal } from '../src/services/team.service';
 
 const APPLY = process.argv.includes('--apply');
 const fmt = (n: number) => Math.round(Number(n) || 0).toLocaleString('ru-RU');
@@ -61,12 +62,14 @@ async function main() {
   if (USE_DEFAULTS) out(">>> Standart qoidalar ro'yxati bilan (spravochnik hali yangilanmagan holat uchun)\n");
   const argOf = (k: string) => (process.argv.find((a) => a.startsWith(`--${k}=`)) || '').slice(k.length + 3).trim();
   const onlyProvider = argOf('provider');
+  const onlyAgency = argOf('agency');
   const fromYmd = argOf('from');
   if (fromYmd && !/^\d{4}-\d{2}-\d{2}$/.test(fromYmd)) throw new Error('--from=YYYY-MM-DD');
   if (onlyProvider || fromYmd) out(`>>> CHEKLANGAN: ${onlyProvider ? 'provayder "' + onlyProvider + '"' : ''} ${fromYmd ? 'sana ' + fromYmd + ' dan' : ''}`);
   const deals = await prisma.deal.findMany({
     where: {
       ...(onlyProvider ? { provider: { name: { equals: onlyProvider, mode: 'insensitive' as const } } } : {}),
+      ...(onlyAgency ? { agency: { name: { equals: onlyAgency, mode: 'insensitive' as const } } } : {}),
       ...(fromYmd ? { date: { gte: new Date(`${fromYmd}T00:00:00+05:00`) } } : {}),
     },
     orderBy: [{ date: 'asc' }, { dealNumber: 'asc' }],
@@ -83,6 +86,7 @@ async function main() {
       salePrice: true,
       receivedFromBuyer: true,
       agentAmount: true,
+      agentId: true,
       totalPurchaseCost: true,
       agentPct: true,
       purchaseDiscountPct: true,
@@ -133,6 +137,7 @@ async function main() {
         status: d.status,
         date: d.date,
         agencyName: d.agency?.name,
+        operatorSharePct: await operatorSharePctForDeal(d.agency?.name, d.agentId, d.date),
       },
       rules
     );

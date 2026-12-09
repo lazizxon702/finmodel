@@ -16,6 +16,11 @@ export interface DealCalculationInput {
   date?: Date | string | null;
   /** Agentlik nomi — "Registratura" bo'lsa agent ulushi hisoblanmaydi (kompaniyada qoladi) */
   agencyName?: string | null;
+  /**
+   * Pog'onali operator ulushi bor agentlik (Jahongir, 2026-12 dan) uchun foiz (0.5 / 0.7 / 1) — operatorning shu oydagi
+   * tasdiqlangan yechilgan limitiga qarab chaqiruvchi beradi (team.service operatorSharePctForDeal). Berilmasa — eng past pog'ona.
+   */
+  operatorSharePct?: number;
 }
 
 export interface CommissionRuleItem {
@@ -1195,10 +1200,14 @@ export class CalculationService {
     const agentShare = Math.max(0, withdrawn * (purchaseDiscountPct - ruleRate));
     // Registratura cheki: agent yo'q — uning ulushi kompaniyada qoladi (foydaga qo'shiladi)
     const noAgent = isRegistraturaAgency(input.agencyName) || isNoAgentProvider(pName);
-    const agentAmount = noAgent ? 0 : agentShare;
+    // Egasi (09.12.2026): Jahongir agentligida dekabrdan agentning o'z ulushi ALOHIDA hisoblanmaydi — "agent foydasi" =
+    // operator ulushi (yechilgan limit × pog'ona foizi), diskontning qolgani kompaniya foydasiga
+    const opRule = noAgent ? null : operatorShareRuleFor(input.agencyName);
+    const tiered = !!opRule && !!input.date && isTieredMonth(opRule, tashkentMonthKey(new Date(input.date)));
+    const agentAmount = noAgent ? 0 : tiered ? round2((withdrawn * (input.operatorSharePct ?? operatorTierPct(opRule!, 0))) / 100) : agentShare;
     // Kutilayotgan foyda (holatga bog'liq emas): limit − mijozga berilgan − agent − hamkor ulushi
     const expectedProfit = round2(
-      calcExpectedProfit(withdrawn, purchaseDiscountPct, ruleRate, commission.profitRate) + (noAgent ? agentShare : 0)
+      calcExpectedProfit(withdrawn, purchaseDiscountPct, ruleRate, commission.profitRate) + (agentShare - agentAmount)
     );
     const totalPurchaseCost = agentAmount + calculated;
     const agentPct = withdrawn > 0 ? agentAmount / withdrawn : 0;

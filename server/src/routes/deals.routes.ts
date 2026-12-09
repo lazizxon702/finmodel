@@ -30,7 +30,7 @@ import {
 } from '../services/calculation.service';
 import { entryImeiProblem, getPayoutTolerance, notifyStaleDealsOncePerDay, storeProviderProblem, warehouseImeiProblem } from '../services/dealChecks.service';
 import { productEntryProblem } from '../services/productCatalog';
-import { ensureOperatorRecord } from '../services/team.service';
+import { ensureOperatorRecord, operatorSharePctForDeal } from '../services/team.service';
 import { APPROVED_ONLY, dealScopeWhere, isScopedRole } from '../services/access.service';
 import {
   LedgerError,
@@ -1784,6 +1784,7 @@ router.post('/', authenticateToken, denyViewer, async (req: AuthRequest, res: Re
         status: initialStatus,
         date,
         agencyName,
+        operatorSharePct: await operatorSharePctForDeal(agencyName, agentId, date),
       },
       rules
     );
@@ -2124,6 +2125,11 @@ router.put('/:id', authenticateToken, denyViewer, async (req: AuthRequest, res: 
         status: newStatus || existing.status,
         date,
         agencyName: putAgencyName,
+        operatorSharePct: await operatorSharePctForDeal(
+          putAgencyName,
+          putYandex ? putYandex.agentId : given('agentId') ? (body.agentId ? String(body.agentId) : null) : existing.agentId,
+          date
+        ),
       },
       rules
     );

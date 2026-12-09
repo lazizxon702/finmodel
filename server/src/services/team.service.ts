@@ -4,6 +4,10 @@ import { generatePassword, hashPassword } from '../routes/auth.routes';
 import {
   REGISTRATURA_AGENCY_NAME,
   calcOperatorShares,
+  isTieredMonth,
+  operatorShareRuleFor,
+  operatorTierPct,
+  tashkentMonthKey,
   personNameKey,
   tashkentDayRange,
   transliterate,
@@ -204,6 +208,33 @@ export function aggregateTeamStats(
     for (const s of perOperator.values()) total.operatorShare += s.operatorShare;
   }
   return { perOperator, total };
+}
+
+/**
+ * Chek uchun operator ulushi foizi (calculateDeal `operatorSharePct`): pog'onali qoidali agentlik (Jahongir, 2026-12 dan) —
+ * operatorning (Deal.agentId) shu OYdagi TASDIQLANGAN yechilgan limiti bo'yicha pog'ona. Qoida yo'q/eski oy — undefined.
+ * `extraLimit` — hali tasdiqlanmagan shu chekning limiti (tasdiqlanayotganda pog'onani oldindan bilish uchun).
+ */
+export async function operatorSharePctForDeal(
+  agencyName: string | null | undefined,
+  agentId: string | null | undefined,
+  date: Date | null | undefined,
+  db: Prisma.TransactionClient | typeof prisma = prisma,
+  extraLimit = 0
+): Promise<number | undefined> {
+  const rule = operatorShareRuleFor(agencyName);
+  if (!rule || !date) return undefined;
+  const month = tashkentMonthKey(date);
+  if (!isTieredMonth(rule, month)) return undefined;
+  if (!agentId) return operatorTierPct(rule, extraLimit);
+  const [y, m] = month.split('-').map(Number);
+  const start = new Date(`${month}-01T00:00:00+05:00`);
+  const end = new Date(`${m === 12 ? y + 1 : y}-${String(m === 12 ? 1 : m + 1).padStart(2, '0')}-01T00:00:00+05:00`);
+  const agg = await db.deal.aggregate({
+    where: { agentId, approvalStatus: 'APPROVED', date: { gte: start, lt: end } },
+    _sum: { withdrawnLimit: true },
+  });
+  return operatorTierPct(rule, (Number(agg._sum.withdrawnLimit) || 0) + extraLimit);
 }
 
 // ─────────────────────────── Bazaga yozuvchi qism ───────────────────────────

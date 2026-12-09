@@ -498,3 +498,33 @@ describe('operator ulushi (Jahongir jamoasi)', () => {
     expect(operatorShareRuleFor('Asadbek')!.tiered).toBeUndefined();
   });
 });
+
+describe("Jahongir agentligi dekabrdan: agent foydasi = operator ulushi, qolgani kompaniyaga (egasi, 09.12.2026)", () => {
+  const rules = [{ providerName: 'Alif Offline', ratePercent: 0.22, priority: 0 }];
+  const calc = (date: string, agencyName: string, operatorSharePct?: number) =>
+    CalculationService.calculateDeal(
+      { customerLimit: 10_000_000, withdrawnLimit: 10_000_000, calculatedAmount: 7_000_000, storeName: 'Iman rebus', providerName: 'Alif Offline', date: new Date(date), agencyName, operatorSharePct },
+      rules as any
+    );
+
+  it('dekabr: agent 0.5% (50 000), foyda = limit − mijozga − agent', () => {
+    const c = calc('2026-12-05T10:00:00+05:00', 'Jahongir');
+    expect(c.agentAmount).toBe(50_000);
+    expect(c.profit).toBe(2_950_000);
+    expect(c.totalPurchaseCost).toBe(7_050_000);
+  });
+
+  it("pog'ona foizi berilsa — o'sha foiz (0.7%, 1%)", () => {
+    expect(calc('2026-12-05T10:00:00+05:00', 'Jahongir', 0.7).agentAmount).toBe(70_000);
+    const c = calc('2026-12-05T10:00:00+05:00', 'Jahongir', 1);
+    expect(c.agentAmount).toBe(100_000);
+    expect(c.profit).toBe(2_900_000);
+  });
+
+  it("noyabr va boshqa agentliklar — eskicha (diskont − ulush)", () => {
+    expect(calc('2026-11-20T10:00:00+05:00', 'Jahongir').agentAmount).toBeCloseTo(800_000);
+    const c = calc('2026-12-05T10:00:00+05:00', 'Asadbek');
+    expect(c.agentAmount).toBeCloseTo(800_000);
+    expect(c.profit).toBeCloseTo(2_200_000);
+  });
+});
