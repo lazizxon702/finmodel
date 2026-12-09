@@ -62,9 +62,8 @@ async function main() {
   const argOf = (k: string) => (process.argv.find((a) => a.startsWith(`--${k}=`)) || '').slice(k.length + 3).trim();
   const onlyProvider = argOf('provider');
   const fromYmd = argOf('from');
-  if (fromYmd && !/^d{4}-d{2}-d{2}$/.test(fromYmd)) throw new Error('--from=YYYY-MM-DD');
-  if (onlyProvider || fromYmd) out(`>>> CHEKLANGAN: ${onlyProvider ? 'provayder "' + onlyProvider + '"' : ''} ${fromYmd ? 'sana ' + fromYmd + ' dan' : ''}
-`);
+  if (fromYmd && !/^\d{4}-\d{2}-\d{2}$/.test(fromYmd)) throw new Error('--from=YYYY-MM-DD');
+  if (onlyProvider || fromYmd) out(`>>> CHEKLANGAN: ${onlyProvider ? 'provayder "' + onlyProvider + '"' : ''} ${fromYmd ? 'sana ' + fromYmd + ' dan' : ''}`);
   const deals = await prisma.deal.findMany({
     where: {
       ...(onlyProvider ? { provider: { name: { equals: onlyProvider, mode: 'insensitive' as const } } } : {}),
