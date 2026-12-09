@@ -13,7 +13,7 @@ export interface DealsSummaryTotals {
   totalQodirChekExpense?: number;
   totalProfit?: number;
   /** Faqat ulush qoidasi bor jamoa operatori uchun (Jahongir): agent komissiyasi o'rniga o'z ulushi */
-  operatorShareRule?: { basePct: number; bonusPct: number; monthlyLimitThreshold: number } | null;
+  operatorShareRule?: { basePct: number; bonusPct: number; monthlyLimitThreshold: number; tiered?: { fromMonth: string; fixedMonthly: number; tiers: { above: number; pct: number }[] } } | null;
   operatorShare?: number;
   /** Registratura: server moliyaviy summalarni 0 qilib yuboradi — ular ko'rsatilmaydi */
   financeHidden?: boolean;
@@ -90,10 +90,12 @@ export const DealsSummary: React.FC<Props> = ({ totals, avgDiscount, scoped: sco
             </p>
             {totals?.operatorShareRule && (
               <p className="mt-1 text-sm text-fg-muted">
-                {t(totals.operatorShareRule.monthlyLimitThreshold > 0 ? 'team.share_hint' : 'team.share_hint_flat', {
+                {t(totals.operatorShareRule.tiered ? 'team.share_hint_tiers' : totals.operatorShareRule.monthlyLimitThreshold > 0 ? 'team.share_hint' : 'team.share_hint_flat', {
                   base: totals.operatorShareRule.basePct,
                   bonus: totals.operatorShareRule.bonusPct,
                   limit: formatNumber(totals.operatorShareRule.monthlyLimitThreshold),
+                  fixed: formatNumber(totals.operatorShareRule.tiered?.fixedMonthly || 0),
+                  tiers: (totals.operatorShareRule.tiered?.tiers || []).map((x) => (x.above > 0 ? `${formatNumber(x.above / 1_000_000)} mln+ → ${x.pct}%` : `${x.pct}%`)).join(', '),
                 })}
               </p>
             )}

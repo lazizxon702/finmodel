@@ -19,7 +19,8 @@ const f = (n: number) => Math.round(n).toLocaleString('ru-RU');
     for (const [op, g] of [...byOp].sort((a, b) => b[1].length - a[1].length)) {
       const m = calcOperatorShares(g.map((d) => ({ id: d.id, date: d.date, withdrawnLimit: Number(d.withdrawnLimit), agentAmount: Number(d.agentAmount) })), rule);
       const share = [...m.values()].reduce((s, v) => s + v, 0); total += share;
-      console.log(`   ${op.padEnd(22)} ${String(g.length).padStart(3)} chek | limit ${f(g.reduce((s, d) => s + Number(d.withdrawnLimit), 0)).padStart(13)} | ulush ${f(share).padStart(10)}`);
+      const fix = rule.tiered && from.slice(0, 7) >= rule.tiered.fromMonth ? rule.tiered.fixedMonthly : 0;
+      console.log(`   ${op.padEnd(22)} ${String(g.length).padStart(3)} chek | limit ${f(g.reduce((s, d) => s + Number(d.withdrawnLimit), 0)).padStart(13)} | ulush ${f(share).padStart(10)}${fix ? ` | fiksa ${f(fix)} | jami ${f(share + fix)}` : ''}`);
     }
     console.log(`   JAMI operatorlar ulushi: ${f(total)}`);
   }

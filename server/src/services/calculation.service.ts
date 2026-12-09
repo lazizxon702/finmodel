@@ -1004,6 +1004,11 @@ export interface OperatorShareRule {
   bonusPct: number;
   /** Oylik chegara; 0 — bonus yo'q (har doim basePct) */
   monthlyLimitThreshold: number;
+  /**
+   * Pog'onali qoida (shu oydan boshlab eski basePct/bonusPct o'rniga): operatorning OYLIK yechilgan limiti qaysi pog'onaga
+   * yetsa, oyning BUTUN limitiga o'sha foiz + har oyga fiksa. Fiksa ulush summasiga QO'SHILMAYDI (alohida ko'rsatiladi).
+   */
+  tiered?: { fromMonth: string; fixedMonthly: number; tiers: { above: number; pct: number }[] };
 }
 
 /**
@@ -1013,7 +1018,23 @@ export interface OperatorShareRule {
  * Bu summa agent foydasidan AYRILMAYDI, faqat hisobotda ko'rsatiladi.
  */
 export const OPERATOR_SHARE_RULES: OperatorShareRule[] = [
-  { agency: 'Jahongir', basePct: 0.5, bonusPct: 0.7, monthlyLimitThreshold: 500_000_000 },
+  {
+    agency: 'Jahongir',
+    basePct: 0.5,
+    bonusPct: 0.7,
+    monthlyLimitThreshold: 500_000_000,
+    // Egasi (09.12.2026): dekabrdan FAQAT Jahongir agentligi — har operatorga fiksa 3 000 000; oylik yechilgan limit
+    // 500 mln gacha 0.5%, 500 mln dan oshsa 0.7%, 600 mln dan oshsa 1% (butun oylik limitdan)
+    tiered: {
+      fromMonth: '2026-12',
+      fixedMonthly: 3_000_000,
+      tiers: [
+        { above: 0, pct: 0.5 },
+        { above: 500_000_000, pct: 0.7 },
+        { above: 600_000_000, pct: 1 },
+      ],
+    },
+  },
   // Egasi (16.11.2026): Asadbek 1%, Nazirbek 1%, Davlatbek 0.7% — yechilgan limitdan, BONUSSIZ; agent foydasidan ayrilmaydi, faqat ko'rsatiladi
   { agency: 'Asadbek', basePct: 1, bonusPct: 1, monthlyLimitThreshold: 0 },
   { agency: 'Nazirbek', basePct: 1, bonusPct: 1, monthlyLimitThreshold: 0 },
@@ -1024,6 +1045,18 @@ export function operatorShareRuleFor(agencyName?: string | null): OperatorShareR
   const key = personNameKey(agencyName);
   if (!key) return null;
   return OPERATOR_SHARE_RULES.find((r) => personNameKey(r.agency) === key) || null;
+}
+
+/** Pog'onali qoidada oylik limitga mos foiz (chegaradan OSHSA keyingi pog'ona; aynan chegarada — pastki) */
+export function operatorTierPct(rule: OperatorShareRule, monthLimit: number): number {
+  let pct = rule.basePct;
+  for (const t of rule.tiered?.tiers || []) if (t.above === 0 || monthLimit > t.above) pct = t.pct;
+  return pct;
+}
+
+/** Shu oy uchun pog'onali qoida amal qiladimi (YYYY-MM) */
+export function isTieredMonth(rule: OperatorShareRule, month: string): boolean {
+  return !!rule.tiered && month >= rule.tiered.fromMonth;
 }
 
 /** Toshkent vaqti bo'yicha oy kaliti (YYYY-MM) */
@@ -1054,8 +1087,18 @@ export function calcOperatorShares(
   const out = new Map<string, number>();
   const cumByMonth = new Map<string, number>();
   const sorted = [...deals].sort((a, b) => a.date.getTime() - b.date.getTime() || a.id.localeCompare(b.id));
+  // Pog'onali oylar: foiz oyning JAMI limitidan aniqlanadi va oyning har bitimiga bir xil qo'llanadi
+  const monthTotal = new Map<string, number>();
   for (const d of sorted) {
     const month = tashkentMonthKey(d.date);
+    monthTotal.set(month, (monthTotal.get(month) || 0) + Math.max(0, d.withdrawnLimit));
+  }
+  for (const d of sorted) {
+    const month = tashkentMonthKey(d.date);
+    if (isTieredMonth(rule, month)) {
+      out.set(d.id, (Math.max(0, d.withdrawnLimit) * operatorTierPct(rule, monthTotal.get(month) || 0)) / 100);
+      continue;
+    }
     const before = cumByMonth.get(month) || 0;
     const limit = Math.max(0, d.withdrawnLimit);
     cumByMonth.set(month, before + limit);

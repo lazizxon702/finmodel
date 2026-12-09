@@ -473,7 +473,7 @@ describe('operator ulushi (Jahongir jamoasi)', () => {
         d('c', '2026-11-20T10:00:00+05:00', 100_000_000, 1_000_000), // to'liq oshgan → 0.7%
         d('a', '2026-11-01T10:00:00+05:00', 400_000_000, 1_000_000), // 0.5%
         d('b', '2026-11-10T10:00:00+05:00', 200_000_000, 1_000_000), // yarmi 0.5%, yarmi 0.7% → 0.6%
-        d('e', '2026-12-01T10:00:00+05:00', 50_000_000, 1_000_000), // yangi oy → 0.5%
+        d('e', '2026-10-01T10:00:00+05:00', 50_000_000, 1_000_000), // boshqa oy → 0.5%
       ],
       rule
     );
@@ -481,5 +481,20 @@ describe('operator ulushi (Jahongir jamoasi)', () => {
     expect(m.get('b')).toBeCloseTo(1_200_000); // 100 mln × 0.5% + 100 mln × 0.7%
     expect(m.get('c')).toBeCloseTo(700_000); // 100 mln × 0.7%
     expect(m.get('e')).toBeCloseTo(250_000); // 50 mln × 0.5%
+  });
+
+  it("dekabrdan pog'onali: 500 mln gacha 0.5%, oshsa 0.7%, 600 mln dan oshsa 1% — butun oylik limitdan; fiksa 3 mln (egasi, 09.12.2026)", () => {
+    expect(rule.tiered).toMatchObject({ fromMonth: '2026-12', fixedMonthly: 3_000_000 });
+    const sum = (m: Map<string, number>) => [...m.values()].reduce((s, v) => s + v, 0);
+    const dec = (limits: number[]) => calcOperatorShares(limits.map((l, i) => d('x' + i, `2026-12-0${i + 1}T10:00:00+05:00`, l, 0)), rule);
+    expect(sum(dec([300_000_000, 150_000_000]))).toBeCloseTo(2_250_000); // 450 mln × 0.5%
+    expect(sum(dec([500_000_000]))).toBeCloseTo(2_500_000); // aynan 500 mln — hali 0.5%
+    expect(sum(dec([300_000_000, 250_000_000]))).toBeCloseTo(3_850_000); // 550 mln × 0.7% (butun limitdan)
+    expect(sum(dec([300_000_000, 250_000_000, 100_000_000]))).toBeCloseTo(6_500_000); // 650 mln × 1%
+    // noyabr — eski qoida (oshgan qismiga 0.7%)
+    const nov = calcOperatorShares([d('n', '2026-11-05T10:00:00+05:00', 550_000_000, 0)], rule);
+    expect(sum(nov)).toBeCloseTo(2_850_000);
+    // boshqa jamoalarda pog'ona yo'q
+    expect(operatorShareRuleFor('Asadbek')!.tiered).toBeUndefined();
   });
 });

@@ -169,7 +169,7 @@ interface TeamTotals {
   totalAgentAmount: number;
   operatorShare?: number;
   /** Operator ulushi qoidasi — faqat Jahongir jamoasida keladi */
-  operatorShareRule?: { basePct: number; bonusPct: number; monthlyLimitThreshold: number } | null;
+  operatorShareRule?: { basePct: number; bonusPct: number; monthlyLimitThreshold: number; tiered?: { fromMonth: string; fixedMonthly: number; tiers: { above: number; pct: number }[] } } | null;
 }
 
 /** Standart davr: 01.11.2026 dan bugungacha */
@@ -516,10 +516,12 @@ export const TeamPage: React.FC = () => {
                 <StatCard
                   title={t('team.stat_share')}
                   value={formatNumber(totals.operatorShare || 0)}
-                  hint={t(totals.operatorShareRule.monthlyLimitThreshold > 0 ? 'team.share_hint' : 'team.share_hint_flat', {
+                  hint={t(totals.operatorShareRule.tiered ? 'team.share_hint_tiers' : totals.operatorShareRule.monthlyLimitThreshold > 0 ? 'team.share_hint' : 'team.share_hint_flat', {
                     base: totals.operatorShareRule.basePct,
                     bonus: totals.operatorShareRule.bonusPct,
                     limit: formatNumber(totals.operatorShareRule.monthlyLimitThreshold),
+                    fixed: formatNumber(totals.operatorShareRule.tiered?.fixedMonthly || 0),
+                    tiers: (totals.operatorShareRule.tiered?.tiers || []).map((x) => (x.above > 0 ? `${formatNumber(x.above / 1_000_000)} mln+ → ${x.pct}%` : `${x.pct}%`)).join(', '),
                   })}
                   icon={<Coins />}
                   tone="info"
