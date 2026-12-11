@@ -1806,7 +1806,7 @@ export const INCOME_TYPES: IncomeTypeDef[] = [
   { code: 'DEBT_REPAYMENT', label: 'Bizga qarz qaytarildi', subtypes: ["O'tgan oy tovar qarzi", 'Biz bergan qarz', 'Xodim avansi'], groups: ['DEBTOR', 'BUYER'], pnl: false },
   { code: 'LOAN', label: 'Biz olgan qarz', subtypes: [], groups: ['LENDER'], pnl: false },
   { code: 'INVESTMENT', label: 'Kapitalga investitsiya', subtypes: [], groups: ['LENDER'], pnl: false },
-  { code: 'TRANSFER', label: "Ichki o'tkazma", subtypes: ['Hisob → kassa', 'Karta → kassa', "$ → so'm"], groups: [], pnl: false },
+  { code: 'TRANSFER', label: "Ichki o'tkazma", subtypes: [], groups: [], pnl: false },
   { code: 'OTHER', label: 'Boshqa kirim', subtypes: ["Ortiqcha to'lov qaytdi", 'Bonus', 'Boshqa'], groups: COUNTERPARTY_GROUPS, pnl: false, needsComment: true },
 ];
 

@@ -55,6 +55,8 @@ interface FormState {
   counterpartyId: string;
   currency: 'UZS' | 'USD';
   rate: number;
+  /** Ichki o'tkazma: pul qaysi hisobdan olinadi */
+  fromAccount: DdsAccount;
 }
 
 interface IncomeMeta {
@@ -96,6 +98,7 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
     counterpartyId: '',
     currency: 'UZS',
     rate: 0,
+    fromAccount: 'SETTLEMENT_ACCOUNT',
   });
 
   const [form, setForm] = useState<FormState>(initial);
@@ -291,13 +294,23 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
       if (incomeDef.subtypes.length && !form.incomeSubtype) nextErrors.incomeSubtype = t('ddsPage.inc_subtype_required');
       if (incomeDef.groups.length && !form.counterpartyId) nextErrors.counterparty = t('ddsPage.inc_counterparty_required');
     }
-    if (form.currency === 'USD' && !(form.rate > 0)) nextErrors.rate = t('ddsPage.inc_rate_required');
+    const isTransfer = form.incomeType === 'TRANSFER';
+    if (!isTransfer && form.currency === 'USD' && !(form.rate > 0)) nextErrors.rate = t('ddsPage.inc_rate_required');
+    if (isTransfer && form.fromAccount === form.account) nextErrors.incomeType = t('ddsPage.transfer_same');
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) return;
     setServerError(null);
     setSaving(true);
     try {
-      const res = await axios.post('/api/dds', {
+      const res = isTransfer
+        ? await axios.post('/api/dds/transfer', {
+            dateTime: form.date || todayYmd(),
+            fromAccount: form.fromAccount,
+            toAccount: form.account,
+            amount: Number(form.amount),
+            description: form.description.trim(),
+          })
+        : await axios.post('/api/dds', {
         dateTime: form.date || todayYmd(),
         type: 'INCOME',
         account: form.account,
@@ -468,6 +481,18 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
                 </Select>
               </Field>
             )}
+            {form.incomeType === 'TRANSFER' && (
+              <Field label={t('ddsPage.transfer_from')} required htmlFor="dds-inc-from" hint={t('ddsPage.transfer_hint')}>
+                <Select id="dds-inc-from" value={form.fromAccount} onChange={(e) => patch({ fromAccount: e.target.value as DdsAccount })} disabled={saving}>
+                  {DDS_ACCOUNTS.map((a) => (
+                    <option key={a} value={a}>
+                      {t(`accounts.${a}`)}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            )}
+            {form.incomeType !== 'TRANSFER' && (
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label={t('ddsPage.inc_currency')}>
                 <SegmentedControl<'UZS' | 'USD'>
@@ -499,6 +524,7 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
                 </Field>
               )}
             </div>
+            )}
           </>
         )}
 
@@ -542,7 +568,7 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
         </div>
 
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label={t('accounts.label')} htmlFor="dds-form-account">
+          <Field label={typedIncome && form.incomeType === 'TRANSFER' ? t('ddsPage.transfer_to') : t('accounts.label')} htmlFor="dds-form-account">
             <Select
               id="dds-form-account"
               value={form.account}

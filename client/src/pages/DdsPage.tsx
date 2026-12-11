@@ -270,12 +270,13 @@ export const DdsPage: React.FC = () => {
     setDeleteError(null);
     try {
       // Kirim o'chirilmaydi — storno (teskari yozuv, sabab bilan); chiqim avvalgidek o'chiriladi
-      const isIncomeRow = deleteTarget.type === 'INCOME';
+      const isIncomeRow = deleteTarget.type === 'INCOME' && !deleteTarget.transferPairId;
       const res = isIncomeRow
         ? await axios.post(`/api/dds/${deleteTarget.id}/storno`, { reason: stornoReason.trim() })
         : await axios.delete(`/api/dds/${deleteTarget.id}`);
       if (res.data?.balances) setBalances(res.data.balances);
-      if (!isIncomeRow) setTransactions((prev) => prev.filter((tx) => tx.id !== deleteTarget.id));
+      const goneIds: string[] = Array.isArray(res.data?.deletedIds) ? res.data.deletedIds : [deleteTarget.id];
+      if (!isIncomeRow) setTransactions((prev) => prev.filter((tx) => !goneIds.includes(tx.id)));
       setStornoReason('');
       setNotice({ tone: 'success', text: t(isIncomeRow ? 'ddsPage.storno_done' : 'ddsPage.deleted', { tx: deleteTarget.txNumber }) });
       setDeleteTarget(null);
@@ -724,16 +725,18 @@ export const DdsPage: React.FC = () => {
             <Button variant="secondary" onClick={() => setDeleteTarget(null)} disabled={deleting}>
               {t('common.cancel')}
             </Button>
-            <Button variant="danger" onClick={handleDelete} loading={deleting} disabled={deleteTarget?.type === 'INCOME' && stornoReason.trim().length < 5}>
-              {deleteTarget?.type === 'INCOME' ? t('ddsPage.storno_btn') : t('common.delete')}
+            <Button variant="danger" onClick={handleDelete} loading={deleting} disabled={deleteTarget?.type === 'INCOME' && !deleteTarget.transferPairId && stornoReason.trim().length < 5}>
+              {deleteTarget?.type === 'INCOME' && !deleteTarget.transferPairId ? t('ddsPage.storno_btn') : t('common.delete')}
             </Button>
           </>
         }
       >
         {deleteTarget && (
           <div className="space-y-3 text-sm">
-            <p className="text-fg-secondary">{t(deleteTarget.type === 'INCOME' ? 'ddsPage.storno_text' : 'ddsPage.delete_text')}</p>
-            {deleteTarget.type === 'INCOME' && (
+            <p className="text-fg-secondary">
+              {t(deleteTarget.transferPairId ? 'ddsPage.transfer_delete_text' : deleteTarget.type === 'INCOME' ? 'ddsPage.storno_text' : 'ddsPage.delete_text')}
+            </p>
+            {deleteTarget.type === 'INCOME' && !deleteTarget.transferPairId && (
               <Input value={stornoReason} onChange={(e) => setStornoReason(e.target.value)} placeholder={t('ddsPage.storno_reason')} disabled={deleting} />
             )}
             <dl className="rounded-control border border-line bg-surface-2 px-3 py-2.5">

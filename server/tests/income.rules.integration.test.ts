@@ -172,6 +172,25 @@ describe.skipIf(!LOCAL)('Kirim TZ — yo\'llar (faqat lokal baza)', () => {
     expect(orig?.stornedAt).not.toBeNull();
   });
 
+  it("ichki o'tkazma: ikki bog'liq yozuv, yig'indiga kirmaydi, ikkalasi birga o'chadi", async () => {
+    expect((await call('POST', '/api/dds', 'CASHIER', { type: 'INCOME', account: 'CASH', amount: 5, incomeType: 'TRANSFER', dateTime: '2001-06-14' })).status).toBe(400);
+    expect((await call('POST', '/api/dds/transfer', 'CASHIER', { fromAccount: 'CASH', toAccount: 'CASH', amount: 1000, dateTime: '2001-06-14' })).status).toBe(400);
+    const sumBefore = (await call('GET', '/api/dds/summary?startDate=2001-06-14&endDate=2001-06-14', 'ADMIN')).json;
+    const tr = await call('POST', '/api/dds/transfer', 'CASHIER', { fromAccount: 'SETTLEMENT_ACCOUNT', toAccount: 'CASH', amount: 3_000_000, dateTime: '2001-06-14' });
+    expect(tr.status).toBe(201);
+    expect(tr.json).toMatchObject({ type: 'INCOME', account: 'CASH', amount: 3_000_000, incomeType: 'TRANSFER' });
+    expect(tr.json.pair).toMatchObject({ type: 'EXPENSE', account: 'SETTLEMENT_ACCOUNT', amount: 3_000_000, transferPairId: tr.json.transferPairId });
+    const sum = (await call('GET', '/api/dds/summary?startDate=2001-06-14&endDate=2001-06-14', 'ADMIN')).json;
+    expect(sum.totalIncome).toBe(sumBefore.totalIncome);
+    expect(sum.totalExpense).toBe(sumBefore.totalExpense);
+    expect(sum.totalInternalTransfer).toBe((sumBefore.totalInternalTransfer || 0) + 3_000_000);
+    expect((await call('POST', `/api/dds/${tr.json.id}/storno`, 'CFO', { reason: 'xato kiritilgan' })).status).toBe(409);
+    const del = await call('DELETE', `/api/dds/${tr.json.pair.id}`, 'ADMIN');
+    expect(del.status).toBe(200);
+    expect(del.json.deletedIds).toHaveLength(2);
+    expect(await prisma.ddsTransaction.count({ where: { transferPairId: tr.json.transferPairId } })).toBe(0);
+  });
+
   it('kontragent: faqat moliyachi/admin qo\'shadi, takror nom rad etiladi', async () => {
     expect((await call('POST', '/api/dds/counterparties', 'CASHIER', { name: `${TAG}_yangi`, group: 'BUYER' })).status).toBe(403);
     expect((await call('POST', '/api/dds/counterparties', 'CFO', { name: `${TAG}_yangi`, group: 'BUYER' })).status).toBe(201);

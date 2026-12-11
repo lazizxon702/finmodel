@@ -225,6 +225,7 @@ export interface DdsTransaction {
   stornoOfId?: string | null;
   stornoReason?: string | null;
   stornedAt?: string | null;
+  transferPairId?: string | null;
   dateTime: string;
   type: 'INCOME' | 'EXPENSE';
   account: 'CASH' | 'BANK_CARD' | 'SETTLEMENT_ACCOUNT';

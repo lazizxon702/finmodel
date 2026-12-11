@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import {
   AccountType,
   DdsSource,
@@ -123,6 +124,8 @@ export interface CreateDdsInput {
   /** Storno yozuvi: qaysi yozuvni bekor qiladi + sabab */
   stornoOfId?: string | null;
   stornoReason?: string | null;
+  /** Ichki o'tkazma jufti (ikki yozuvda bir xil) */
+  transferPairId?: string | null;
 }
 
 /**
@@ -225,6 +228,7 @@ export async function createDdsInTx(tx: Tx, input: CreateDdsInput) {
       rate: input.rate ?? null,
       stornoOfId: input.stornoOfId || null,
       stornoReason: input.stornoReason || null,
+      transferPairId: input.transferPairId || null,
     },
   });
 
@@ -299,6 +303,7 @@ export async function stornoDds(id: string, opts: { reason: string; createdById?
     if (orig.stornoOfId) throw new LedgerError("Storno yozuvining o'zi storno qilinmaydi", 409);
     if (orig.salePayment) throw new LedgerError("Sotuv to'loviga bog'langan yozuv — Sotuvlar bo'limidan qaytariladi", 409);
     if (orig.dealId) throw new LedgerError("Chekka bog'langan yozuv storno qilinmaydi", 409);
+    if (orig.transferPairId) throw new LedgerError("Ichki o'tkazma storno qilinmaydi — ikkala yozuvi birga o'chiriladi", 409);
     await tx.trustLedgerEntry.deleteMany({ where: { ddsTransactionId: id } });
     await tx.storeLedgerEntry.deleteMany({ where: { ddsTransactionId: id } });
     const reversed = await createDdsInTx(tx, {
@@ -326,6 +331,61 @@ export async function stornoDds(id: string, opts: { reason: string; createdById?
   emitRealtime('trust:updated', {});
   emitRealtime('stores:updated', {});
   return row;
+}
+
+/** Ichki o'tkazma kategoriyasi */
+export const TRANSFER_CATEGORY = "Ichki o'tkazma";
+
+/**
+ * ICHKI O'TKAZMA (Kirim TZ, 8-tur): bitta amal ikki bog'liq yozuv yaratadi — `fromAccount` dan chiqim, `toAccount` ga kirim
+ * (ikkalasi INCOME_TRANSFER, bir xil `transferPairId`). Umumiy qoldiq o'zgarmaydi; DDS yig'indisida kirim/chiqim sanalmaydi.
+ */
+export async function createTransfer(input: {
+  fromAccount: string;
+  toAccount: string;
+  amount: number;
+  dateTime?: Date | string | null;
+  description?: string | null;
+  createdById?: string | null;
+  sourcePerson?: string | null;
+  actor?: PeriodActor;
+}) {
+  const from = String(input.fromAccount || '').toUpperCase();
+  const to = String(input.toAccount || '').toUpperCase();
+  if (!ACCOUNTS.includes(from) || !ACCOUNTS.includes(to)) throw new LedgerError("Hisob noto'g'ri");
+  if (from === to) throw new LedgerError("O'tkazma bir xil hisob ichida bo'lmaydi — ikki xil hisobni tanlang");
+  const pairId = randomUUID();
+  const base = {
+    amount: input.amount,
+    dateTime: input.dateTime,
+    expenseType: ExpenseCategoryType.INCOME_TRANSFER,
+    categoryName: TRANSFER_CATEGORY,
+    sourcePerson: input.sourcePerson || null,
+    description: input.description || null,
+    createdById: input.createdById || null,
+    source: DdsSource.MANUAL,
+    actor: input.actor,
+    transferPairId: pairId,
+  };
+  const rows = await prisma.$transaction(async (tx) => {
+    const out = await createDdsInTx(tx, { ...base, type: 'EXPENSE', account: from });
+    const inn = await createDdsInTx(tx, { ...base, type: 'INCOME', account: to, incomeType: 'TRANSFER' });
+    return { out, in: inn };
+  });
+  emitRealtime('dds:updated', { id: rows.in.id });
+  return rows;
+}
+
+/** O'tkazma juftining ikkala yozuvini birga o'chiradi (bittasini alohida o'chirib bo'lmaydi) */
+export async function deleteTransferPair(pairId: string, actor?: PeriodActor) {
+  const removed = await prisma.$transaction(async (tx) => {
+    const rows = await tx.ddsTransaction.findMany({ where: { transferPairId: pairId } });
+    if (!rows.length) throw new LedgerError("O'tkazma topilmadi", 404);
+    for (const r of rows) await deleteDdsInTx(tx, r.id, actor);
+    return rows;
+  });
+  emitRealtime('dds:updated', {});
+  return removed;
 }
 
 /** Storno yozuvining kategoriyasi (P&L'ga kirmaydi — INCOME_TRANSFER) */

@@ -42,7 +42,7 @@ import {
   incomeProblem,
   incomeTypeOf,
 } from '../services/calculation.service';
-import { stornoDds } from '../services/ledger.service';
+import { createTransfer, deleteTransferPair, stornoDds } from '../services/ledger.service';
 
 /**
  * DDS (pul harakati) routelari. Yozish/o'chirish FAQAT ledger servis orqali:
@@ -192,6 +192,7 @@ function serializeTx(tx: DdsRow | (Omit<DdsRow, 'deal'> & { deal?: DdsRow['deal'
     stornoOfId: tx.stornoOfId,
     stornoReason: tx.stornoReason,
     stornedAt: tx.stornedAt,
+    transferPairId: tx.transferPairId,
     correctsId: tx.correctsId,
     source: tx.source, // MANUAL | DEAL_CHECK | TRUST_PAYMENT | SYNC | QODIR_PAYMENT | STORE_PAYMENT
     dealId: tx.dealId,
@@ -358,7 +359,7 @@ router.get('/summary', authenticateToken, denyScopedRoles, async (req: AuthReque
     const [periodTx, allGrouped, balances, stored, opening] = await Promise.all([
       prisma.ddsTransaction.findMany({
         where,
-        select: { type: true, account: true, expenseType: true, categoryName: true, amount: true, source: true },
+        select: { type: true, account: true, expenseType: true, categoryName: true, amount: true, source: true, transferPairId: true },
       }),
       prisma.ddsTransaction.groupBy({ by: ['account', 'type'], _sum: { amount: true } }),
       getAccountBalances(),
@@ -379,8 +380,17 @@ router.get('/summary', authenticateToken, denyScopedRoles, async (req: AuthReque
 
     const categoryMap: { [cat: string]: { amount: number; type: ExpenseCategoryType } } = {};
 
+    let totalInternalTransfer = 0;
     for (const tx of periodTx) {
       const amt = Number(tx.amount) || 0;
+      // Ichki o'tkazma: hisoblar kesimida ko'rinadi, lekin umumiy kirim/chiqimga QO'SHILMAYDI (pul kompaniya ichida qoladi)
+      if (tx.transferPairId) {
+        if (tx.type === TransactionType.INCOME) {
+          periodFlow[tx.account].income += amt;
+          totalInternalTransfer += amt;
+        } else periodFlow[tx.account].expense += amt;
+        continue;
+      }
       if (tx.type === TransactionType.INCOME) {
         totalIncome += amt;
         periodFlow[tx.account].income += amt;
@@ -439,6 +449,7 @@ router.get('/summary', authenticateToken, denyScopedRoles, async (req: AuthReque
 
     return res.json({
       // Davr aylanmasi (sana filtri bo'lmasa — butun davr)
+      totalInternalTransfer,
       totalIncome,
       totalExpense,
       totalCogs,
@@ -539,6 +550,9 @@ router.post('/', authenticateToken, requireRoles(WRITE_ROLES), async (req: AuthR
       });
       if (problem) return res.status(400).json({ error: problem, code: 'INCOME_RULE' });
       const def = incomeTypeOf(body.incomeType)!;
+      if (def.code === 'TRANSFER') {
+        return res.status(400).json({ error: "Ichki o'tkazma alohida yoziladi: qaysi hisobdan qaysi hisobga (ikki bog'liq yozuv)", code: 'INCOME_RULE' });
+      }
       incomeFields = { incomeType: def.code, incomeSubtype: subtype, counterpartyId: def.groups.length ? cp!.id : null };
       finalCategory = incomeCategoryFor(def, subtype, !!storeIdIn);
       if (cp && def.groups.length) sourcePerson = cp.name;
@@ -832,6 +846,29 @@ router.put('/rate', authenticateToken, requireRoles(STORNO_ROLES), async (req: A
   }
 });
 
+// POST /api/dds/transfer — ichki o'tkazma { fromAccount, toAccount, amount, dateTime?, description? } → ikki bog'liq yozuv
+router.post('/transfer', authenticateToken, requireRoles(WRITE_ROLES), async (req: AuthRequest, res: Response) => {
+  try {
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const amount = parseAmountInput(body.amount);
+    if (!(amount > 0)) throw new LedgerError("Summa 0 dan katta bo'lishi kerak");
+    if (amount > MAX_DDS_AMOUNT) throw new LedgerError('Summa juda katta — nollar sonini tekshiring');
+    const rows = await createTransfer({
+      fromAccount: String(body.fromAccount || ''),
+      toAccount: String(body.toAccount || ''),
+      amount: Math.round(amount * 100) / 100,
+      dateTime: resolveDateTime(body.dateTime),
+      description: typeof body.description === 'string' && body.description.trim() ? body.description.trim() : null,
+      createdById: req.user!.id,
+      sourcePerson: req.user!.fullName,
+      actor: { role: req.user!.role, reason: periodReasonOf(body) },
+    });
+    return res.status(201).json({ ...serializeTx(rows.in), pair: serializeTx(rows.out), balances: await getAccountBalances(), trust: null });
+  } catch (error: any) {
+    return sendError(res, error, "O'tkazmani saqlashda xatolik");
+  }
+});
+
 // POST /api/dds/:id/storno — yozuvni bekor qilish (o'chirmasdan, teskari yozuv bilan) { reason }
 router.post('/:id/storno', authenticateToken, requireRoles(STORNO_ROLES), async (req: AuthRequest, res: Response) => {
   try {
@@ -862,9 +899,27 @@ router.post('/:id/storno', authenticateToken, requireRoles(STORNO_ROLES), async 
 // DELETE /api/dds/:id — yozuvni o'chiradi, hisob qoldig'i va Trust to'lovi orqaga qaytadi
 router.delete('/:id', authenticateToken, requireRoles(DELETE_ROLES), async (req: AuthRequest, res: Response) => {
   try {
+    // Ichki o'tkazma: bitta yozuvi alohida o'chirilmaydi — ikkalasi birga
+    const target = await prisma.ddsTransaction.findUnique({ where: { id: req.params.id }, select: { type: true, transferPairId: true } });
+    if (target?.transferPairId) {
+      const reasonT = periodReasonOf({ ...(req.query as Record<string, unknown>), ...((req.body as Record<string, unknown>) || {}) });
+      const rows = await deleteTransferPair(target.transferPairId, { role: req.user!.role, reason: reasonT });
+      await prisma.auditLog
+        .create({
+          data: {
+            userId: req.user!.id,
+            entity: 'DdsTransaction',
+            entityId: req.params.id,
+            action: 'DELETE',
+            oldValues: { transfer: rows.map((r) => ({ txNumber: r.txNumber, type: r.type, account: r.account, amount: Number(r.amount) })) },
+          },
+        })
+        .catch(() => undefined);
+      return res.json({ success: true, message: "O'tkazma o'chirildi (ikkala yozuv)", deletedIds: rows.map((r) => r.id), balances: await getAccountBalances() });
+    }
     // Kirim TZ: o'tkazilgan KIRIM o'chirilmaydi — faqat storno (tarixda qoladi)
     if (incomeRulesOn()) {
-      const row = await prisma.ddsTransaction.findUnique({ where: { id: req.params.id }, select: { type: true } });
+      const row = target;
       if (row?.type === TransactionType.INCOME) {
         return res.status(400).json({ error: "Kirim o'chirilmaydi — \"Storno\" qiling (sabab bilan, yozuv tarixda qoladi)", code: 'STORNO_ONLY' });
       }

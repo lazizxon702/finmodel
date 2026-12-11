@@ -405,10 +405,13 @@ model DdsTransaction {
   stornoOfId     String?       @unique // bu yozuv qaysi yozuvning stornosi
   stornoReason   String?
   stornedAt      DateTime? // asl yozuvda: storno qilingan vaqt
+  // Ichki o'tkazma: bitta amal — ikki bog'liq yozuv (bir hisobdan chiqim + ikkinchisiga kirim), ikkalasida bir xil qiymat
+  transferPairId String?
 
   // Bitta bitim uchun chek xarajati faqat bir marta yoziladi
   @@unique([dealId, source])
   @@index([dateTime])
+  @@index([transferPairId])
 }
 
 // Har bir kassa/karta/hisob raqamning joriy qoldig'i (DDS yozilganda avtomatik yangilanadi)
