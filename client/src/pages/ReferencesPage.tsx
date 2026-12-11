@@ -38,6 +38,8 @@ export const ReferencesPage: React.FC = () => {
   const [rules, setRules] = useState<any[]>([]);
   const [providers, setProviders] = useState<any[]>([]);
   const [stores, setStores] = useState<any[]>([]);
+  // O'chirilgan (yashirilgan) do'kon / provayder ro'yxatdan darhol yo'qoladi; kerak bo'lsa pastdagi havola bilan ko'rsatiladi
+  const [showHidden, setShowHidden] = useState(false);
   const [agencies, setAgencies] = useState<any[]>([]);
   const [buyers, setBuyers] = useState<any[]>([]);
   const [settings, setSettings] = useState<any[]>([]);
@@ -470,6 +472,12 @@ export const ReferencesPage: React.FC = () => {
             }
           />
 
+          {providers.some((x) => !x.isActive) && (
+            <button type="button" className="text-xs font-semibold text-accent hover:underline" onClick={() => setShowHidden((v) => !v)}>
+              {showHidden ? t('references.hide_hidden') : t('references.show_hidden', { count: providers.filter((x) => !x.isActive).length })}
+            </button>
+          )}
+
           <TableContainer>
             <Table>
               <Thead>
@@ -484,7 +492,7 @@ export const ReferencesPage: React.FC = () => {
               </Thead>
               <Tbody>
                 {providers.length === 0 && <TableEmpty colSpan={6} title={t('references.providers.empty')} />}
-                {providers.map((p) => (
+                {providers.filter((p) => showHidden || p.isActive).map((p) => (
                   <Tr key={p.id} className={dimmed(!p.isActive)}>
                     <Td className="font-semibold text-fg">{p.name}{hiddenBadge(!p.isActive)}</Td>
                     <Td align="right" numeric className="text-fg-secondary">{formatPercent(p.defaultDiscount)}</Td>
@@ -534,6 +542,12 @@ export const ReferencesPage: React.FC = () => {
             }
           />
 
+          {stores.some((x) => !x.isActive) && (
+            <button type="button" className="text-xs font-semibold text-accent hover:underline" onClick={() => setShowHidden((v) => !v)}>
+              {showHidden ? t('references.hide_hidden') : t('references.show_hidden', { count: stores.filter((x) => !x.isActive).length })}
+            </button>
+          )}
+
           <TableContainer>
             <Table>
               <Thead>
@@ -546,7 +560,7 @@ export const ReferencesPage: React.FC = () => {
               </Thead>
               <Tbody>
                 {stores.length === 0 && <TableEmpty colSpan={4} title={t('references.stores.empty')} />}
-                {stores.map((s) => (
+                {stores.filter((s) => showHidden || s.isActive).map((s) => (
                   <Tr key={s.id} className={dimmed(!s.isActive)}>
                     <Td className="font-semibold text-fg">{s.name}{hiddenBadge(!s.isActive)}</Td>
                     <Td numeric className="text-fg-secondary">{s.contactPhone || '-'}</Td>

@@ -110,6 +110,8 @@ export default defineModule({
     // --- Tizim parametrlari ---
     'references.restore': 'Qayta yoqish',
     'references.hidden': 'Yashirilgan',
+    'references.show_hidden': "Yashirilganlarni ko'rsatish ({count})",
+    'references.hide_hidden': "Yashirilganlarni berkitish",
     'references.confirmDelete': "\"{name}\" o'chirilsinmi?",
     'references.deactivated': "Bitimlarda ishlatilgani uchun o'chirilmadi, ro'yxatdan yashirildi",
     'references.restored': 'Qayta yoqildi',
@@ -247,6 +249,8 @@ export default defineModule({
 
     'references.restore': 'Включить снова',
     'references.hidden': 'Скрыто',
+    'references.show_hidden': "Показать скрытые ({count})",
+    'references.hide_hidden': "Спрятать скрытые",
     'references.confirmDelete': 'Удалить «{name}»?',
     'references.deactivated': 'Используется в сделках, поэтому не удалено, а скрыто из списка',
     'references.restored': 'Включено снова',
@@ -384,6 +388,8 @@ export default defineModule({
 
     'references.restore': 'Re-enable',
     'references.hidden': 'Hidden',
+    'references.show_hidden': "Show hidden ({count})",
+    'references.hide_hidden': "Hide hidden",
     'references.confirmDelete': 'Delete "{name}"?',
     'references.deactivated': 'Used in deals, so it was not deleted but hidden from the list',
     'references.restored': 'Re-enabled',
