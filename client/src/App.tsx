@@ -43,6 +43,7 @@ import { ControlPage } from './pages/ControlPage';
 import { KaizenPage } from './pages/KaizenPage';
 import { PeriodsPage } from './pages/PeriodsPage';
 import { AppDebtsPage } from './pages/AppDebtsPage';
+import { IncomeReportsPage } from './pages/IncomeReportsPage';
 import { StaffPage } from './pages/StaffPage';
 import { RulesPage } from './pages/RulesPage';
 import { AttendancePage } from './pages/AttendancePage';
@@ -90,6 +91,7 @@ const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     '/kaizen': 'title.kaizen',
     '/periods': 'title.periods',
     '/app-debts': 'title.app_debts',
+    '/income-reports': 'title.income_reports',
     '/staff': 'title.staff',
     '/settings': 'title.rules',
     '/attendance': 'title.attendance',
@@ -241,6 +243,7 @@ export const App: React.FC = () => {
                 <Route path="/kaizen" element={<ProtectedRoute><KaizenPage /></ProtectedRoute>} />
                 <Route path="/periods" element={<ProtectedRoute><PeriodsPage /></ProtectedRoute>} />
                 <Route path="/app-debts" element={<ProtectedRoute><AppDebtsPage /></ProtectedRoute>} />
+                <Route path="/income-reports" element={<ProtectedRoute><IncomeReportsPage /></ProtectedRoute>} />
                 <Route path="/staff" element={<ProtectedRoute><StaffPage /></ProtectedRoute>} />
                 <Route path="/settings" element={<ProtectedRoute><RulesPage /></ProtectedRoute>} />
                 <Route path="/attendance" element={<ProtectedRoute><AttendancePage /></ProtectedRoute>} />

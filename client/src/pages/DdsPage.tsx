@@ -10,8 +10,10 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  BookUser,
   CreditCard,
   Layers,
+  Lock,
   PieChart,
   Plus,
   Receipt,
@@ -53,6 +55,8 @@ import { apiErrorMessage, periodLabel, rangeParams } from '../components/dashboa
 import { CheckTransferModal, type CheckTransferResult } from '../components/dds/CheckTransferModal';
 import { DdsFormModal } from '../components/dds/DdsFormModal';
 import { CashOpeningModal } from '../components/dds/CashOpeningModal';
+import { DayCloseModal } from '../components/dds/DayCloseModal';
+import { IncomeDirectoryModal } from '../components/dds/IncomeDirectoryModal';
 import {
   DDS_ACCOUNTS,
   DDS_CHECK_TRANSFER_ROLES,
@@ -118,6 +122,11 @@ export const DdsPage: React.FC = () => {
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [checkTransferOpen, setCheckTransferOpen] = useState(false);
   const [openingOpen, setOpeningOpen] = useState(false);
+  const [dayCloseOpen, setDayCloseOpen] = useState(false);
+  const [directoryOpen, setDirectoryOpen] = useState(false);
+  const [reviewOnly, setReviewOnly] = useState(false);
+  const canConfirm = role === 'ADMIN' || role === 'CFO';
+  const canCloseDay = ['ADMIN', 'CFO', 'CASHIER', 'MANAGER'].includes(role || '');
   const canSetOpening = role === 'ADMIN' || role === 'CFO';
   const [syncingDds, setSyncingDds] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<DdsTransaction | null>(null);
@@ -167,6 +176,7 @@ export const DdsPage: React.FC = () => {
               account: accountFilter || undefined,
               source: sourceFilter || undefined,
               search: search || undefined,
+              review: reviewOnly ? 1 : undefined,
               limit: 500,
               sortOrder: 'desc',
             },
@@ -191,7 +201,7 @@ export const DdsPage: React.FC = () => {
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [typeFilter, accountFilter, sourceFilter, search, range.startDate, range.endDate]
+    [typeFilter, accountFilter, sourceFilter, search, reviewOnly, range.startDate, range.endDate]
   );
 
   useEffect(() => {
@@ -245,6 +255,32 @@ export const DdsPage: React.FC = () => {
     });
     if (created?.categoryName) setCategories((prev) => Array.from(new Set([...prev, created.categoryName])));
     fetchDdsData(true);
+  };
+
+  // Moliyachi tasdig'i: "tasdiq kutmoqda" belgisi olinadi
+  const confirmTx = async (tx: DdsTransaction) => {
+    try {
+      await axios.post(`/api/dds/${tx.id}/confirm`);
+      setTransactions((prev) => prev.map((x) => (x.id === tx.id ? { ...x, needsReview: false } : x)));
+      setNotice({ tone: 'success', text: t('ddsPage.review_confirmed') });
+    } catch (err) {
+      setNotice({ tone: 'danger', text: apiErrorMessage(err, t('common.save_error')) });
+    }
+  };
+
+  // Asos faylini yangi oynada ochish (token sarlavhada ketishi uchun blob orqali)
+  const openProof = async (tx: DdsTransaction) => {
+    try {
+      const list = await axios.get(`/api/dds/${tx.id}/attachments`);
+      const first = list.data?.attachments?.[0];
+      if (!first) return;
+      const file = await axios.get(`/api/dds/attachments/${first.id}`, { responseType: 'blob' });
+      const url = URL.createObjectURL(file.data);
+      window.open(url, '_blank', 'noopener');
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (err) {
+      setNotice({ tone: 'danger', text: apiErrorMessage(err, t('common.load_error')) });
+    }
   };
 
   // Cheklar DDS'ga yozilgach: oyna ochiq qoladi (natijani ko'rsatadi), sahifa esa fon rejimida yangilanadi
@@ -356,6 +392,19 @@ export const DdsPage: React.FC = () => {
               rightIcon={showCategoryBreakdown ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
             >
               {t('ddsPage.breakdown')}
+            </Button>
+            {canCloseDay && (
+              <Button variant="secondary" onClick={() => setDayCloseOpen(true)} leftIcon={<Lock className="h-4 w-4" />}>
+                {t('ddsPage.day_close_btn')}
+              </Button>
+            )}
+            {canWrite && (
+              <Button variant="secondary" onClick={() => setDirectoryOpen(true)} leftIcon={<BookUser className="h-4 w-4" />}>
+                {t('ddsPage.debt_cards_btn')}
+              </Button>
+            )}
+            <Button variant={reviewOnly ? 'primary' : 'secondary'} onClick={() => setReviewOnly((v) => !v)} aria-pressed={reviewOnly}>
+              {t('ddsPage.review_filter')}
             </Button>
             {canTransferChecks && (
               <Button variant="secondary" onClick={() => setCheckTransferOpen(true)} leftIcon={<Receipt className="h-4 w-4" />}>
@@ -647,11 +696,32 @@ export const DdsPage: React.FC = () => {
                             {t(tx.stornedAt ? 'ddsPage.storno_badge' : 'ddsPage.storno_row')}
                           </span>
                         )}
+                        {tx.needsReview && (
+                          <span className="block text-[11px] font-semibold text-warning" title={tx.reviewReason || undefined}>
+                            {t('ddsPage.review_badge')}
+                            {canConfirm && (
+                              <button type="button" className="ml-1.5 font-semibold text-accent hover:underline" onClick={() => confirmTx(tx)}>
+                                {t('ddsPage.review_confirm')}
+                              </button>
+                            )}
+                          </span>
+                        )}
                       </Td>
                       <Td className="max-w-[18rem] text-fg-muted">
                         <span className="block truncate" title={tx.description || ''}>
                           {tx.description || '-'}
                         </span>
+                        {tx.needsReview && tx.reviewReason && <span className="block truncate text-[11px] text-warning" title={tx.reviewReason}>{tx.reviewReason}</span>}
+                        {(tx.links || []).some((l) => l.dealNumber) && (
+                          <span className="block truncate text-[11px] tabular-nums text-fg-secondary">
+                            {t('ddsPage.linked_deals', { list: (tx.links || []).filter((l) => l.dealNumber).map((l) => '#' + l.dealNumber).join(', ') })}
+                          </span>
+                        )}
+                        {(tx.attachmentCount || 0) > 0 && (
+                          <button type="button" className="text-[11px] font-semibold text-accent hover:underline" onClick={() => openProof(tx)}>
+                            {t('ddsPage.proof_open')}
+                          </button>
+                        )}
                       </Td>
                       {canDelete && (
                         <Td align="center">
@@ -694,6 +764,9 @@ export const DdsPage: React.FC = () => {
         defaultPerson={user?.fullName || ''}
         onSaved={handleCreated}
       />
+
+      <DayCloseModal open={dayCloseOpen} onClose={() => setDayCloseOpen(false)} role={role || ''} onChanged={() => fetchDdsData(true)} />
+      <IncomeDirectoryModal open={directoryOpen} onClose={() => setDirectoryOpen(false)} canEdit={canConfirm} />
 
       {canTransferChecks && (
         <CheckTransferModal open={checkTransferOpen} onClose={() => setCheckTransferOpen(false)} onApplied={handleChecksApplied} />

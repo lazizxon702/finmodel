@@ -19,6 +19,7 @@ import {
   Settings2,
   X,
   Smartphone,
+  FileBarChart,
   PhoneCall,
   UserCheck,
   ShieldCheck,
@@ -75,14 +76,14 @@ export const ROLE_PERMISSIONS: Record<string, string[]> = {
     '/', '/leads', '/deals', '/warehouse', '/sales', '/debtors', '/agents',
     '/agents-swot', '/hr', '/dds', '/trust', '/balance', '/daily', '/finmodel',
     '/bot-deals', '/bot-payments', '/finances', '/references', '/users', '/team',
-    '/registratura', '/stores', '/qodir-ledger', '/daftar', '/control', '/periods', '/app-debts'
+    '/registratura', '/stores', '/qodir-ledger', '/daftar', '/control', '/periods', '/app-debts', '/income-reports'
   ],
   CFO: [
-    '/periods', '/app-debts', '/dds', '/trust', '/stores', '/qodir-ledger', '/daftar', '/balance', '/debtors', '/daily', '/finances', '/finmodel', '/agents', '/references', '/control'
+    '/periods', '/app-debts', '/income-reports', '/dds', '/trust', '/stores', '/qodir-ledger', '/daftar', '/balance', '/debtors', '/daily', '/finances', '/finmodel', '/agents', '/references', '/control'
   ],
   COO: [
     '/deals', '/warehouse', '/sales', '/leads', '/debtors', '/agents', '/agents-swot', '/daily', '/trust',
-    '/stores', '/qodir-ledger', '/daftar', '/control', '/app-debts'
+    '/stores', '/qodir-ledger', '/daftar', '/control', '/app-debts', '/income-reports'
   ],
   CALL_CENTER_HEAD: [
     '/leads', '/hr', '/deals', '/agents', '/agents-swot'
@@ -112,9 +113,9 @@ export const ROLE_PERMISSIONS: Record<string, string[]> = {
     '/hr', '/daily'
   ],
   VIEWER: [
-    '/', '/periods', '/app-debts', '/deals', '/finances', '/finmodel', '/agents-swot', '/trust', '/stores', '/qodir-ledger', '/daftar', '/control'
+    '/', '/periods', '/app-debts', '/income-reports', '/deals', '/finances', '/finmodel', '/agents-swot', '/trust', '/stores', '/qodir-ledger', '/daftar', '/control'
   ],
-  MANAGER: ['/deals', '/warehouse', '/sales', '/debtors', '/agents', '/daily', '/trust', '/stores', '/qodir-ledger', '/daftar', '/control', '/app-debts'],
+  MANAGER: ['/deals', '/warehouse', '/sales', '/debtors', '/agents', '/daily', '/trust', '/stores', '/qodir-ledger', '/daftar', '/control', '/app-debts', '/income-reports'],
   // Kassir: Bitimlar — pul berayotganda chekni o'zi tasdiqlaydi (egasi, 07.12.2026)
   CASHIER: ['/deals', '/dds', '/daily', '/balance', '/bot-payments', '/trust', '/stores', '/qodir-ledger', '/daftar']
 };
@@ -169,6 +170,7 @@ export const MENU: MenuItem[] = [
   { to: '/finmodel', key: 'finmodel', icon: Calculator, group: 'finance' },
   { to: '/bot-payments', key: 'bot_payments', icon: Receipt, group: 'finance' },
   { to: '/app-debts', key: 'app_debts', icon: Smartphone, group: 'finance' },
+  { to: '/income-reports', key: 'income_reports', icon: FileBarChart, group: 'finance' },
   { to: '/periods', key: 'periods', icon: CalendarRange, group: 'finance' },
 
   { to: '/trust', key: 'trust', icon: Handshake, group: 'partners' },

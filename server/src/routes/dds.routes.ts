@@ -317,8 +317,15 @@ router.get('/', authenticateToken, denyScopedRoles, async (req: AuthRequest, res
       }),
     ]);
 
+    // Bog'langan cheklar raqami (DdsLink → Deal)
+    const linkDealIds = [...new Set(transactions.flatMap((x) => x.links.map((l) => l.dealId)).filter((x): x is string => !!x))];
+    const dealNumbers = new Map(
+      (linkDealIds.length ? await prisma.deal.findMany({ where: { id: { in: linkDealIds } }, select: { id: true, dealNumber: true } }) : []).map((d) => [d.id, d.dealNumber])
+    );
+    const withDeals = transactions.map((x) => ({ ...x, links: x.links.map((l) => ({ ...l, deal: l.dealId ? { dealNumber: dealNumbers.get(l.dealId) ?? null } : null })) }));
+
     return res.json({
-      transactions: transactions.map(serializeTx),
+      transactions: withDeals.map((x) => serializeTx(x as any)),
       pagination: {
         total: totalCount,
         page: pageNum,
@@ -932,7 +939,7 @@ router.get('/income-meta', authenticateToken, requireRoles(WRITE_ROLES), async (
     return res.json({
       types: INCOME_TYPES,
       groups: COUNTERPARTY_GROUPS.map((code) => ({ code, label: COUNTERPARTY_GROUP_LABELS[code] })),
-      counterparties: counterparties.map((c) => ({ id: c.id, name: c.name, group: c.group })),
+      counterparties: counterparties.map((c) => ({ id: c.id, name: c.name, group: c.group, returnPct: c.returnPct === null ? null : Number(c.returnPct), matchNames: c.matchNames })),
       rate,
       canEditDirectory: STORNO_ROLES.includes(req.user!.role),
     });

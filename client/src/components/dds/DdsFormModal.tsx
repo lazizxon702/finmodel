@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import { AlertCircle, Info } from 'lucide-react';
 import { Button, Field, Input, Modal, SegmentedControl, Select, Textarea, cn, controlClass } from '../ui';
@@ -59,6 +59,14 @@ interface FormState {
   fromAccount: DdsAccount;
 }
 
+/** Kirimni nimaga bog'lash mumkin (GET /api/dds/link-options) */
+interface LinkOptions {
+  deals: { dealId: string; dealNumber: number; date: string; storeName: string; customerName: string | null; withdrawnLimit: number; expected: number; paid: number; left: number }[];
+  debtCards: { id: string; title: string | null; amount: number; paid: number; left: number; dueDate: string | null }[];
+  buyer: { id: string; name: string; debt: number; salesCount: number } | null;
+  returnPct: number | null;
+}
+
 interface IncomeMeta {
   types: { code: string; label: string; subtypes: string[]; groups: string[]; needsComment?: boolean }[];
   groups: { code: string; label: string }[];
@@ -109,6 +117,15 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
   // Kirim TZ: turlar, kontragentlar va kun kursi (sana o'zgarsa kurs qayta olinadi)
   const [meta, setMeta] = useState<IncomeMeta | null>(null);
   const [dupWarning, setDupWarning] = useState<string | null>(null);
+  // 3–4-bosqich: bog'lash (cheklar / qarz kartochkasi / xaridor qarzi), qaytarish muddati, asos fayli, summa farqi tasdig'i
+  const [linkOpts, setLinkOpts] = useState<LinkOptions | null>(null);
+  const [dealIds, setDealIds] = useState<string[]>([]);
+  const [debtCardId, setDebtCardId] = useState('');
+  const [dueDate, setDueDate] = useState('');
+  const [proof, setProof] = useState<{ fileName: string; mimeType: string; dataBase64: string } | null>(null);
+  const [proofError, setProofError] = useState<string | null>(null);
+  const [diffWarning, setDiffWarning] = useState<string | null>(null);
+  const confirms = useRef({ dup: false, diff: false });
   const [serverError, setServerError] = useState<string | null>(null);
 
   // «Do'kondan tushum» uchun do'konlar (bitim formasi ishlatadigan spravochnik); Trust do'konlari kirmaydi, Qodir aka kiradi
@@ -139,8 +156,49 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
     setErrors({});
     setServerError(null);
     setSaving(false);
+    setLinkOpts(null);
+    setDealIds([]);
+    setDebtCardId('');
+    setDueDate('');
+    setProof(null);
+    setProofError(null);
+    setDiffWarning(null);
+    confirms.current = { dup: false, diff: false };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  // Kontragent yoki tur o'zgarsa — bog'lash variantlari qayta olinadi
+  useEffect(() => {
+    setLinkOpts(null);
+    setDealIds([]);
+    setDebtCardId('');
+    setDiffWarning(null);
+    confirms.current = { dup: false, diff: false };
+    if (!open || !form.counterpartyId || !form.incomeType) return;
+    let cancelled = false;
+    axios
+      .get('/api/dds/link-options', { params: { counterpartyId: form.counterpartyId, incomeType: form.incomeType } })
+      .then((res) => {
+        if (!cancelled) setLinkOpts(res.data);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [open, form.counterpartyId, form.incomeType]);
+
+  const pickProof = (file: File | null) => {
+    setProofError(null);
+    if (!file) return setProof(null);
+    if (file.size > 3 * 1024 * 1024) {
+      setProof(null);
+      return setProofError(t('ddsPage.proof_too_big'));
+    }
+    const reader = new FileReader();
+    reader.onload = () => setProof({ fileName: file.name, mimeType: file.type, dataBase64: String(reader.result || '').replace(/^data:[^;]+;base64,/, '') });
+    reader.onerror = () => setProofError(t('ddsPage.proof_read_error'));
+    reader.readAsDataURL(file);
+  };
 
   const patch = (p: Partial<FormState>) => setForm((prev) => ({ ...prev, ...p }));
 
@@ -247,7 +305,7 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
       return;
     }
 
-    if (typedIncome) return submitIncome(false);
+    if (typedIncome) return submitIncome();
 
     const nextErrors: typeof errors = {};
     if (!form.amount || form.amount <= 0) nextErrors.amount = t('ddsPage.form_amount_required');
@@ -286,7 +344,8 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
   };
 
   // Kirim TZ: tur + kontragent + valyuta bilan saqlash; "takror" javobida tasdiq so'raladi
-  const submitIncome = async (confirmDuplicate: boolean) => {
+  const submitIncome = async (flags: { dup?: boolean; diff?: boolean } = {}) => {
+    confirms.current = { dup: confirms.current.dup || !!flags.dup, diff: confirms.current.diff || !!flags.diff };
     const nextErrors: typeof errors = {};
     if (!form.amount || form.amount <= 0) nextErrors.amount = t('ddsPage.form_amount_required');
     if (!incomeDef) nextErrors.incomeType = t('ddsPage.inc_type_required');
@@ -323,12 +382,20 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
         description: form.description.trim(),
         ...(form.correctsTxNumber.trim() ? { correctsTxNumber: form.correctsTxNumber.trim() } : {}),
         ...(needsStore && form.storeId ? { storeId: form.storeId } : {}),
-        ...(confirmDuplicate ? { confirmDuplicate: true } : {}),
+        ...(confirms.current.dup ? { confirmDuplicate: true } : {}),
+        ...(confirms.current.diff ? { confirmDiff: true } : {}),
+        ...(dealIds.length ? { dealIds } : {}),
+        ...(debtCardId ? { debtCardId } : {}),
+        ...(form.incomeType === 'LOAN' && dueDate ? { dueDate } : {}),
+        ...(proof ? { proof } : {}),
       });
       setDupWarning(null);
+      setDiffWarning(null);
       onSaved(res.data);
     } catch (err: any) {
-      if (err?.response?.data?.code === 'POSSIBLE_DUPLICATE') setDupWarning(String(err.response.data.error || ''));
+      const code = err?.response?.data?.code;
+      if (code === 'POSSIBLE_DUPLICATE') setDupWarning(String(err.response.data.error || ''));
+      else if (code === 'AMOUNT_DIFF') setDiffWarning(String(err.response.data.error || ''));
       else setServerError(apiErrorMessage(err, t('common.save_error')));
     } finally {
       setSaving(false);
@@ -415,7 +482,22 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
               <Button size="sm" variant="secondary" onClick={() => setDupWarning(null)} disabled={saving}>
                 {t('common.cancel')}
               </Button>
-              <Button size="sm" onClick={() => submitIncome(true)} loading={saving}>
+              <Button size="sm" onClick={() => submitIncome({ dup: true })} loading={saving}>
+                {t('ddsPage.inc_dup_confirm')}
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {diffWarning && (
+          <div role="alert" className="rounded-control bg-warning-soft px-3 py-2.5 text-sm text-warning">
+            <p>{diffWarning}</p>
+            <p className="mt-1 text-xs">{t('ddsPage.diff_hint')}</p>
+            <div className="mt-2 flex gap-2">
+              <Button size="sm" variant="secondary" onClick={() => setDiffWarning(null)} disabled={saving}>
+                {t('common.cancel')}
+              </Button>
+              <Button size="sm" onClick={() => submitIncome({ diff: true })} loading={saving}>
                 {t('ddsPage.inc_dup_confirm')}
               </Button>
             </div>
@@ -524,6 +606,127 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
                 </Field>
               )}
             </div>
+            )}
+
+            {/* Provayder to'lovi: qaysi cheklar uchun */}
+            {linkOpts && (form.incomeType === 'PROVIDER_RETURN' || form.incomeType === 'CASH_FOR_GOODS') && (
+              <div className="rounded-control border border-line bg-surface-2/50 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-medium text-fg-secondary">
+                    {t('ddsPage.link_deals_title', { count: linkOpts.deals.length })}
+                    {linkOpts.returnPct ? ` · ${Math.round(linkOpts.returnPct * 1000) / 10}%` : ''}
+                  </p>
+                  {linkOpts.deals.length > 1 && form.incomeType === 'PROVIDER_RETURN' && (
+                    <button
+                      type="button"
+                      className="text-xs font-semibold text-accent hover:underline"
+                      onClick={() => setDealIds(dealIds.length === linkOpts.deals.length ? [] : linkOpts.deals.map((d) => d.dealId))}
+                    >
+                      {dealIds.length === linkOpts.deals.length ? t('ddsPage.link_none') : t('ddsPage.link_all')}
+                    </button>
+                  )}
+                </div>
+                {linkOpts.deals.length === 0 ? (
+                  <p className="mt-2 text-xs text-fg-muted">{t('ddsPage.link_deals_empty')}</p>
+                ) : (
+                  <>
+                    {!linkOpts.returnPct && <p className="mt-1 text-xs text-warning">{t('ddsPage.link_no_pct')}</p>}
+                    <div className="mt-2 max-h-48 space-y-1 overflow-y-auto pr-1">
+                      {linkOpts.deals.map((d) => {
+                        const on = dealIds.includes(d.dealId);
+                        return (
+                          <label key={d.dealId} className={cn('flex cursor-pointer items-center gap-2 rounded-control border px-2 py-1.5 text-xs', on ? 'border-brand bg-brand/5' : 'border-line bg-surface')}>
+                            <input
+                              type={form.incomeType === 'CASH_FOR_GOODS' ? 'radio' : 'checkbox'}
+                              name="dds-link-deal"
+                              checked={on}
+                              disabled={saving}
+                              onChange={() =>
+                                setDealIds(form.incomeType === 'CASH_FOR_GOODS' ? [d.dealId] : on ? dealIds.filter((x) => x !== d.dealId) : [...dealIds, d.dealId])
+                              }
+                            />
+                            <span className="font-semibold tabular-nums">#{d.dealNumber}</span>
+                            <span className="min-w-0 flex-1 truncate text-fg-muted">
+                              {String(d.date).slice(0, 10).split('-').reverse().join('.')} · {d.customerName || d.storeName}
+                            </span>
+                            <span className="tabular-nums">{formatMoney(d.left)}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                    {dealIds.length > 0 &&
+                      (() => {
+                        const expected = linkOpts.deals.filter((d) => dealIds.includes(d.dealId)).reduce((s, d) => s + d.left, 0);
+                        const diff = amountUzs - expected;
+                        return (
+                          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                            <span>
+                              {t('ddsPage.link_expected')}: <b className="tabular-nums">{formatMoney(expected)}</b>
+                            </span>
+                            {amountUzs > 0 && Math.abs(diff) >= 1 && (
+                              <span className={Math.abs(diff) > expected * 0.01 ? 'text-danger' : 'text-fg-muted'}>
+                                {t('ddsPage.link_diff')}: <b className="tabular-nums">{formatMoney(diff)}</b>
+                              </span>
+                            )}
+                            {form.currency === 'UZS' && amountUzs !== expected && (
+                              <button type="button" className="font-semibold text-accent hover:underline" onClick={() => patch({ amount: Math.round(expected) })}>
+                                {t('ddsPage.link_fill')}
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })()}
+                  </>
+                )}
+              </div>
+            )}
+
+            {/* Sotilgan tovar to'lovi: xaridor qarzi */}
+            {linkOpts && form.incomeType === 'SALE' && (
+              <p className="rounded-control bg-surface-2/60 px-3 py-2 text-xs leading-relaxed text-fg-secondary">
+                {linkOpts.buyer && linkOpts.buyer.debt > 0
+                  ? t('ddsPage.link_buyer_debt', { name: linkOpts.buyer.name, debt: formatMoney(linkOpts.buyer.debt), count: linkOpts.buyer.salesCount })
+                  : t('ddsPage.link_buyer_none')}
+              </p>
+            )}
+
+            {/* Bizga qarz qaytarildi: qaysi qarz */}
+            {linkOpts && form.incomeType === 'DEBT_REPAYMENT' && (
+              <Field label={t('ddsPage.link_debt_card')} required htmlFor="dds-inc-debt" hint={linkOpts.debtCards.length ? undefined : t('ddsPage.link_debt_empty')}>
+                <Select id="dds-inc-debt" value={debtCardId} onChange={(e) => setDebtCardId(e.target.value)} disabled={saving || !linkOpts.debtCards.length}>
+                  <option value="">{t('ddsPage.inc_choose')}</option>
+                  {linkOpts.debtCards.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {(c.title || t('ddsPage.link_debt_untitled')) + ' — ' + formatMoney(c.left)}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            )}
+
+            {form.incomeType === 'LOAN' && (
+              <Field label={t('ddsPage.loan_due')} htmlFor="dds-inc-due" hint={t('ddsPage.loan_due_hint')}>
+                <Input id="dds-inc-due" type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} disabled={saving} />
+              </Field>
+            )}
+
+            {form.incomeType !== 'TRANSFER' && (
+              <Field
+                label={t('ddsPage.proof_label')}
+                required={form.account !== 'CASH' || amountUzs >= 10_000_000}
+                htmlFor="dds-inc-proof"
+                error={proofError || undefined}
+                hint={proof ? proof.fileName : t('ddsPage.proof_hint')}
+              >
+                <input
+                  id="dds-inc-proof"
+                  type="file"
+                  accept="image/*,application/pdf"
+                  disabled={saving}
+                  onChange={(e) => pickProof(e.target.files?.[0] || null)}
+                  className="block w-full text-sm text-fg-secondary file:mr-3 file:rounded-control file:border-0 file:bg-surface-2 file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-fg"
+                />
+              </Field>
             )}
           </>
         )}

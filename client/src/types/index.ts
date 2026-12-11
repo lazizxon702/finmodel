@@ -226,6 +226,11 @@ export interface DdsTransaction {
   stornoReason?: string | null;
   stornedAt?: string | null;
   transferPairId?: string | null;
+  needsReview?: boolean;
+  reviewReason?: string | null;
+  confirmedAt?: string | null;
+  links?: { kind: string; dealId: string | null; dealNumber: number | null; debtCardId: string | null; amount: number }[];
+  attachmentCount?: number;
   dateTime: string;
   type: 'INCOME' | 'EXPENSE';
   account: 'CASH' | 'BANK_CARD' | 'SETTLEMENT_ACCOUNT';
