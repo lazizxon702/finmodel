@@ -479,6 +479,8 @@ export interface AddSalePaymentInput {
   userId?: string | null;
   /** Davr tekshiruvi: sana o'tgan ("Tekshiruvda") oyda bo'lsa — yozuvchining roli va sababi */
   actor?: { role?: string | null; reason?: string | null };
+  /** Kirim TZ: DDS yozuviga qo'shimcha belgilar (kirim turi, kichik turi, kontragent) */
+  dds?: { incomeType?: string; incomeSubtype?: string | null; counterpartyId?: string | null };
 }
 
 /** Sotuv qarziga to'lov: SalePayment + DDS kirimi (yadro orqali) + ulushlar qayta hisoblanadi */
@@ -514,6 +516,7 @@ async function addSalePaymentInTx(tx: Tx, saleId: string, input: AddSalePaymentI
       description: `Sotuv №${sale.saleNumber} - ${sale.buyer.name} dan qarz qaytarilishi (${fmt(input.amount)} UZS)`,
       createdById: input.userId || null,
       source: DdsSource.SALE_PAYMENT,
+      ...(input.dds || {}),
     });
     await tx.salePayment.create({
       data: {

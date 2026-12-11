@@ -1879,3 +1879,60 @@ export const COUNTERPARTY_SEED: { name: string; group: CounterpartyGroup }[] = [
   ...['Xasan', 'Anvar'].map((name) => ({ name, group: 'LENDER' as const })),
   ...['Jahongir', 'Xodimlar (avans)'].map((name) => ({ name, group: 'DEBTOR' as const })),
 ];
+
+// ── Kunlik kassa yopish ──
+// Kassir har kuni kechqurun har hisobdagi HAQIQIY qoldiqni kiritadi; tizim qoldig'i (shu Toshkent kuni oxiriga) bilan
+// farq 0 bo'lsa kun yopiladi, aks holda yopilmaydi. Yopilgan kunga faqat ADMIN/CFO yozadi.
+
+export const CASH_CLOSE_ACCOUNTS = ['CASH', 'BANK_CARD', 'SETTLEMENT_ACCOUNT'] as const;
+export type CashCloseAccount = (typeof CASH_CLOSE_ACCOUNTS)[number];
+export type CashCloseAmounts = Record<CashCloseAccount, number>;
+/** Farq shu qiymatdan KICHIK bo'lsa (1 so'mdan kam) — mos deb olinadi (tiyin yaxlitlash) */
+export const CASH_CLOSE_TOLERANCE = 1;
+/** Yopilgan kunga yozish/o'chirish/storno qila oladigan rollar */
+export const CASH_CLOSE_OVERRIDE_ROLES = ['ADMIN', 'CFO'];
+export const canWriteClosedDay = (role: string | null | undefined) => CASH_CLOSE_OVERRIDE_ROLES.includes(String(role || ''));
+
+const cashCloseRound = (n: number) => Math.round(n * 100) / 100;
+
+/** Haqiqiy qoldiqlar: uchala hisob ham majburiy, har biri 0 yoki undan katta son */
+export function cleanCashCloseFacts(raw: unknown): { facts: CashCloseAmounts } | { error: string } {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { error: 'Haqiqiy qoldiqlar kiritilmagan' };
+  const src = raw as Record<string, unknown>;
+  const facts = {} as CashCloseAmounts;
+  for (const a of CASH_CLOSE_ACCOUNTS) {
+    const v = src[a];
+    if (v === undefined || v === null || v === '') return { error: `Haqiqiy qoldiq kiritilmagan: ${a}` };
+    const n = typeof v === 'number' ? v : Number(String(v).replace(/\s/g, '').replace(',', '.'));
+    if (!Number.isFinite(n) || n < 0 || n > 1_000_000_000_000) return { error: `Haqiqiy qoldiq 0 yoki undan katta son bo'lishi kerak: ${a}` };
+    facts[a] = cashCloseRound(n);
+  }
+  return { facts };
+}
+
+/** Farq = haqiqiy − tizim (musbat — kassada ortiqcha, manfiy — kamomad) */
+export function cashCloseDiff(system: Record<string, number>, facts: Record<string, number>): CashCloseAmounts {
+  const diff = {} as CashCloseAmounts;
+  for (const a of CASH_CLOSE_ACCOUNTS) diff[a] = cashCloseRound((Number(facts[a]) || 0) - (Number(system[a]) || 0));
+  return diff;
+}
+
+/** Hamma hisobda farq 0 mi (1 so'mdan kam farq hisobga olinmaydi) */
+export function cashCloseMatches(diff: Record<string, number>): boolean {
+  return CASH_CLOSE_ACCOUNTS.every((a) => Math.abs(Number(diff[a]) || 0) < CASH_CLOSE_TOLERANCE);
+}
+
+/** "YYYY-MM-DD" haqiqiy kalendar kunimi */
+export function isCashCloseYmd(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const d = new Date(`${value}T00:00:00Z`);
+  return !isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value;
+}
+
+/** Kunni yopib bo'lmaslik sababi (yo'q bo'lsa null): noto'g'ri sana, kelajak kun, allaqachon yopilgan */
+export function cashCloseProblem(ymd: unknown, todayYmd: string, alreadyClosed: boolean): { message: string; status: number; code: string } | null {
+  if (!isCashCloseYmd(ymd)) return { message: "Sana noto'g'ri — YYYY-MM-DD ko'rinishida bo'lishi kerak", status: 400, code: 'DAY_INVALID' };
+  if (ymd > todayYmd) return { message: "Kelajakdagi kunni yopib bo'lmaydi", status: 400, code: 'DAY_FUTURE' };
+  if (alreadyClosed) return { message: 'Bu kun allaqachon yopilgan', status: 409, code: 'DAY_ALREADY_CLOSED' };
+  return null;
+}

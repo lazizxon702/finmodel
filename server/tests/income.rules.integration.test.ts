@@ -119,6 +119,7 @@ describe.skipIf(!LOCAL)('Kirim TZ — yo\'llar (faqat lokal baza)', () => {
     const rows = await prisma.ddsTransaction.findMany({ where: { id: { in: made } }, select: { id: true, stornoOfId: true } });
     for (const r of rows.filter((x) => x.stornoOfId)) await deleteDds(r.id).catch(() => undefined);
     for (const r of rows.filter((x) => !x.stornoOfId)) await deleteDds(r.id).catch(() => undefined);
+    await prisma.debtCard.deleteMany({ where: { counterparty: { name: { startsWith: TAG } } } });
     await prisma.counterparty.deleteMany({ where: { name: { startsWith: TAG } } });
     await prisma.exchangeRate.deleteMany({ where: { ymd: { startsWith: '2001-' } } });
     await new Promise<void>((r) => server.close(() => r()));
@@ -189,6 +190,108 @@ describe.skipIf(!LOCAL)('Kirim TZ — yo\'llar (faqat lokal baza)', () => {
     expect(del.status).toBe(200);
     expect(del.json.deletedIds).toHaveLength(2);
     expect(await prisma.ddsTransaction.count({ where: { transferPairId: tr.json.transferPairId } })).toBe(0);
+  });
+
+  it("provayder to'lovi cheklarga bog'lanadi: kutilgan summa = limit × foiz, farq ogohlantirishi, to'langan chek bloki", async () => {
+    const store = await prisma.store.create({ data: { name: `${TAG}_prov` } });
+    const provider = await prisma.provider.create({ data: { name: `${TAG}_provayder` } });
+    const mkDeal = (n: number) =>
+      prisma.deal.create({
+        data: {
+          dealNumber: 990_000_000 + (Date.now() % 1_000_000) * 10 + n, date: new Date('2001-06-20T07:00:00Z'), createdById: userId, sellerName: TAG,
+          providerId: provider.id, storeId: store.id, customerName: `${TAG}_m${n}`, withdrawnLimit: 10_000_000, calculatedAmount: 7_800_000, approvalStatus: 'APPROVED',
+        },
+      });
+    const [d1, d2] = [await mkDeal(1), await mkDeal(2)];
+    const cp = await prisma.counterparty.create({ data: { name: `${TAG}_prov`, group: 'PROVIDER', returnPct: 0.87 } });
+    try {
+      const opts = await call('GET', `/api/dds/link-options?counterpartyId=${cp.id}&incomeType=PROVIDER_RETURN`, 'CASHIER');
+      expect(opts.json.deals).toHaveLength(2);
+      expect(opts.json.deals[0]).toMatchObject({ expected: 8_700_000, paid: 0, left: 8_700_000 });
+      const body = (extra: Record<string, unknown>) => ({
+        type: 'INCOME', account: 'CASH', dateTime: '2001-06-21', incomeType: 'PROVIDER_RETURN', incomeSubtype: 'Rebus', counterpartyId: cp.id, ...extra,
+      });
+      // chek tanlanmagan — to'lanmagan cheklar bor, bog'lash majburiy
+      expect((await call('POST', '/api/dds', 'CASHIER', body({ amount: 8_700_000 }))).status).toBe(400);
+      // farq > 1% — ogohlantirish
+      const diff = await call('POST', '/api/dds', 'CASHIER', body({ amount: 8_000_000, dealIds: [d1.id] }));
+      expect(diff.status).toBe(409);
+      expect(diff.json.code).toBe('AMOUNT_DIFF');
+      // aniq summa — bog'lanadi, tasdiq kerak emas
+      const ok = await call('POST', '/api/dds', 'CASHIER', body({ amount: 8_700_000, dealIds: [d1.id] }));
+      expect(ok.status).toBe(201);
+      expect(ok.json.needsReview).toBe(false);
+      expect(await prisma.ddsLink.count({ where: { ddsTransactionId: ok.json.id, dealId: d1.id } })).toBe(1);
+      // shu chek ikkinchi marta — blok
+      const again = await call('POST', '/api/dds', 'CASHIER', body({ amount: 8_700_000, dealIds: [d1.id], confirmDuplicate: true }));
+      expect(again.status).toBe(409);
+      expect(again.json.code).toBe('DEAL_PAID');
+      // farq bilan tasdiqlab saqlash — moliyachi tasdig'ini kutadi; moliyachi tasdiqlaydi
+      const part = await call('POST', '/api/dds', 'CASHIER', body({ amount: 8_000_000, dealIds: [d2.id], confirmDiff: true }));
+      expect(part.status).toBe(201);
+      expect(part.json.needsReview).toBe(true);
+      expect((await call('POST', `/api/dds/${part.json.id}/confirm`, 'CASHIER')).status).toBe(403);
+      const conf = await call('POST', `/api/dds/${part.json.id}/confirm`, 'CFO');
+      expect(conf.json.needsReview).toBe(false);
+      // storno qilinsa chek yana "to'lanmagan" bo'ladi
+      expect((await call('POST', `/api/dds/${ok.json.id}/storno`, 'CFO', { reason: 'xato chekka yozilgan' })).status).toBe(201);
+      const after = await call('GET', `/api/dds/link-options?counterpartyId=${cp.id}&incomeType=PROVIDER_RETURN`, 'CASHIER');
+      expect(after.json.deals.map((d: any) => [d.dealId, d.left])).toEqual([[d1.id, 8_700_000], [d2.id, 700_000]]);
+    } finally {
+      const mine = await prisma.ddsTransaction.findMany({ where: { counterpartyId: cp.id }, select: { id: true, stornoOfId: true } });
+      for (const r of mine.filter((x) => x.stornoOfId)) await deleteDds(r.id).catch(() => undefined);
+      for (const r of mine.filter((x) => !x.stornoOfId)) await deleteDds(r.id).catch(() => undefined);
+      await prisma.deal.deleteMany({ where: { id: { in: [d1.id, d2.id] } } });
+      await prisma.counterparty.delete({ where: { id: cp.id } });
+      await prisma.provider.delete({ where: { id: provider.id } });
+      await prisma.store.delete({ where: { id: store.id } });
+    }
+  });
+
+  it("qarz kartochkalari: bizga qarz qaytarilishi qoldiqdan oshmaydi; olingan qarz kartochka ochadi; storno orqaga qaytaradi", async () => {
+    const debtor = await prisma.counterparty.create({ data: { name: `${TAG}_qarzdor`, group: 'DEBTOR' } });
+    expect((await call('POST', '/api/dds/debt-cards', 'CASHIER', { counterpartyId: debtor.id, amount: 5_000_000 })).status).toBe(403);
+    const card = await call('POST', '/api/dds/debt-cards', 'CFO', { counterpartyId: debtor.id, kind: 'THEY_OWE', amount: 5_000_000 });
+    expect(card.status).toBe(201);
+    const pay = (extra: Record<string, unknown>) => ({
+      type: 'INCOME', account: 'CASH', dateTime: '2001-06-22', incomeType: 'DEBT_REPAYMENT', incomeSubtype: 'Biz bergan qarz', counterpartyId: debtor.id, ...extra,
+    });
+    expect((await call('POST', '/api/dds', 'CASHIER', pay({ amount: 1_000_000 }))).status).toBe(400); // kartochka tanlanmagan
+    expect((await call('POST', '/api/dds', 'CASHIER', pay({ amount: 6_000_000, debtCardId: card.json.id }))).status).toBe(400); // qoldiqdan ko'p
+    const p1 = await call('POST', '/api/dds', 'CASHIER', pay({ amount: 5_000_000, debtCardId: card.json.id }));
+    expect(p1.status).toBe(201);
+    expect((await prisma.debtCard.findUnique({ where: { id: card.json.id } }))!.closedAt).not.toBeNull();
+    expect((await call('POST', `/api/dds/${p1.json.id}/storno`, 'ADMIN', { reason: 'sinov stornosi' })).status).toBe(201);
+    const reopened = (await prisma.debtCard.findUnique({ where: { id: card.json.id } }))!;
+    expect([Number(reopened.paid), reopened.closedAt]).toEqual([0, null]);
+
+    const loan = await call('POST', '/api/dds', 'CASHIER', {
+      type: 'INCOME', account: 'CASH', dateTime: '2001-06-23', amount: 2_000_000, incomeType: 'LOAN', incomeSubtype: 'Xususiy shaxs', counterpartyId: lenderId, dueDate: '2001-09-01',
+    });
+    expect(loan.status).toBe(201);
+    const weOwe = await prisma.debtCard.findMany({ where: { counterpartyId: lenderId, kind: 'WE_OWE', closedAt: null, createdAt: { gte: new Date(Date.now() - 5000) } } });
+    expect(weOwe.map((c) => Number(c.amount))).toEqual([2_000_000]);
+    await prisma.debtCard.deleteMany({ where: { counterpartyId: { in: [debtor.id, lenderId] } } });
+  });
+
+  it("asos fayli: naqd bo'lmagan kirim faylsiz saqlanmaydi; fayl bilan saqlanadi va ro'yxatda ko'rinadi", async () => {
+    process.env.INCOME_PROOF = 'on';
+    try {
+      const noFile = await call('POST', '/api/dds', 'CASHIER', income({ account: 'BANK_CARD', amount: 345_678, dateTime: '2001-06-24' }));
+      expect([noFile.status, noFile.json.code]).toEqual([400, 'PROOF_REQUIRED']);
+      const small = await call('POST', '/api/dds', 'CASHIER', income({ amount: 345_678, dateTime: '2001-06-24' }));
+      expect(small.status).toBe(201); // naqd, 10 mln dan kichik — fayl shart emas
+      const withFile = await call('POST', '/api/dds', 'CASHIER', income({
+        account: 'BANK_CARD', amount: 345_679, dateTime: '2001-06-24', proof: { fileName: 'skrin.png', mimeType: 'image/png', dataBase64: Buffer.from('rasm').toString('base64') },
+      }));
+      expect(withFile.status).toBe(201);
+      const list = await call('GET', `/api/dds/${withFile.json.id}/attachments`, 'ADMIN');
+      expect(list.json.attachments).toHaveLength(1);
+      const bad = await call('POST', '/api/dds', 'CASHIER', income({ account: 'BANK_CARD', amount: 1, proof: { fileName: 'x.exe', mimeType: 'application/x-msdownload', dataBase64: 'AAAA' } }));
+      expect(bad.status).toBe(400);
+    } finally {
+      delete process.env.INCOME_PROOF;
+    }
   });
 
   it('kontragent: faqat moliyachi/admin qo\'shadi, takror nom rad etiladi', async () => {

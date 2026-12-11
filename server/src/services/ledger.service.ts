@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import { revertLinksInTx } from './incomeLink.service';
 import {
   AccountType,
   DdsSource,
@@ -126,6 +127,9 @@ export interface CreateDdsInput {
   stornoReason?: string | null;
   /** Ichki o'tkazma jufti (ikki yozuvda bir xil) */
   transferPairId?: string | null;
+  /** Moliyachi tasdig'i kutadi (takror, kutilgan summadan farq, avans, "boshqa kirim") */
+  needsReview?: boolean;
+  reviewReason?: string | null;
 }
 
 /**
@@ -229,6 +233,8 @@ export async function createDdsInTx(tx: Tx, input: CreateDdsInput) {
       stornoOfId: input.stornoOfId || null,
       stornoReason: input.stornoReason || null,
       transferPairId: input.transferPairId || null,
+      needsReview: !!input.needsReview,
+      reviewReason: input.reviewReason || null,
     },
   });
 
@@ -306,6 +312,8 @@ export async function stornoDds(id: string, opts: { reason: string; createdById?
     if (orig.transferPairId) throw new LedgerError("Ichki o'tkazma storno qilinmaydi — ikkala yozuvi birga o'chiriladi", 409);
     await tx.trustLedgerEntry.deleteMany({ where: { ddsTransactionId: id } });
     await tx.storeLedgerEntry.deleteMany({ where: { ddsTransactionId: id } });
+    // Qarz kartochkalaridagi ta'sir orqaga qaytadi (chek bog'lanishlari hisobdan o'zi chiqadi)
+    await revertLinksInTx(tx, { id: orig.id, incomeType: orig.incomeType });
     const reversed = await createDdsInTx(tx, {
       type: orig.type === 'INCOME' ? 'EXPENSE' : 'INCOME',
       account: orig.account,
@@ -324,7 +332,7 @@ export async function stornoDds(id: string, opts: { reason: string; createdById?
       stornoOfId: orig.id,
       stornoReason: reason,
     });
-    await tx.ddsTransaction.update({ where: { id }, data: { stornedAt: new Date() } });
+    await tx.ddsTransaction.update({ where: { id }, data: { stornedAt: new Date(), needsReview: false } });
     return { orig, reversed };
   });
   emitRealtime('dds:updated', { id });

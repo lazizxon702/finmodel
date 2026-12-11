@@ -407,6 +407,13 @@ model DdsTransaction {
   stornedAt      DateTime? // asl yozuvda: storno qilingan vaqt
   // Ichki o'tkazma: bitta amal — ikki bog'liq yozuv (bir hisobdan chiqim + ikkinchisiga kirim), ikkalasida bir xil qiymat
   transferPairId String?
+  // Kirim TZ 3–4-bosqich: bog'lashlar, asos fayllari, moliyachi tasdig'i (takror / farq / "boshqa kirim")
+  links          DdsLink[]
+  attachments    DdsAttachment[]
+  needsReview    Boolean         @default(false)
+  reviewReason   String?
+  confirmedAt    DateTime?
+  confirmedById  String?
 
   // Bitta bitim uchun chek xarajati faqat bir marta yoziladi
   @@unique([dealId, source])
@@ -1066,6 +1073,71 @@ model Counterparty {
   isActive  Boolean          @default(true)
   createdAt DateTime         @default(now())
   dds       DdsTransaction[]
+  // Provayder kartochkasi: qaytarish foizi (limitdan, 0.87 = 87%) va qaysi do'kon/provayder nomlari shu kontragentga tegishli (vergul bilan)
+  returnPct  Decimal?
+  matchNames String?
+  // Xaridor kartochkasi: Sotuvlar bo'limidagi xaridor (Buyer.id) — to'lov uning sotuv qarzidan ayriladi
+  buyerId    String?
+  debtCards  DebtCard[]
+}
+
+// Kirim TZ: kirim nimaga bog'langan — chek (DEAL), sotuv (SALE) yoki qarz kartochkasi (DEBT). Bitta kirim bir nechta qatorga bo'linadi.
+model DdsLink {
+  id               String         @id @default(uuid())
+  ddsTransactionId String
+  ddsTransaction   DdsTransaction @relation(fields: [ddsTransactionId], references: [id], onDelete: Cascade)
+  kind             String
+  dealId           String?
+  saleId           String?
+  debtCardId       String?
+  amount           Decimal
+  createdAt        DateTime       @default(now())
+
+  @@index([ddsTransactionId])
+  @@index([dealId])
+  @@index([debtCardId])
+}
+
+// Kirim TZ: qarz / kapital kartochkasi. THEY_OWE — bizga qarzdor; WE_OWE — biz olgan qarz (kreditor); CAPITAL — investor kapitali
+model DebtCard {
+  id             String       @id @default(uuid())
+  counterpartyId String
+  counterparty   Counterparty @relation(fields: [counterpartyId], references: [id])
+  kind           String
+  title          String?
+  amount         Decimal
+  paid           Decimal      @default(0)
+  dueDate        DateTime?
+  note           String?
+  closedAt       DateTime?
+  createdById    String?
+  createdAt      DateTime     @default(now())
+
+  @@index([counterpartyId])
+}
+
+// Kirim TZ: asos fayli (o'tkazma skrini, kvitansiya rasmi) — fayl bazada, 3 MB gacha
+model DdsAttachment {
+  id               String         @id @default(uuid())
+  ddsTransactionId String
+  ddsTransaction   DdsTransaction @relation(fields: [ddsTransactionId], references: [id], onDelete: Cascade)
+  fileName         String
+  mimeType         String
+  size             Int
+  data             Bytes
+  createdById      String?
+  createdAt        DateTime       @default(now())
+
+  @@index([ddsTransactionId])
+}
+
+// Kirim TZ: kunlik kassa yopish (Toshkent kuni). facts/system — hisoblar bo'yicha { CASH, BANK_CARD, SETTLEMENT_ACCOUNT }
+model CashDayClose {
+  ymd        String   @id
+  facts      Json
+  system     Json
+  closedById String?
+  closedAt   DateTime @default(now())
 }
 
 // Kirim TZ: $ kursi — kuniga bitta (Toshkent kuni, YYYY-MM-DD)
