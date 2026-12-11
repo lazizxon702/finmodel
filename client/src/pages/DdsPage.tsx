@@ -263,15 +263,21 @@ export const DdsPage: React.FC = () => {
     fetchCategories();
   };
 
+  const [stornoReason, setStornoReason] = useState('');
   const handleDelete = async () => {
     if (!deleteTarget || deleting) return;
     setDeleting(true);
     setDeleteError(null);
     try {
-      const res = await axios.delete(`/api/dds/${deleteTarget.id}`);
+      // Kirim o'chirilmaydi — storno (teskari yozuv, sabab bilan); chiqim avvalgidek o'chiriladi
+      const isIncomeRow = deleteTarget.type === 'INCOME';
+      const res = isIncomeRow
+        ? await axios.post(`/api/dds/${deleteTarget.id}/storno`, { reason: stornoReason.trim() })
+        : await axios.delete(`/api/dds/${deleteTarget.id}`);
       if (res.data?.balances) setBalances(res.data.balances);
-      setTransactions((prev) => prev.filter((tx) => tx.id !== deleteTarget.id));
-      setNotice({ tone: 'success', text: t('ddsPage.deleted', { tx: deleteTarget.txNumber }) });
+      if (!isIncomeRow) setTransactions((prev) => prev.filter((tx) => tx.id !== deleteTarget.id));
+      setStornoReason('');
+      setNotice({ tone: 'success', text: t(isIncomeRow ? 'ddsPage.storno_done' : 'ddsPage.deleted', { tx: deleteTarget.txNumber }) });
       setDeleteTarget(null);
       fetchDdsData(true);
     } catch (err) {
@@ -630,6 +636,16 @@ export const DdsPage: React.FC = () => {
                       <Td align="right" numeric className={cn('font-semibold', isIncome ? 'text-success' : 'text-fg')}>
                         {isIncome ? '+' : '−'}
                         {formatMoney(tx.amount)}
+                        {tx.currency === 'USD' && tx.amountCurrency ? (
+                          <span className="block text-[11px] font-normal text-fg-muted">
+                            {formatNumber(tx.amountCurrency)} $ × {formatNumber(tx.rate || 0)}
+                          </span>
+                        ) : null}
+                        {(tx.stornedAt || tx.stornoOfId) && (
+                          <span className="block text-[11px] font-semibold text-warning" title={tx.stornoReason || undefined}>
+                            {t(tx.stornedAt ? 'ddsPage.storno_badge' : 'ddsPage.storno_row')}
+                          </span>
+                        )}
                       </Td>
                       <Td className="max-w-[18rem] text-fg-muted">
                         <span className="block truncate" title={tx.description || ''}>
@@ -638,7 +654,7 @@ export const DdsPage: React.FC = () => {
                       </Td>
                       {canDelete && (
                         <Td align="center">
-                          <Button
+                          {!(tx.stornedAt || tx.stornoOfId) && <Button
                             variant="ghost"
                             size="icon"
                             className="text-danger hover:bg-danger-soft hover:text-danger"
@@ -650,7 +666,7 @@ export const DdsPage: React.FC = () => {
                             }}
                           >
                             <Trash2 className="h-4 w-4" />
-                          </Button>
+                          </Button>}
                         </Td>
                       )}
                     </Tr>
@@ -708,15 +724,18 @@ export const DdsPage: React.FC = () => {
             <Button variant="secondary" onClick={() => setDeleteTarget(null)} disabled={deleting}>
               {t('common.cancel')}
             </Button>
-            <Button variant="danger" onClick={handleDelete} loading={deleting}>
-              {t('common.delete')}
+            <Button variant="danger" onClick={handleDelete} loading={deleting} disabled={deleteTarget?.type === 'INCOME' && stornoReason.trim().length < 5}>
+              {deleteTarget?.type === 'INCOME' ? t('ddsPage.storno_btn') : t('common.delete')}
             </Button>
           </>
         }
       >
         {deleteTarget && (
           <div className="space-y-3 text-sm">
-            <p className="text-fg-secondary">{t('ddsPage.delete_text')}</p>
+            <p className="text-fg-secondary">{t(deleteTarget.type === 'INCOME' ? 'ddsPage.storno_text' : 'ddsPage.delete_text')}</p>
+            {deleteTarget.type === 'INCOME' && (
+              <Input value={stornoReason} onChange={(e) => setStornoReason(e.target.value)} placeholder={t('ddsPage.storno_reason')} disabled={deleting} />
+            )}
             <dl className="rounded-control border border-line bg-surface-2 px-3 py-2.5">
               <div className="flex justify-between gap-3">
                 <dt className="text-fg-muted">{deleteTarget.txNumber}</dt>

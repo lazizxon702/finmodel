@@ -214,6 +214,17 @@ export interface DdsTransaction {
   isLate?: boolean;
   lateReason?: string | null;
   correctsId?: string | null;
+  // Kirim TZ: tur, valyuta, storno
+  incomeType?: string | null;
+  incomeTypeLabel?: string | null;
+  incomeSubtype?: string | null;
+  counterpartyId?: string | null;
+  currency?: string;
+  amountCurrency?: number | null;
+  rate?: number | null;
+  stornoOfId?: string | null;
+  stornoReason?: string | null;
+  stornedAt?: string | null;
   dateTime: string;
   type: 'INCOME' | 'EXPENSE';
   account: 'CASH' | 'BANK_CARD' | 'SETTLEMENT_ACCOUNT';

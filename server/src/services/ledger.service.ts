@@ -113,6 +113,16 @@ export interface CreateDdsInput {
   actor?: PeriodActor;
   /** "Tuzatish": qaysi (o'tgan oydagi) operatsiya tuzatilmoqda — DdsTransaction.id */
   correctsId?: string | null;
+  /** Kirim TZ (11.12.2026): tur, kichik tur, kontragent, valyuta. `amount` har doim so'mda. */
+  incomeType?: string | null;
+  incomeSubtype?: string | null;
+  counterpartyId?: string | null;
+  currency?: string | null;
+  amountCurrency?: number | null;
+  rate?: number | null;
+  /** Storno yozuvi: qaysi yozuvni bekor qiladi + sabab */
+  stornoOfId?: string | null;
+  stornoReason?: string | null;
 }
 
 /**
@@ -207,6 +217,14 @@ export async function createDdsInTx(tx: Tx, input: CreateDdsInput) {
       createdById: input.createdById || null,
       dealId: input.dealId || null,
       source,
+      incomeType: input.incomeType || null,
+      incomeSubtype: input.incomeSubtype || null,
+      counterpartyId: input.counterpartyId || null,
+      currency: String(input.currency || 'UZS').toUpperCase(),
+      amountCurrency: input.amountCurrency ?? null,
+      rate: input.rate ?? null,
+      stornoOfId: input.stornoOfId || null,
+      stornoReason: input.stornoReason || null,
     },
   });
 
@@ -265,6 +283,53 @@ export async function deleteDdsInTx(tx: Tx, id: string, actor?: PeriodActor) {
   await applyBalance(tx, existing.account, -balanceDelta(existing.type, Number(existing.amount)));
   return existing;
 }
+
+/**
+ * STORNO (Kirim TZ, 11.12.2026): o'tkazilgan yozuv O'CHIRILMAYDI — teskari yozuv yaratiladi (kirim → chiqim, o'sha hisob va summa),
+ * asl yozuvga `stornedAt` qo'yiladi, tarixda ikkalasi qoladi. Trust / do'kon daftaridagi bog'liq to'lov bekor bo'ladi (qarz qaytadi).
+ * Sotuv to'loviga bog'langan yozuv storno qilinmaydi (sotuv bo'limidan qaytariladi).
+ */
+export async function stornoDds(id: string, opts: { reason: string; createdById?: string | null; actor?: PeriodActor }) {
+  const reason = (opts.reason || '').trim();
+  if (reason.length < 5) throw new LedgerError('Storno sababi yozilishi shart (kamida 5 belgi)');
+  const row = await prisma.$transaction(async (tx) => {
+    const orig = await tx.ddsTransaction.findUnique({ where: { id }, include: { salePayment: { select: { id: true } } } });
+    if (!orig) throw new LedgerError('Tranzaksiya topilmadi', 404);
+    if (orig.stornedAt) throw new LedgerError('Bu yozuv allaqachon storno qilingan', 409);
+    if (orig.stornoOfId) throw new LedgerError("Storno yozuvining o'zi storno qilinmaydi", 409);
+    if (orig.salePayment) throw new LedgerError("Sotuv to'loviga bog'langan yozuv — Sotuvlar bo'limidan qaytariladi", 409);
+    if (orig.dealId) throw new LedgerError("Chekka bog'langan yozuv storno qilinmaydi", 409);
+    await tx.trustLedgerEntry.deleteMany({ where: { ddsTransactionId: id } });
+    await tx.storeLedgerEntry.deleteMany({ where: { ddsTransactionId: id } });
+    const reversed = await createDdsInTx(tx, {
+      type: orig.type === 'INCOME' ? 'EXPENSE' : 'INCOME',
+      account: orig.account,
+      expenseType: ExpenseCategoryType.INCOME_TRANSFER,
+      categoryName: STORNO_CATEGORY,
+      sourcePerson: orig.sourcePerson,
+      amount: Number(orig.amount),
+      description: `Storno ${orig.txNumber}: ${reason}`,
+      createdById: opts.createdById || null,
+      source: DdsSource.MANUAL,
+      actor: opts.actor,
+      counterpartyId: orig.counterpartyId,
+      currency: orig.currency,
+      amountCurrency: orig.amountCurrency === null ? null : Number(orig.amountCurrency),
+      rate: orig.rate === null ? null : Number(orig.rate),
+      stornoOfId: orig.id,
+      stornoReason: reason,
+    });
+    await tx.ddsTransaction.update({ where: { id }, data: { stornedAt: new Date() } });
+    return { orig, reversed };
+  });
+  emitRealtime('dds:updated', { id });
+  emitRealtime('trust:updated', {});
+  emitRealtime('stores:updated', {});
+  return row;
+}
+
+/** Storno yozuvining kategoriyasi (P&L'ga kirmaydi — INCOME_TRANSFER) */
+export const STORNO_CATEGORY = 'Storno';
 
 /** DDS yozuvini o'chiradi va qoldiqni (hamda Trust to'lovini) orqaga qaytaradi */
 export async function deleteDds(id: string, actor?: PeriodActor) {

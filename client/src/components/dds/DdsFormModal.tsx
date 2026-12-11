@@ -49,6 +49,19 @@ interface FormState {
   correctsTxNumber: string;
   /** Faqat «Do'kondan tushum» kirimi uchun — qaysi do'kon to'lagani */
   storeId: string;
+  /** Kirim TZ: tur, kichik tur, kontragent, valyuta, kurs */
+  incomeType: string;
+  incomeSubtype: string;
+  counterpartyId: string;
+  currency: 'UZS' | 'USD';
+  rate: number;
+}
+
+interface IncomeMeta {
+  types: { code: string; label: string; subtypes: string[]; groups: string[]; needsComment?: boolean }[];
+  groups: { code: string; label: string }[];
+  counterparties: { id: string; name: string; group: string }[];
+  rate: { ymd: string; rate: number | null; exact: boolean };
 }
 
 /**
@@ -78,13 +91,21 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
     description: '',
     correctsTxNumber: '',
     storeId: '',
+    incomeType: '',
+    incomeSubtype: '',
+    counterpartyId: '',
+    currency: 'UZS',
+    rate: 0,
   });
 
   const [form, setForm] = useState<FormState>(initial);
   const [isNewCategory, setIsNewCategory] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState('');
   const [saving, setSaving] = useState(false);
-  const [errors, setErrors] = useState<{ amount?: string; category?: string; store?: string }>({});
+  const [errors, setErrors] = useState<{ amount?: string; category?: string; store?: string; incomeType?: string; incomeSubtype?: string; counterparty?: string; rate?: string }>({});
+  // Kirim TZ: turlar, kontragentlar va kun kursi (sana o'zgarsa kurs qayta olinadi)
+  const [meta, setMeta] = useState<IncomeMeta | null>(null);
+  const [dupWarning, setDupWarning] = useState<string | null>(null);
   const [serverError, setServerError] = useState<string | null>(null);
 
   // «Do'kondan tushum» uchun do'konlar (bitim formasi ishlatadigan spravochnik); Trust do'konlari kirmaydi, Qodir aka kiradi
@@ -120,12 +141,33 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
 
   const patch = (p: Partial<FormState>) => setForm((prev) => ({ ...prev, ...p }));
 
+  useEffect(() => {
+    if (!open) return;
+    setDupWarning(null);
+    axios
+      .get('/api/dds/income-meta', { params: { date: form.date || todayYmd() } })
+      .then((res) => {
+        setMeta(res.data);
+        const r = Number(res.data?.rate?.rate) || 0;
+        if (r > 0) setForm((prev) => ({ ...prev, rate: r }));
+      })
+      .catch(() => setMeta(null));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, form.date]);
+
+  const incomeDef = meta?.types.find((x) => x.code === form.incomeType) || null;
+  const cpOptions = (meta?.counterparties || []).filter((c) => !incomeDef || incomeDef.groups.includes(c.group));
+  // Yangi kirim formasi: turlar yuklangan bo'lsa va xaridor qarzi tugmasi tanlanmagan bo'lsa
+  const typedIncome = form.type === 'INCOME' && !!meta;
+  const amountUzs = form.currency === 'USD' ? Math.round((Number(form.amount) || 0) * (Number(form.rate) || 0)) : Number(form.amount) || 0;
+
   const effectiveCategory = (isNewCategory ? newCategoryName : form.categoryName).trim();
   const isTrust = isTrustIncomeCategory(effectiveCategory);
   const isStoreIncome = isStoreIncomeCategory(effectiveCategory);
   const isQodirPayment = isQodirPaymentCategory(effectiveCategory);
-  // Do'kon tanlash faqat kirim + «Do'kondan tushum» bo'lganda kerak (va majburiy)
-  const needsStore = form.type === 'INCOME' && isStoreIncome;
+  // Do'kon tanlash: eski formada «Do'kondan tushum»da majburiy; yangi kirimda — provayder qaytarganda ixtiyoriy (do'kon qarzini kamaytirish uchun)
+  const needsStore =
+    form.type === 'INCOME' && (typedIncome ? form.incomeType === 'PROVIDER_RETURN' && !!form.incomeSubtype && form.incomeSubtype !== 'Trust' : isStoreIncome);
 
   // Do'konlar ro'yxati birinchi marta kerak bo'lganda yuklanadi
   useEffect(() => {
@@ -202,6 +244,8 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
       return;
     }
 
+    if (typedIncome) return submitIncome(false);
+
     const nextErrors: typeof errors = {};
     if (!form.amount || form.amount <= 0) nextErrors.amount = t('ddsPage.form_amount_required');
     if (!effectiveCategory) nextErrors.category = t('ddsPage.form_category_required');
@@ -233,6 +277,46 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
       onSaved(res.data);
     } catch (err) {
       setServerError(apiErrorMessage(err, t('common.save_error')));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // Kirim TZ: tur + kontragent + valyuta bilan saqlash; "takror" javobida tasdiq so'raladi
+  const submitIncome = async (confirmDuplicate: boolean) => {
+    const nextErrors: typeof errors = {};
+    if (!form.amount || form.amount <= 0) nextErrors.amount = t('ddsPage.form_amount_required');
+    if (!incomeDef) nextErrors.incomeType = t('ddsPage.inc_type_required');
+    else {
+      if (incomeDef.subtypes.length && !form.incomeSubtype) nextErrors.incomeSubtype = t('ddsPage.inc_subtype_required');
+      if (incomeDef.groups.length && !form.counterpartyId) nextErrors.counterparty = t('ddsPage.inc_counterparty_required');
+    }
+    if (form.currency === 'USD' && !(form.rate > 0)) nextErrors.rate = t('ddsPage.inc_rate_required');
+    setErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) return;
+    setServerError(null);
+    setSaving(true);
+    try {
+      const res = await axios.post('/api/dds', {
+        dateTime: form.date || todayYmd(),
+        type: 'INCOME',
+        account: form.account,
+        amount: Number(form.amount),
+        currency: form.currency,
+        ...(form.currency === 'USD' ? { rate: Number(form.rate) } : {}),
+        incomeType: form.incomeType,
+        incomeSubtype: form.incomeSubtype || null,
+        counterpartyId: form.counterpartyId || null,
+        description: form.description.trim(),
+        ...(form.correctsTxNumber.trim() ? { correctsTxNumber: form.correctsTxNumber.trim() } : {}),
+        ...(needsStore && form.storeId ? { storeId: form.storeId } : {}),
+        ...(confirmDuplicate ? { confirmDuplicate: true } : {}),
+      });
+      setDupWarning(null);
+      onSaved(res.data);
+    } catch (err: any) {
+      if (err?.response?.data?.code === 'POSSIBLE_DUPLICATE') setDupWarning(String(err.response.data.error || ''));
+      else setServerError(apiErrorMessage(err, t('common.save_error')));
     } finally {
       setSaving(false);
     }
@@ -311,9 +395,116 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
           </div>
         )}
 
+        {dupWarning && (
+          <div role="alert" className="rounded-control bg-warning-soft px-3 py-2.5 text-sm text-warning">
+            <p>{dupWarning}</p>
+            <div className="mt-2 flex gap-2">
+              <Button size="sm" variant="secondary" onClick={() => setDupWarning(null)} disabled={saving}>
+                {t('common.cancel')}
+              </Button>
+              <Button size="sm" onClick={() => submitIncome(true)} loading={saving}>
+                {t('ddsPage.inc_dup_confirm')}
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {typedIncome && !payBuyer && (
+          <>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label={t('ddsPage.inc_type')} required htmlFor="dds-inc-type" error={errors.incomeType}>
+                <Select
+                  id="dds-inc-type"
+                  value={form.incomeType}
+                  invalid={!!errors.incomeType}
+                  disabled={saving}
+                  onChange={(e) => {
+                    patch({ incomeType: e.target.value, incomeSubtype: '', counterpartyId: '', storeId: '' });
+                    setErrors({});
+                  }}
+                >
+                  <option value="">{t('ddsPage.inc_choose')}</option>
+                  {meta!.types.map((x) => (
+                    <option key={x.code} value={x.code}>
+                      {x.label}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              {incomeDef && incomeDef.subtypes.length > 0 && (
+                <Field label={t('ddsPage.inc_subtype')} required htmlFor="dds-inc-subtype" error={errors.incomeSubtype}>
+                  <Select
+                    id="dds-inc-subtype"
+                    value={form.incomeSubtype}
+                    invalid={!!errors.incomeSubtype}
+                    disabled={saving}
+                    onChange={(e) => patch({ incomeSubtype: e.target.value, storeId: '' })}
+                  >
+                    <option value="">{t('ddsPage.inc_choose')}</option>
+                    {incomeDef.subtypes.map((x) => (
+                      <option key={x} value={x}>
+                        {x}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              )}
+            </div>
+            {incomeDef && incomeDef.groups.length > 0 && (
+              <Field label={t('ddsPage.inc_counterparty')} required htmlFor="dds-inc-cp" error={errors.counterparty} hint={t('ddsPage.inc_counterparty_hint')}>
+                <Select
+                  id="dds-inc-cp"
+                  value={form.counterpartyId}
+                  invalid={!!errors.counterparty}
+                  disabled={saving}
+                  onChange={(e) => patch({ counterpartyId: e.target.value })}
+                >
+                  <option value="">{t('ddsPage.inc_choose')}</option>
+                  {cpOptions.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            )}
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label={t('ddsPage.inc_currency')}>
+                <SegmentedControl<'UZS' | 'USD'>
+                  ariaLabel={t('ddsPage.inc_currency')}
+                  fullWidth
+                  value={form.currency}
+                  onChange={(currency) => patch({ currency })}
+                  items={[
+                    { value: 'UZS', label: "So'm", disabled: saving },
+                    { value: 'USD', label: '$', disabled: saving },
+                  ]}
+                />
+              </Field>
+              {form.currency === 'USD' && (
+                <Field
+                  label={t('ddsPage.inc_rate')}
+                  required
+                  htmlFor="dds-inc-rate"
+                  error={errors.rate}
+                  hint={amountUzs > 0 ? t('ddsPage.inc_sum_uzs', { sum: formatMoney(amountUzs) }) : undefined}
+                >
+                  <AmountInput
+                    id="dds-inc-rate"
+                    value={form.rate}
+                    onChange={(rate) => patch({ rate })}
+                    disabled={saving}
+                    className={cn(controlClass, 'tabular-nums', errors.rate && 'border-danger')}
+                  />
+                </Field>
+              )}
+            </div>
+          </>
+        )}
+
         <div className="grid gap-4 sm:grid-cols-2">
           <Field
-            label={t('ddsPage.form_amount')}
+            label={form.currency === 'USD' && typedIncome && !payBuyer ? t('ddsPage.inc_amount_usd') : t('ddsPage.form_amount')}
             required
             htmlFor="dds-form-amount"
             error={errors.amount}
@@ -382,7 +573,7 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
           )}
         </div>
 
-        {!payBuyer && (
+        {!payBuyer && !typedIncome && (
         <div>
           <div className="mb-1.5 flex items-center justify-between gap-2">
             <label htmlFor="dds-form-category" className="text-xs font-medium text-fg-secondary">
@@ -450,7 +641,7 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
         {needsStore && !payBuyer && (
           <Field
             label={t('ddsPage.form_store')}
-            required
+            required={!typedIncome}
             htmlFor="dds-form-store"
             hint={t('ddsPage.form_store_deposit_hint')}
             error={errors.store || (storesError ? t('ddsPage.form_store_load_error') : undefined)}
@@ -475,14 +666,16 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
           </Field>
         )}
 
-        <Field label={t('ddsPage.form_person')} htmlFor="dds-form-person" hint={t('ddsPage.form_person_hint')}>
-          <Input
-            id="dds-form-person"
-            value={form.sourcePerson}
-            onChange={(e) => patch({ sourcePerson: e.target.value })}
-            disabled={saving}
-          />
-        </Field>
+        {!typedIncome && (
+          <Field label={t('ddsPage.form_person')} htmlFor="dds-form-person" hint={t('ddsPage.form_person_hint')}>
+            <Input
+              id="dds-form-person"
+              value={form.sourcePerson}
+              onChange={(e) => patch({ sourcePerson: e.target.value })}
+              disabled={saving}
+            />
+          </Field>
+        )}
 
         <Field label={t('common.comment')} htmlFor="dds-form-description">
           <Textarea

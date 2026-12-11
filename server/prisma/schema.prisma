@@ -393,6 +393,19 @@ model DdsTransaction {
   storeEntry   StoreLedgerEntry?
   salePayment  SalePayment?
 
+  // Kirim TZ (11.12.2026, 1-bosqich): kirim turi / kichik turi (calculation.service INCOME_TYPES), kontragent,
+  // valyuta va kurs ("amount" har doim SO'MDA = amountCurrency × rate), storno (o'chirish o'rniga teskari yozuv)
+  incomeType     String?
+  incomeSubtype  String?
+  counterpartyId String?
+  counterparty   Counterparty? @relation(fields: [counterpartyId], references: [id], onDelete: SetNull)
+  currency       String        @default("UZS")
+  amountCurrency Decimal?
+  rate           Decimal?
+  stornoOfId     String?       @unique // bu yozuv qaysi yozuvning stornosi
+  stornoReason   String?
+  stornedAt      DateTime? // asl yozuvda: storno qilingan vaqt
+
   // Bitta bitim uchun chek xarajati faqat bir marta yoziladi
   @@unique([dealId, source])
   @@index([dateTime])
@@ -1037,4 +1050,24 @@ model LeaveRequest {
 
   @@index([employeeId, ymd])
   @@index([status])
+}
+
+// Kirim TZ (11.12.2026): kontragentlar spravochnigi (bir shaxs — bitta kartochka). Yangi yozuvni faqat moliyachi/admin qo'shadi.
+model Counterparty {
+  id        String           @id @default(uuid())
+  name      String           @unique
+  // BUYER (xaridor) | PROVIDER (provayder/do'kon) | DAFTAR | LENDER (qarz beruvchi/investor) | DEBTOR (bizga qarzdor) | OTHER
+  group     String
+  phone     String?
+  note      String?
+  isActive  Boolean          @default(true)
+  createdAt DateTime         @default(now())
+  dds       DdsTransaction[]
+}
+
+// Kirim TZ: $ kursi — kuniga bitta (Toshkent kuni, YYYY-MM-DD)
+model ExchangeRate {
+  ymd       String   @id
+  rate      Decimal
+  updatedAt DateTime @updatedAt
 }

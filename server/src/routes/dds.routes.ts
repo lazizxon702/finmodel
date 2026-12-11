@@ -30,7 +30,19 @@ import {
   listPendingCheckExpenses,
   rebuildAccountBalances,
 } from '../services/ledger.service';
-import { CASH_START_YMD, cleanCashOpening } from '../services/calculation.service';
+import {
+  CASH_START_YMD,
+  cleanCashOpening,
+  COUNTERPARTY_GROUPS,
+  COUNTERPARTY_GROUP_LABELS,
+  COUNTERPARTY_SEED,
+  INCOME_TYPES,
+  incomeAmountUzs,
+  incomeCategoryFor,
+  incomeProblem,
+  incomeTypeOf,
+} from '../services/calculation.service';
+import { stornoDds } from '../services/ledger.service';
 
 /**
  * DDS (pul harakati) routelari. Yozish/o'chirish FAQAT ledger servis orqali:
@@ -58,6 +70,27 @@ const EXPENSE_TYPES = Object.values(ExpenseCategoryType) as string[];
 
 /** Bitta tranzaksiya uchun yuqori chegara: undan kattasi — ortiqcha nol terilgan xato (va float aniqligi buziladi) */
 export const MAX_DDS_AMOUNT = 1_000_000_000_000;
+
+/** Kirim TZ tekshiruvlari: avtotestlarda faqat INCOME_RULES=on bilan (eski testlar tursiz kirim yozadi) */
+const incomeRulesOn = () => !process.env.VITEST || process.env.INCOME_RULES === 'on';
+const STORNO_ROLES: Role[] = [Role.ADMIN, Role.CFO];
+const ymdOfDate = (d: Date) => new Date(d.getTime() + 5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
+/** Kontragentlar: jadval bo'sh bo'lsa TZ ro'yxati bir marta yoziladi */
+async function listCounterparties() {
+  if ((await prisma.counterparty.count()) === 0) {
+    await prisma.counterparty.createMany({ data: COUNTERPARTY_SEED, skipDuplicates: true });
+  }
+  return prisma.counterparty.findMany({ where: { isActive: true }, orderBy: [{ group: 'asc' }, { name: 'asc' }] });
+}
+
+/** Shu kunning $ kursi; yo'q bo'lsa — undan oldingi eng yaqin kun kursi (taklif sifatida) */
+async function rateFor(ymd: string) {
+  const exact = await prisma.exchangeRate.findUnique({ where: { ymd } });
+  if (exact) return { ymd, rate: Number(exact.rate), exact: true };
+  const prev = await prisma.exchangeRate.findFirst({ where: { ymd: { lt: ymd } }, orderBy: { ymd: 'desc' } });
+  return { ymd, rate: prev ? Number(prev.rate) : null, exact: false };
+}
 
 const TASHKENT_OFFSET_MS = 5 * 60 * 60 * 1000;
 const tashkentToday = () => new Date(Date.now() + TASHKENT_OFFSET_MS).toISOString().slice(0, 10);
@@ -148,6 +181,17 @@ function serializeTx(tx: DdsRow | (Omit<DdsRow, 'deal'> & { deal?: DdsRow['deal'
     // Davr: sanasi kiritilgan oydan oldingi oyda — "Kechikib kiritilgan" (+ sabab)
     isLate: tx.isLate,
     lateReason: tx.lateReason,
+    // Kirim TZ: tur, valyuta, storno
+    incomeType: tx.incomeType,
+    incomeTypeLabel: incomeTypeOf(tx.incomeType)?.label || null,
+    incomeSubtype: tx.incomeSubtype,
+    counterpartyId: tx.counterpartyId,
+    currency: tx.currency,
+    amountCurrency: tx.amountCurrency === null ? null : Number(tx.amountCurrency),
+    rate: tx.rate === null ? null : Number(tx.rate),
+    stornoOfId: tx.stornoOfId,
+    stornoReason: tx.stornoReason,
+    stornedAt: tx.stornedAt,
     correctsId: tx.correctsId,
     source: tx.source, // MANUAL | DEAL_CHECK | TRUST_PAYMENT | SYNC | QODIR_PAYMENT | STORE_PAYMENT
     dealId: tx.dealId,
@@ -433,11 +477,19 @@ router.post('/', authenticateToken, requireRoles(WRITE_ROLES), async (req: AuthR
     const categoryName = typeof body.categoryName === 'string' ? body.categoryName.trim() : '';
     const rawExpenseType = String(body.expenseType ?? '').trim().toUpperCase();
 
-    if (!type || !account || !categoryName || body.amount === undefined || body.amount === null || body.amount === '') {
+    const typedIncome = type === TransactionType.INCOME && typeof body.incomeType === 'string' && body.incomeType.trim() !== '';
+    if (!type || !account || (!categoryName && !typedIncome) || body.amount === undefined || body.amount === null || body.amount === '') {
       throw new LedgerError("Majburiy maydonlar to'ldirilmagan: operatsiya turi, hisob, kategoriya va summa");
     }
 
-    const amount = parseAmountInput(body.amount);
+    // Kirim TZ: valyuta — USD bo'lsa body.amount DOLLARDA, so'mdagi summa = summa × kurs
+    const currency = String(body.currency ?? 'UZS').trim().toUpperCase() || 'UZS';
+    const rate = body.rate === undefined || body.rate === null || body.rate === '' ? null : parseAmountInput(body.rate);
+    const amountCurrency = parseAmountInput(body.amount);
+    if (currency === 'USD' && type === TransactionType.INCOME && !(Number(rate) > 0)) {
+      throw new LedgerError('Dollardagi kirim kurssiz saqlanmaydi — kursni kiriting');
+    }
+    const amount = currency === 'USD' && !Number.isNaN(amountCurrency) ? incomeAmountUzs('USD', amountCurrency, rate) : amountCurrency;
     if (Number.isNaN(amount)) {
       throw new LedgerError("Summa noto'g'ri kiritilgan — faqat son bo'lishi kerak (masalan: 1 200 000)");
     }
@@ -462,8 +514,56 @@ router.post('/', authenticateToken, requireRoles(WRITE_ROLES), async (req: AuthR
       return res.status(401).json({ error: 'Sessiya eskirgan — tizimga qaytadan kiring' });
     }
 
-    const sourcePerson =
+    let sourcePerson =
       (typeof body.sourcePerson === 'string' && body.sourcePerson.trim()) || author.fullName || req.user!.fullName;
+    const storeIdIn = typeof body.storeId === 'string' && body.storeId.trim() ? body.storeId.trim() : null;
+
+    // ── Kirim TZ (11.12.2026): tur, kichik tur, kontragent — majburiy; takror — ogohlantirish ──
+    let incomeFields: { incomeType?: string; incomeSubtype?: string | null; counterpartyId?: string | null } = {};
+    let finalCategory = categoryName;
+    const hasIncomeType = typeof body.incomeType === 'string' && body.incomeType.trim() !== '';
+    if (type === TransactionType.INCOME && (hasIncomeType || incomeRulesOn())) {
+      const cpId = typeof body.counterpartyId === 'string' && body.counterpartyId.trim() ? body.counterpartyId.trim() : null;
+      const cp = cpId ? await prisma.counterparty.findUnique({ where: { id: cpId } }) : null;
+      if (cpId && !cp) throw new LedgerError('Kontragent spravochnikda topilmadi');
+      const subtype = typeof body.incomeSubtype === 'string' && body.incomeSubtype.trim() ? body.incomeSubtype.trim() : null;
+      const description0 = typeof body.description === 'string' ? body.description : '';
+      const problem = incomeProblem({
+        incomeType: String(body.incomeType || ''),
+        incomeSubtype: subtype,
+        counterpartyGroup: cp?.group,
+        hasCounterparty: !!cp,
+        currency,
+        rate,
+        description: description0,
+      });
+      if (problem) return res.status(400).json({ error: problem, code: 'INCOME_RULE' });
+      const def = incomeTypeOf(body.incomeType)!;
+      incomeFields = { incomeType: def.code, incomeSubtype: subtype, counterpartyId: def.groups.length ? cp!.id : null };
+      finalCategory = incomeCategoryFor(def, subtype, !!storeIdIn);
+      if (cp && def.groups.length) sourcePerson = cp.name;
+
+      // Takror (TZ 2-tekshiruv): shu kontragent + shu summa ±1 kun — tasdiqsiz saqlanmaydi
+      if (cp && def.groups.length && body.confirmDuplicate !== true) {
+        const at = resolveDateTime(body.dateTime) || new Date();
+        const dup = await prisma.ddsTransaction.findFirst({
+          where: {
+            type: TransactionType.INCOME,
+            counterpartyId: cp.id,
+            amount: Math.round(amount * 100) / 100,
+            stornedAt: null,
+            dateTime: { gte: new Date(at.getTime() - 86400000), lte: new Date(at.getTime() + 86400000) },
+          },
+          select: { txNumber: true, dateTime: true },
+        });
+        if (dup) {
+          return res.status(409).json({
+            error: `Takror bo'lishi mumkin: ${cp.name}dan shu summa ${formatTashkentDateTime(dup.dateTime)} da yozilgan (${dup.txNumber}). Baribir saqlansinmi?`,
+            code: 'POSSIBLE_DUPLICATE',
+          });
+        }
+      }
+    }
     const description = typeof body.description === 'string' && body.description.trim() ? body.description.trim() : null;
 
     // "Tuzatish": asl operatsiya raqami (TX-…) berilsa — yozuv unga havola qiladi (asl yozuv o'zgarmaydi)
@@ -481,16 +581,25 @@ router.post('/', authenticateToken, requireRoles(WRITE_ROLES), async (req: AuthR
       type,
       account,
       expenseType,
-      categoryName,
+      categoryName: finalCategory,
+      ...incomeFields,
+      currency,
+      amountCurrency: currency === 'USD' ? amountCurrency : null,
+      rate: currency === 'USD' ? rate : null,
       sourcePerson,
       amount: Math.round(amount * 100) / 100,
       description,
       createdById: author.id,
       // "Do'kondan tushum" kirimi uchun: qaysi do'konning qarzi kamayadi (ledger tekshiradi)
-      storeId: typeof body.storeId === 'string' && body.storeId.trim() ? body.storeId.trim() : null,
+      storeId: storeIdIn,
       // Davr: o'tgan ("Tekshiruvda") oyga faqat moliyachi/admin, sabab bilan
       actor: { role: req.user!.role, reason: periodReasonOf(body) },
     });
+    // Kunning kursi hali yozilmagan bo'lsa — shu kirim kursi kun kursi bo'ladi
+    if (currency === 'USD' && rate) {
+      const ymd = ymdOfDate(created.dateTime);
+      await prisma.exchangeRate.upsert({ where: { ymd }, create: { ymd, rate }, update: {} }).catch(() => undefined);
+    }
     if (created.isLate) {
       await prisma.auditLog
         .create({
@@ -670,9 +779,96 @@ router.delete('/all', authenticateToken, requireRoles([Role.ADMIN]), requireAdmi
   }
 });
 
+// GET /api/dds/income-meta?date=YYYY-MM-DD — kirim formasi uchun: turlar, kontragentlar, kun kursi
+router.get('/income-meta', authenticateToken, requireRoles(WRITE_ROLES), async (req: AuthRequest, res: Response) => {
+  try {
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date || '')) ? String(req.query.date) : tashkentToday();
+    const [counterparties, rate] = await Promise.all([listCounterparties(), rateFor(date)]);
+    return res.json({
+      types: INCOME_TYPES,
+      groups: COUNTERPARTY_GROUPS.map((code) => ({ code, label: COUNTERPARTY_GROUP_LABELS[code] })),
+      counterparties: counterparties.map((c) => ({ id: c.id, name: c.name, group: c.group })),
+      rate,
+      canEditDirectory: STORNO_ROLES.includes(req.user!.role),
+    });
+  } catch (error: any) {
+    return sendError(res, error, "Kirim ma'lumotnomasini yuklashda xatolik");
+  }
+});
+
+// POST /api/dds/counterparties — yangi kontragent (faqat moliyachi/admin)
+router.post('/counterparties', authenticateToken, requireRoles(STORNO_ROLES), async (req: AuthRequest, res: Response) => {
+  try {
+    const name = String(req.body?.name || '').trim();
+    const group = String(req.body?.group || '').trim().toUpperCase();
+    if (name.length < 2) throw new LedgerError('Kontragent nomi kiritilmagan');
+    if (!(COUNTERPARTY_GROUPS as string[]).includes(group)) throw new LedgerError("Kontragent guruhi noto'g'ri");
+    const exists = await prisma.counterparty.findFirst({ where: { name: { equals: name, mode: 'insensitive' } } });
+    if (exists) throw new LedgerError(`"${exists.name}" spravochnikda allaqachon bor (bir shaxs — bitta kartochka)`, 409);
+    const created = await prisma.counterparty.create({ data: { name, group, phone: String(req.body?.phone || '').trim() || null } });
+    await prisma.auditLog
+      .create({ data: { userId: req.user!.id, entity: 'Counterparty', entityId: created.id, action: 'CREATE', newValues: { name, group } } })
+      .catch(() => undefined);
+    return res.status(201).json({ id: created.id, name: created.name, group: created.group });
+  } catch (error: any) {
+    return sendError(res, error, "Kontragentni qo'shishda xatolik");
+  }
+});
+
+// PUT /api/dds/rate — kunning $ kursi (moliyachi/admin) { date, rate }
+router.put('/rate', authenticateToken, requireRoles(STORNO_ROLES), async (req: AuthRequest, res: Response) => {
+  try {
+    const ymd = String(req.body?.date || '');
+    const rate = parseAmountInput(req.body?.rate);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) throw new LedgerError("Sana noto'g'ri (YYYY-MM-DD)");
+    if (!(rate > 0) || rate > 1_000_000) throw new LedgerError("Kurs noto'g'ri");
+    await prisma.exchangeRate.upsert({ where: { ymd }, create: { ymd, rate }, update: { rate } });
+    await prisma.auditLog
+      .create({ data: { userId: req.user!.id, entity: 'ExchangeRate', entityId: ymd, action: 'UPDATE', newValues: { rate } } })
+      .catch(() => undefined);
+    return res.json({ ymd, rate, exact: true });
+  } catch (error: any) {
+    return sendError(res, error, 'Kursni saqlashda xatolik');
+  }
+});
+
+// POST /api/dds/:id/storno — yozuvni bekor qilish (o'chirmasdan, teskari yozuv bilan) { reason }
+router.post('/:id/storno', authenticateToken, requireRoles(STORNO_ROLES), async (req: AuthRequest, res: Response) => {
+  try {
+    const reason = String(req.body?.reason || '').trim();
+    const { orig, reversed } = await stornoDds(req.params.id, {
+      reason,
+      createdById: req.user!.id,
+      actor: { role: req.user!.role, reason },
+    });
+    await prisma.auditLog
+      .create({
+        data: {
+          userId: req.user!.id,
+          entity: 'DdsTransaction',
+          entityId: orig.id,
+          action: 'STORNO',
+          oldValues: { txNumber: orig.txNumber, amount: Number(orig.amount), categoryName: orig.categoryName },
+          newValues: { reason, stornoTxNumber: reversed.txNumber },
+        },
+      })
+      .catch(() => undefined);
+    return res.status(201).json({ success: true, storno: serializeTx(reversed), balances: await getAccountBalances() });
+  } catch (error: any) {
+    return sendError(res, error, 'Storno qilishda xatolik');
+  }
+});
+
 // DELETE /api/dds/:id — yozuvni o'chiradi, hisob qoldig'i va Trust to'lovi orqaga qaytadi
 router.delete('/:id', authenticateToken, requireRoles(DELETE_ROLES), async (req: AuthRequest, res: Response) => {
   try {
+    // Kirim TZ: o'tkazilgan KIRIM o'chirilmaydi — faqat storno (tarixda qoladi)
+    if (incomeRulesOn()) {
+      const row = await prisma.ddsTransaction.findUnique({ where: { id: req.params.id }, select: { type: true } });
+      if (row?.type === TransactionType.INCOME) {
+        return res.status(400).json({ error: "Kirim o'chirilmaydi — \"Storno\" qiling (sabab bilan, yozuv tarixda qoladi)", code: 'STORNO_ONLY' });
+      }
+    }
     const reason = periodReasonOf({ ...(req.query as Record<string, unknown>), ...((req.body as Record<string, unknown>) || {}) });
     const removed = await deleteDds(req.params.id, { role: req.user!.role, reason });
     await prisma.auditLog

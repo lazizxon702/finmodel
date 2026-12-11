@@ -1778,3 +1778,104 @@ export function appDebtBalance(limits: number[], payments: number[]): { debtTota
   const paidTotal = sum(payments);
   return { debtTotal, paidTotal, debtLeft: Math.round((debtTotal - paidTotal) * 100) / 100 };
 }
+
+// ─────────────────────────── Kirim TZ (11.12.2026), 1-bosqich: kirim turlari va tekshiruvlar ───────────────────────────
+
+export type CounterpartyGroup = 'BUYER' | 'PROVIDER' | 'DAFTAR' | 'LENDER' | 'DEBTOR' | 'OTHER';
+export const COUNTERPARTY_GROUPS: CounterpartyGroup[] = ['BUYER', 'PROVIDER', 'DAFTAR', 'LENDER', 'DEBTOR', 'OTHER'];
+
+export interface IncomeTypeDef {
+  code: string;
+  label: string;
+  /** Bo'sh bo'lmasa — kichik tur majburiy */
+  subtypes: string[];
+  /** Qaysi guruh kontragentlari mos (bo'sh massiv — kontragent kerak emas) */
+  groups: CounterpartyGroup[];
+  /** P&L daromadiga kiradimi (TZ: faqat 1–4; "Boshqa" — moliyachi qarori, hozircha yo'q) */
+  pnl: boolean;
+  /** Izoh majburiy */
+  needsComment?: boolean;
+}
+
+/** TZ "Типы прихода": 9 ta tur. "Tushum" / "noma'lum" degan tur YO'Q. */
+export const INCOME_TYPES: IncomeTypeDef[] = [
+  { code: 'SALE', label: "Sotilgan tovar to'lovi", subtypes: ['Telefonlar', 'Maishiy texnika', "Do'kon (chakana)"], groups: ['BUYER'], pnl: true },
+  { code: 'PROVIDER_RETURN', label: 'Provayder qaytargan pul (%)', subtypes: ['Rebus', 'Iman', 'Trust', 'Qodir aka', 'Green Bazar', 'Boshqa provayder'], groups: ['PROVIDER'], pnl: true },
+  { code: 'CASH_FOR_GOODS', label: "Tovar o'rniga pul", subtypes: [], groups: ['PROVIDER'], pnl: true },
+  { code: 'DAFTAR', label: 'Daftar', subtypes: ['Denov', 'Jizzax'], groups: ['DAFTAR'], pnl: true },
+  { code: 'DEBT_REPAYMENT', label: 'Bizga qarz qaytarildi', subtypes: ["O'tgan oy tovar qarzi", 'Biz bergan qarz', 'Xodim avansi'], groups: ['DEBTOR', 'BUYER'], pnl: false },
+  { code: 'LOAN', label: 'Biz olgan qarz', subtypes: [], groups: ['LENDER'], pnl: false },
+  { code: 'INVESTMENT', label: 'Kapitalga investitsiya', subtypes: [], groups: ['LENDER'], pnl: false },
+  { code: 'TRANSFER', label: "Ichki o'tkazma", subtypes: ['Hisob → kassa', 'Karta → kassa', "$ → so'm"], groups: [], pnl: false },
+  { code: 'OTHER', label: 'Boshqa kirim', subtypes: ["Ortiqcha to'lov qaytdi", 'Bonus', 'Boshqa'], groups: COUNTERPARTY_GROUPS, pnl: false, needsComment: true },
+];
+
+export function incomeTypeOf(code: unknown): IncomeTypeDef | null {
+  const c = String(code || '').trim().toUpperCase();
+  return INCOME_TYPES.find((t) => t.code === c) || null;
+}
+
+export const DDS_CURRENCIES = ['UZS', 'USD'];
+/** Shu summadan boshlab (va naqd bo'lmagan har qanday kirimda) asos fayli kerak — TZ 13-maydon (2-bosqichda majburiy bo'ladi) */
+export const INCOME_PROOF_FROM = 10_000_000;
+
+/** So'mdagi summa: UZS — o'zi; USD — summa × kurs (tiyinsiz yaxlitlanadi) */
+export function incomeAmountUzs(currency: string, amountCurrency: number, rate?: number | null): number {
+  if (String(currency).toUpperCase() !== 'USD') return round2(amountCurrency);
+  return Math.round(amountCurrency * (Number(rate) || 0));
+}
+
+/**
+ * Kirimni saqlashdan oldingi BLOK tekshiruvlar (TZ "Проверки": 1, 4, 5). Xato matni yoki null.
+ * Bog'lash (sotuv/chek/qarz) — keyingi bosqich.
+ */
+export function incomeProblem(input: {
+  incomeType?: string | null;
+  incomeSubtype?: string | null;
+  counterpartyGroup?: string | null;
+  hasCounterparty: boolean;
+  currency?: string | null;
+  rate?: number | null;
+  description?: string | null;
+}): string | null {
+  const def = incomeTypeOf(input.incomeType);
+  if (!def) return "Kirim turi tanlanmagan (\"Tushum\" yoki \"noma'lum\" deb saqlanmaydi)";
+  if (def.subtypes.length) {
+    if (!input.incomeSubtype || !def.subtypes.includes(String(input.incomeSubtype))) return `"${def.label}" uchun kichik tur tanlanishi shart`;
+  }
+  if (def.groups.length) {
+    if (!input.hasCounterparty) return 'Kontragent spravochnikdan tanlanishi shart (matn bilan yozilmaydi)';
+    const g = String(input.counterpartyGroup || '') as CounterpartyGroup;
+    if (!def.groups.includes(g)) {
+      // TZ 5-tekshiruv: xaridor puli "qarz/investitsiya" bo'lib yozilmasin (va aksincha)
+      return `Kontragent "${def.label}" turiga mos emas (guruh: ${COUNTERPARTY_GROUP_LABELS[g] || g})`;
+    }
+  }
+  const currency = String(input.currency || 'UZS').toUpperCase();
+  if (!DDS_CURRENCIES.includes(currency)) return "Valyuta noto'g'ri (UZS yoki USD)";
+  if (currency === 'USD' && !(Number(input.rate) > 0)) return 'Dollardagi kirim kurssiz saqlanmaydi — kursni kiriting';
+  if (def.needsComment && !(input.description || '').trim()) return `"${def.label}" uchun izoh majburiy`;
+  return null;
+}
+
+export const COUNTERPARTY_GROUP_LABELS: Record<string, string> = {
+  BUYER: 'Xaridor', PROVIDER: 'Provayder', DAFTAR: 'Daftar', LENDER: 'Qarz beruvchi / investor', DEBTOR: 'Bizga qarzdor', OTHER: 'Boshqa',
+};
+
+/** Kirim turi bo'yicha DDS kategoriyasi (eski daftar bog'lanishlari ishlashi uchun: Trust → Trust daftari, do'kon → do'kon daftari) */
+export function incomeCategoryFor(def: IncomeTypeDef, subtype: string | null | undefined, hasStore: boolean): string {
+  if (def.code === 'PROVIDER_RETURN') {
+    if (subtype === 'Trust') return TRUST_INCOME_CATEGORY;
+    if (hasStore) return STORE_INCOME_CATEGORY;
+  }
+  return subtype ? `${def.label}: ${subtype}` : def.label;
+}
+
+/** TZ "Справочники": boshlang'ich kontragentlar (jadval bo'sh bo'lsa bir marta yoziladi) */
+export const COUNTERPARTY_SEED: { name: string; group: CounterpartyGroup }[] = [
+  ...['Umirzoq', 'Izzat', 'Omon', 'Saloxiddin', 'Kochadan', 'Media park', "Do'kon (chakana)"].map((name) => ({ name, group: 'BUYER' as const })),
+  ...['Rebus', 'Iman', 'Trust', 'Qodir aka', 'Green Bazar', 'Planet Phone', 'Uzum'].map((name) => ({ name, group: 'PROVIDER' as const })),
+  ...['Daftar Denov', 'Daftar Jizzax'].map((name) => ({ name, group: 'DAFTAR' as const })),
+  ...['Xasan', 'Anvar'].map((name) => ({ name, group: 'LENDER' as const })),
+  ...['Jahongir', 'Xodimlar (avans)'].map((name) => ({ name, group: 'DEBTOR' as const })),
+];
