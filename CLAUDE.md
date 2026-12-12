@@ -1,8 +1,30 @@
 # FinModel / Macmobi ERP — loyiha holati va ish qoidalari
 
-Bu fayl yangi suhbatda ishni davom ettirish uchun. Oxirgi yangilanish: 2026-11-26.
+Bu fayl yangi suhbatda ishni davom ettirish uchun. Oxirgi yangilanish: 2026-12-12.
 
-## >>> YANGI SUHBAT SHU YERDAN BOSHLASIN (26.11.2026 kech) <<<
+## >>> ENG YANGI HOLAT — 12.12.2026 (YANGI SUHBAT SHU YERDAN BOSHLASIN) <<<
+**Holat:** hamma kod JONLIDA va GitHub'da (`main`, push 12.12 — commit c0c88ff; undan keyin faqat shu CLAUDE.md lokal commit'i). Lokal = GitHub. Ochiq ish yo'q, ishchi papka toza.
+Pastdagi bandlar sana bo'yicha tarix; ziddiyat bo'lsa YANGI sanali band ustun. Pastdagi "push qilinmagan" yozuvlari ESKIRGAN (12.12 da hammasi push qilindi). Pastdagi "26.11 — YANGI SUHBAT SHU YERDAN" sarlavhasi ham eskirgan.
+
+**Oxirgi katta ish (11–12.12):** kirim TZ ("ТЗ: приходы DDS", Claude Docs `DLmFbyaAmrpGdj84z6RWbj`) 1–7-bosqich JONLIDA — tafsiloti pastda "11.12" bandlarida: kirim turi/kontragent/valyuta, storno (kirim o'chirilmaydi), ichki o'tkazma, provayder to'lovini cheklarga bog'lash, qarz kartochkalari, moliyachi tasdig'i, asos fayli, kunlik kassa yopish, 5 hisobot (`/income-reports`), Spravochnikda yashirilgan do'kon/provayder ro'yxatdan yo'qoladi. TX-1842 jonlida o'chirildi.
+Jonlida login qilib ICHIDAN KO'RILMAGAN (parol kiritish taqiqlangan) — faqat tashqaridan (yo'llar 401, klient to'plamida yangi kalitlar, baza jadvallari bor).
+
+**EGASI QILISHI KERAK (aytilgan, bajarilgani noma'lum):**
+1. Sahifani yangilash (Ctrl+Shift+R / ilovani yopib ochish) — aks holda eski oyna ("Kirim o'chirilmaydi" xatosi) chiqadi.
+2. DDS → "Qarz kartochkalari" → "Provayderlar (foiz)": har provayderga foiz (masalan Rebus 87) va mos nomlar ("Iman rebus"). Foizsiz — kutilgan summa = chekdagi mijozga berilgan summa.
+3. Qarz kartochkalarini ochish (busiz "Bizga qarz qaytarildi" kirimi saqlanmaydi).
+4. Oy boshidagi qoldiq: DDS → "Oy boshidagi qoldiqni kiritish" (o'chirilgan TX-1842 92 101 600 edi; TZ da 71 101 600 so'm + 1 750 $ — qaysi biri to'g'ri, egasi tekshiradi). Jonlida hozir boshlang'ich qoldiq 0.
+5. Xodimlarga: karta/hisob-raqam kirimi va naqd ≥ 10 mln — skrinsiz saqlanmaydi; provayder to'lovida chek belgilash majburiy; yopilgan kunga faqat moliyachi/admin yozadi.
+
+**OCHIQ / QILINMAGAN (12.12):**
+- Noyabr kirimlarini ko'chirish: `scripts/migrate-november-incomes.ts` jonli DRY-RUN qilingan (61 kirim, 36 avtomatik, 25 qo'lda), `--apply` QILINMAGAN — egasining "Ha"si va uning jurnali (KJ-…/UMR-… yozuvlar, Umirzoq 1 675 762 840 saytda yo'q) kerak.
+- TZ dan qolgan: alohida $ kassa / nomli kartalar; kirimni tahrirlash (hozir storno + qayta kiritish); P&L'ni kirim turi bo'yicha qurish; bot/Sheets/ilova to'lovi tursiz yozadi.
+- Egasi javob bermagan savollar: Jahongir fiksa 3 000 000 (kimga, qanday); #8492 (28.11, agent 460 000, foyda 0); 07.12 dagi "real chiqim 739 839 900" manbasi; 26.11 ro'yxatidagi savollar (Samsung, 10.11 sverka va h.k. — pastda).
+- Repo PUBLIC (CLAUDE.md dagi biznes yozuvlari bilan) — egasiga Private qilish yana aytildi.
+
+**Ish uslubi (o'zgarmagan):** egasi texnik emas — qisqa, sodda o'zbekcha; savol oynasi (AskUserQuestion) ishlatilmaydi; jonli yozish/deploy/push — faqat aniq "Ha"/"chiqar"/"push qil" bilan; tartib: zaxira → dry-run → "Ha" → yozish → qayta tekshiruv → deploy → CLAUDE.md → commit. Egasining qisqa/noaniq javobi ("kerak", "ha") qaysi savolga ekanini aniqlab ol. Git Bash'da npx yo'q (node node_modules/... bilan); deploy PowerShell'da `npx vercel --prod --yes` (server, keyin client), "Aliased" qatorini ko'r.
+
+## >>> 26.11.2026 kech holati (tarix) <<<
 **Holat:** hamma kod JONLIDA va GitHub'da (`main`, oxirgi push 26.11 — commit f064aab; undan keyin faqat lokal commit'lar: Denov hisobot skripti va shu CLAUDE.md).
 Pastdagi bandlar sana bo'yicha tarix (yangisi tepada); ziddiyat bo'lsa YANGI sanali band ustun. 23.11 bandidagi "push qilinmagan" va "juftlik tekshiruvi O'CHIQ" degan yozuvlar ESKIRGAN (push qilingan, tekshiruv YOQILGAN).
 
