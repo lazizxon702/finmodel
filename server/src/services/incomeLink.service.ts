@@ -178,11 +178,9 @@ export async function planDealLinks(
 ): Promise<LinkPlan> {
   const ids = [...new Set(input.dealIds.filter(Boolean))];
   const all = await providerDeals(input.cp, { from: linkStartDate() }, db);
-  const unpaid = all.filter((r) => r.left > 0.5);
   if (!ids.length) {
-    if (input.typeCode === 'CASH_FOR_GOODS') throw new LedgerError("\"Tovar o'rniga pul\" uchun bitta chek tanlanishi shart");
-    // Provayderning to'lanmagan cheklari bor — bog'lash majburiy; yo'q bo'lsa (kartochka sozlanmagan) — moliyachi tasdig'iga
-    if (unpaid.length) throw new LedgerError(`Qaysi cheklar uchun to'lov ekanini belgilang (${input.cp.name}: ${unpaid.length} ta to'lanmagan chek)`);
+    // Chek tanlash IXTIYORIY (egasi, 12.12.2026: "kirim/chiqim urganda chek so'ramasin") —
+    // bog'lanmagan to'lov saqlanadi va moliyachi tasdig'iga tushadi
     return { links: [], reviewReason: "Chekka bog'lanmagan provayder to'lovi" };
   }
   if (input.typeCode === 'CASH_FOR_GOODS' && ids.length !== 1) throw new LedgerError("\"Tovar o'rniga pul\" faqat BITTA chekka bog'lanadi");

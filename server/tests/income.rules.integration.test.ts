@@ -211,8 +211,11 @@ describe.skipIf(!LOCAL)('Kirim TZ — yo\'llar (faqat lokal baza)', () => {
       const body = (extra: Record<string, unknown>) => ({
         type: 'INCOME', account: 'CASH', dateTime: '2001-06-21', incomeType: 'PROVIDER_RETURN', incomeSubtype: 'Rebus', counterpartyId: cp.id, ...extra,
       });
-      // chek tanlanmagan — to'lanmagan cheklar bor, bog'lash majburiy
-      expect((await call('POST', '/api/dds', 'CASHIER', body({ amount: 8_700_000 }))).status).toBe(400);
+      // chek tanlanmagan — saqlanadi (chek ixtiyoriy, 12.12.2026), lekin moliyachi tasdig'ini kutadi
+      const unlinked = await call('POST', '/api/dds', 'CASHIER', body({ amount: 1_234_000 }));
+      expect(unlinked.status).toBe(201);
+      expect(unlinked.json.needsReview).toBe(true);
+      expect(await prisma.ddsLink.count({ where: { ddsTransactionId: unlinked.json.id } })).toBe(0);
       // farq > 1% — ogohlantirish
       const diff = await call('POST', '/api/dds', 'CASHIER', body({ amount: 8_000_000, dealIds: [d1.id] }));
       expect(diff.status).toBe(409);

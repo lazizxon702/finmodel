@@ -158,7 +158,8 @@ function initialForm(deal: Deal | null, prefill: DealPrefill | null | undefined,
     statusChangeReason: '',
     adminOverrideCode: '',
     isDaftar: false,
-    autoDdsExpense: false,
+    // Yangi chek (admin) — sukut bo'yicha chiqimga yoziladi (egasi, 12.12.2026)
+    autoDdsExpense: true,
     ddsAccount: 'CASH',
     note: '',
   };
@@ -201,6 +202,7 @@ export const DealFormModal: React.FC<Props> = ({ deal, prefill, stores, provider
   const [discountRule, setDiscountRule] = useState<DiscountRule | null>(null);
   // Admin qoidadan chetlab o'tishi sababi (bitim tarixiga yoziladi)
   const [overrideReason, setOverrideReason] = useState('');
+  const [noExpenseReason, setNoExpenseReason] = useState('');
   // Tasdiqlangan chekni tuzatish registrator xatosi tufayli (6-blok statistikasi)
   const [inputError, setInputError] = useState(false);
   const [serverRuleError, setServerRuleError] = useState(false);
@@ -332,6 +334,8 @@ export const DealFormModal: React.FC<Props> = ({ deal, prefill, stores, provider
   }, [form.providerId, pairMap, stores.length]);
 
   const store = stores.find((s) => s.id === form.storeId);
+  // Admin yangi chekni chiqimsiz saqlasa — sabab majburiy (Qodir aka / 0 summada chiqim yozilmaydi)
+  const needsNoExpenseReason = admin && !isEdit && !form.autoDdsExpense && Number(form.calculatedAmount) > 0 && !isQodirStore(store?.name);
   const agency = agencies.find((a) => a.id === form.agencyId);
   const agents = agency?.agents || [];
   const statusChanged = isEdit && form.status !== deal!.status;
@@ -370,6 +374,7 @@ export const DealFormModal: React.FC<Props> = ({ deal, prefill, stores, provider
       if (!isUzPhone(form.customerPhone1)) return setError(t('dealsPage.err_phone_format'));
       if (!form.contractNumber.trim()) return setError(t('dealsPage.err_contract_number'));
     }
+    if (needsNoExpenseReason && noExpenseReason.trim().length < 5) return setError(t('dealsPage.err_no_expense_reason'));
     if (needsReason && overrideReason.trim().length < 5) return setError(discountError ? `${discountError} ${t('dealsPage.err_override_reason')}` : t('dealsPage.err_override_reason'));
 
     setSaving(true);
@@ -401,6 +406,7 @@ export const DealFormModal: React.FC<Props> = ({ deal, prefill, stores, provider
         payload.overrideReason = overrideReason.trim();
         payload.editReason = overrideReason.trim();
       }
+      if (needsNoExpenseReason) payload.noExpenseReason = noExpenseReason.trim();
       if (admin && approvedEdit) payload.inputError = inputError;
       if (admin) payload.registratorId = form.registratorId || null;
       else delete payload.registratorId;
@@ -736,6 +742,11 @@ export const DealFormModal: React.FC<Props> = ({ deal, prefill, stores, provider
                 </span>
               </span>
             </label>
+            {needsNoExpenseReason && (
+              <Field label={t('dealsPage.no_expense_reason')} required>
+                <Input value={noExpenseReason} autoComplete="off" onChange={(e) => setNoExpenseReason(e.target.value)} />
+              </Field>
+            )}
             {form.autoDdsExpense && (
               <Field label={t('dealsPage.expense_account')}>
                 <Select value={form.ddsAccount} onChange={(e) => set({ ddsAccount: e.target.value as AccountCode })}>

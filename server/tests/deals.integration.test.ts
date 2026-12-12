@@ -432,6 +432,80 @@ describe.skipIf(!LOCAL)('Bitimlar API (lokal baza)', () => {
     expect(await prisma.ddsTransaction.count({ where: { dealId: r.data.id } })).toBe(1);
   });
 
+  it("chek chiqimi moliya bilan mos (12.12.2026): summa o'zgarsa farq yoziladi, chek o'chsa chiqim ham o'chadi", async () => {
+    const cashBal = async () => Number((await prisma.accountBalance.findUnique({ where: { account: 'CASH' } }))?.balance || 0);
+    const before = await cashBal();
+    const r = await api('opA', 'POST', '/api/deals', dealBody());
+    expect(r.status).toBe(201);
+    const id = r.data.id;
+    // kassir faktik 3 480 000 berdi (hisoblangan 3 500 000) → chek 3 500 000 + yaxlitlash kirimi 20 000
+    const ap = await api('admin', 'POST', `/api/deals/${id}/approve`, { overrideReason: 'integratsion sinov', actualPaidAmount: 3_480_000, account: 'CASH' });
+    expect(ap.status).toBe(200);
+    const net = async () => {
+      const rows = await prisma.ddsTransaction.findMany({ where: { dealId: id } });
+      return rows.reduce((s, x) => s + (x.type === 'EXPENSE' ? 1 : -1) * Number(x.amount), 0);
+    };
+    expect(await net()).toBe(3_480_000);
+    expect(await cashBal()).toBe(before - 3_480_000);
+
+    // admin foizni o'zgartirdi: mijozga +100 000 → jami chiqim 3 580 000 (chek qatori o'zgarmaydi, farq — bitta qator)
+    const up = await api('admin', 'PUT', `/api/deals/${id}`, { calculatedAmount: 3_600_000, editReason: 'foiz ozgardi' });
+    expect(up.status).toBe(200);
+    expect(up.data.expenseAdjusted).toBe(100_000);
+    expect(await net()).toBe(3_580_000);
+    expect(await prisma.ddsTransaction.count({ where: { dealId: id, source: 'DEAL_CHECK' } })).toBe(1);
+    const rounding = await prisma.ddsTransaction.findMany({ where: { dealId: id, source: 'DEAL_ROUNDING' } });
+    expect(rounding).toHaveLength(1);
+    expect(rounding[0]).toMatchObject({ type: 'EXPENSE' });
+    expect(Number(rounding[0].amount)).toBe(80_000);
+    // qaytib 3 480 000 ga tushirildi → yaxlitlash qatori 0 bo'lib o'chadi
+    await api('admin', 'PUT', `/api/deals/${id}`, { calculatedAmount: 3_480_000, editReason: 'yana tuzatildi' });
+    expect(await net()).toBe(3_460_000);
+    // summa o'zgarmagan tahrir chiqimga tegmaydi
+    const same = await api('admin', 'PUT', `/api/deals/${id}`, { note: 'izoh', editReason: 'faqat izoh' });
+    expect(same.data.expenseAdjusted).toBeUndefined();
+    expect(await net()).toBe(3_460_000);
+
+    // o'chirish: chiqim ham o'chadi, kassa qaytadi
+    const del = await api('admin', 'DELETE', `/api/deals/${id}`);
+    expect(del.status).toBe(200);
+    expect(del.data.expenseRemoved).toBe(3_460_000);
+    expect(await prisma.ddsTransaction.count({ where: { dealId: id } })).toBe(0);
+    expect(await prisma.ddsTransaction.count({ where: { description: { contains: `#${r.data.dealNumber} ` } } })).toBe(0);
+    expect(await cashBal()).toBe(before);
+  });
+
+  it("chek o'chirilganda 'pul berilgan' belgisi bilan chiqim moliyada qoladi", async () => {
+    const r = await api('admin', 'POST', '/api/deals', dealBody({ calculatedAmount: 650_000, autoDdsExpense: true, ddsAccount: 'CASH' }));
+    expect(r.status).toBe(201);
+    const txId = r.data.checkExpense.id;
+    const del = await api('admin', 'DELETE', `/api/deals/${r.data.id}`, { keepExpense: true });
+    expect(del.status).toBe(200);
+    expect(del.data.expenseRemoved).toBe(0);
+    const row = await prisma.ddsTransaction.findUnique({ where: { id: txId } });
+    expect(row).toMatchObject({ dealId: null });
+    expect(Number(row!.amount)).toBe(650_000);
+  });
+
+  it("admin chekni chiqimsiz saqlasa — sabab majburiy (Qodir akada so'ralmaydi)", async () => {
+    process.env.NO_EXPENSE_CHECK = 'on';
+    try {
+      const noReason = await api('admin', 'POST', '/api/deals', dealBody({ calculatedAmount: 900_000 }));
+      expect(noReason.status).toBe(400);
+      expect(noReason.data.code).toBe('NO_EXPENSE_REASON');
+      const ok = await api('admin', 'POST', '/api/deals', dealBody({ calculatedAmount: 900_000, noExpenseReason: "pul do'kondan berilmadi" }));
+      expect(ok.status).toBe(201);
+      expect(await prisma.ddsTransaction.count({ where: { dealId: ok.data.id } })).toBe(0);
+      const ov = await prisma.auditLog.findMany({ where: { entityId: ok.data.id, action: 'OVERRIDE' } });
+      expect(JSON.stringify(ov.map((o) => o.newValues))).toContain("pul do'kondan berilmadi");
+      const qodir = await api('admin', 'POST', '/api/deals', dealBody({ calculatedAmount: 900_000, storeId: qodirStore.id }));
+      expect(qodir.status).toBe(201);
+      for (const id of [ok.data.id, qodir.data.id]) await api('admin', 'DELETE', `/api/deals/${id}`);
+    } finally {
+      delete process.env.NO_EXPENSE_CHECK;
+    }
+  });
+
   it("tasdiqlangan chek: faqat admin, sabab bilan; tarix (kim, maydon, eski → yangi, sabab); pul o'zgarsa adminlarga xabar", async () => {
     const notif = await import('../src/services/notification.service');
     const r = await api('opA', 'POST', '/api/deals', dealBody());

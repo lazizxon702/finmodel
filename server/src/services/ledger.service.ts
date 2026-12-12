@@ -687,6 +687,64 @@ export async function createCheckExpenseInTx(
   return { transaction, created: true, skippedReason: null as string | null };
 }
 
+/**
+ * Chek o'chirilganda unga bog'langan chek chiqimi ("Mijozga berilgan summa") va "Yaxlitlash farqi" qatori ham
+ * o'chadi, kassa qoldig'i qaytadi (egasi, 12.12.2026: o'chirilgan #8550/#8602 chiqimi moliyada qolib ketgan edi).
+ * Pul haqiqatan berilgan bo'lsa route bu funksiyani chaqirmaydi (`keepExpense`) — yozuvlar chekka bog'lanmagan bo'lib qoladi.
+ */
+export async function removeCheckExpensesInTx(tx: Tx, dealId: string, actor?: PeriodActor) {
+  const rows = await tx.ddsTransaction.findMany({
+    where: { dealId, source: { in: [DdsSource.DEAL_CHECK, DdsSource.DEAL_ROUNDING] } },
+    select: { id: true, type: true, amount: true },
+  });
+  let net = 0;
+  for (const r of rows) {
+    await deleteDdsInTx(tx, r.id, actor);
+    net += r.type === TransactionType.EXPENSE ? Number(r.amount) : -Number(r.amount);
+  }
+  return { count: rows.length, net: Math.round(net * 100) / 100 };
+}
+
+/**
+ * Tasdiqlangan chekda "mijozga berilgan summa" o'zgarsa (egasi, 12.12.2026; #8617 holati): chek chiqimi qatori
+ * o'zgarmaydi (o'sha kuni berilgan pul), farq "Yaxlitlash farqi" qatoriga qo'shiladi — jami chiqim yangi summaga mos keladi.
+ * Chek chiqimi yozilmagan chekda (Qodir aka, chiqimsiz tasdiq) hech narsa qilinmaydi.
+ */
+export async function adjustCheckExpenseInTx(
+  tx: Tx,
+  dealId: string,
+  delta: number,
+  opts: { createdById?: string | null; sourcePerson?: string | null; actor?: PeriodActor; note?: string } = {}
+) {
+  const d = Math.round(Number(delta) * 100) / 100;
+  if (!d) return null;
+  const check = await tx.ddsTransaction.findFirst({ where: { dealId, source: DdsSource.DEAL_CHECK } });
+  if (!check) return null;
+  const old = await tx.ddsTransaction.findFirst({ where: { dealId, source: DdsSource.DEAL_ROUNDING } });
+  const oldSigned = old ? (old.type === TransactionType.EXPENSE ? 1 : -1) * Number(old.amount) : 0;
+  const next = Math.round((oldSigned + d) * 100) / 100;
+  if (old) await deleteDdsInTx(tx, old.id, opts.actor);
+  let row = null;
+  if (next !== 0) {
+    const deal = await tx.deal.findUnique({ where: { id: dealId }, select: { dealNumber: true } });
+    row = await createDdsInTx(tx, {
+      dateTime: check.dateTime,
+      type: next > 0 ? TransactionType.EXPENSE : TransactionType.INCOME,
+      account: check.account,
+      expenseType: next > 0 ? ExpenseCategoryType.COGS : ExpenseCategoryType.INCOME_TRANSFER,
+      categoryName: ROUNDING_CATEGORY,
+      sourcePerson: opts.sourcePerson || null,
+      amount: Math.abs(next),
+      description: `Bitim #${deal?.dealNumber}: chek summasi tuzatildi${opts.note ? ' — ' + opts.note : ''}`.slice(0, 500),
+      createdById: opts.createdById || null,
+      dealId,
+      source: DdsSource.DEAL_ROUNDING,
+      actor: opts.actor,
+    });
+  }
+  return { delta: d, rounding: next, transaction: row };
+}
+
 export interface PendingCheckExpenseItem {
   dealId: string;
   dealNumber: number;

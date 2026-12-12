@@ -355,13 +355,16 @@ export const DeleteDealModal: React.FC<BaseProps & { onDeleted: () => void }> = 
   const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  // Chek chiqimi bor bo'lsa — u ham o'chadi; pul haqiqatan berilgan bo'lsa admin "chiqim qolsin"ni belgilaydi (12.12.2026)
+  const expense = deal.checkExpense;
+  const [keepExpense, setKeepExpense] = useState(false);
 
   const remove = async () => {
     if (busy) return;
     setBusy(true);
     setError('');
     try {
-      await axios.delete(`/api/deals/${deal.id}`);
+      await axios.delete(`/api/deals/${deal.id}`, { data: { keepExpense } });
       onDeleted();
     } catch (err) {
       setError(apiError(err, t));
@@ -388,6 +391,25 @@ export const DeleteDealModal: React.FC<BaseProps & { onDeleted: () => void }> = 
     >
       <div className="space-y-3">
         <p className="text-sm text-fg-secondary">{t('dealsPage.delete_text')}</p>
+        {expense && (
+          <div className="space-y-2 rounded-control bg-warning-soft px-3 py-2.5 text-sm text-warning">
+            <p>
+              {keepExpense
+                ? t('dealsPage.delete_expense_kept', { tx: expense.txNumber, amount: formatMoney(expense.amount) })
+                : t('dealsPage.delete_expense_removed', { tx: expense.txNumber, amount: formatMoney(expense.amount) })}
+            </p>
+            <label className="flex cursor-pointer items-start gap-2 text-fg">
+              <input
+                type="checkbox"
+                checked={keepExpense}
+                onChange={(e) => setKeepExpense(e.target.checked)}
+                disabled={busy}
+                className="mt-0.5 h-4 w-4 shrink-0 accent-brand"
+              />
+              <span>{t('dealsPage.delete_keep_expense')}</span>
+            </label>
+          </div>
+        )}
         <ErrorText>{error}</ErrorText>
       </div>
     </Modal>

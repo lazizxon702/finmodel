@@ -36,6 +36,8 @@ import {
   LedgerError,
   approveDeal,
   createCheckExpenseInTx,
+  removeCheckExpensesInTx,
+  adjustCheckExpenseInTx,
   getAccountBalances,
   rejectDeal,
   syncStoreDebtForDeal,
@@ -1793,6 +1795,23 @@ router.post('/', authenticateToken, denyViewer, async (req: AuthRequest, res: Re
     // boshqa rollarda — faqat xarajat yozish huquqi bor rollar uchun
     const wantsExpense = Boolean(body.autoDdsExpense) && isApproved && EXPENSE_ROLES.includes(user.role);
     const expenseAccount = wantsExpense ? parseAccount(body.ddsAccount) : AccountType.CASH;
+    // Admin chekni chiqimsiz tasdiqlasa — sabab majburiy (egasi, 12.12.2026: #8549 chiqimsiz qolib, savdo va moliya farq qildi).
+    // Qodir aka / summasi 0 chekda chiqim yozilmaydi — sabab so'ralmaydi. Avtotestda faqat NO_EXPENSE_CHECK=on bilan.
+    if (
+      isApproved &&
+      !wantsExpense &&
+      CalculationService.calcCheckExpense({ calculatedAmount, storeName: store.name }) > 0 &&
+      !(process.env.VITEST && process.env.NO_EXPENSE_CHECK !== 'on')
+    ) {
+      const reason = String(body.noExpenseReason ?? '').replace(/\s+/g, ' ').trim();
+      if (reason.length < 5) {
+        return res.status(400).json({
+          error: "Chek chiqimga (moliyaga) qo'shilmayapti — sababini yozing (kamida 5 belgi) yoki \"Rasxodga qo'shish\"ni belgilang",
+          code: 'NO_EXPENSE_REASON',
+        });
+      }
+      overrides.push({ rule: "Chek chiqimsiz tasdiqlandi (moliyaga yozilmadi)", reason });
+    }
 
     // Bitim raqamini qo'lda berish faqat cheklanmagan rollar uchun
     const requestedNumber = !scoped && Number.isInteger(Number(body.dealNumber)) && Number(body.dealNumber) > 0
@@ -2228,6 +2247,7 @@ router.put('/:id', authenticateToken, denyViewer, async (req: AuthRequest, res: 
 
     const hadTrustEntry = await prisma.trustLedgerEntry.count({ where: { dealId: id } });
     const hadStoreEntry = await prisma.storeLedgerEntry.count({ where: { dealId: id } });
+    let expenseAdjusted = 0;
 
     const { trustDebt, storeDebt } = await prisma.$transaction(async (tx) => {
       // Sotuvdagi bitim: avval sotuv qulflanadi (to'lov/qaytarish bilan bir xil tartib — o'zaro qulflanish bo'lmaydi)
@@ -2252,6 +2272,19 @@ router.put('/:id', authenticateToken, denyViewer, async (req: AuthRequest, res: 
       const trustDebt = await syncTrustDebtForDeal(tx, id);
       // Mijozga berilgan summa / do'kon / sana / tasdiq holati o'zgargan bo'lishi mumkin — do'kon daftari ham qayta moslanadi
       const storeDebt = await syncStoreDebtForDeal(tx, id);
+      // Tasdiqlangan chekda mijozga summa o'zgardi — farq chek chiqimiga "Yaxlitlash farqi" qatori bo'lib yoziladi (egasi, 12.12.2026)
+      if (existing.approvalStatus === 'APPROVED' && nextApproval === 'APPROVED') {
+        const delta = Number(calculatedAmount) - Number(existing.calculatedAmount);
+        if (Math.abs(delta) >= 0.01) {
+          const adj = await adjustCheckExpenseInTx(tx, id, delta, {
+            createdById: user.id,
+            sourcePerson: user.fullName,
+            actor: { role: user.role, reason: periodReasonOf(body) || editReason },
+            note: `${Math.round(Number(existing.calculatedAmount))} → ${Math.round(Number(calculatedAmount))}${editReason ? ', ' + editReason : ''}`,
+          });
+          if (adj) expenseAdjusted = adj.delta;
+        }
+      }
       // Tannarx o'zgargan bo'lsa — sotuvdagi barcha tovarlarning narx/pul ulushlari qayta taqsimlanadi
       if (saleCostChanged && existing.saleId) await applySaleToDeals(tx, existing.saleId);
       return { trustDebt, storeDebt };
@@ -2281,12 +2314,13 @@ router.put('/:id', authenticateToken, denyViewer, async (req: AuthRequest, res: 
     }
 
     emitRealtime('deals:updated', { id, action: 'updated', approvalStatus: updated?.approvalStatus });
+    if (expenseAdjusted) emitRealtime('dds:updated', {});
     if (trustDebt > 0 || hadTrustEntry > 0) emitRealtime('trust:updated', {});
     if (storeDebt > 0 || hadStoreEntry > 0) emitRealtime('stores:updated', {});
 
     pushToSheetsIfApproved(updated);
 
-    return res.json(view);
+    return res.json(expenseAdjusted ? { ...view, expenseAdjusted } : view);
   } catch (error: any) {
     return sendError(res, error, 'Bitimni yangilashda xatolik');
   }
@@ -2509,18 +2543,39 @@ router.delete('/:id', authenticateToken, denyViewer, async (req: AuthRequest, re
     });
 
     const hadTrustEntry = await prisma.trustLedgerEntry.count({ where: { dealId: id } });
-    // Mahsulotlar va Trust qarzi yozuvi kaskad bilan o'chadi; yozilgan DDS chiqimi (to'langan pul) saqlanib qoladi.
+    // Chek chiqimi (egasi, 12.12.2026): chek o'chsa uning DDS chiqimi va yaxlitlash qatori ham o'chadi (kassa qaytadi).
+    // keepExpense=true — mijozga pul haqiqatan berilgan: chiqim moliyada qoladi (chekka bog'lanmagan bo'lib).
+    const q = { ...(req.query as Record<string, unknown>), ...(req.body || {}) };
+    const keepExpense = q.keepExpense === true || q.keepExpense === 'true' || q.keepExpense === '1';
+    const actor = { role: user.role, reason: periodReasonOf(q) };
+    // Mahsulotlar va Trust qarzi yozuvi kaskad bilan o'chadi.
     // Shartli o'chirish: tekshiruvdan keyin parallel sotuvga kirgan bitim o'chirilmaydi (409)
-    await guardDealNotClaimed(id, () => prisma.deal.delete({ where: { id, saleId: null } }));
+    let removed = { count: 0, net: 0 };
+    await guardDealNotClaimed(id, () =>
+      prisma.$transaction(async (tx) => {
+        if (!keepExpense) removed = await removeCheckExpensesInTx(tx, id, actor);
+        return tx.deal.delete({ where: { id, saleId: null } });
+      }, TX_OPTIONS)
+    );
 
-    await writeAudit(user.id, id, 'DELETE', serializeDeal(existing));
+    await writeAudit(user.id, id, 'DELETE', serializeDeal(existing), {
+      _expenseRemoved: removed.count > 0 ? removed.net : 0,
+      _expenseKept: keepExpense,
+    });
+    if (removed.count > 0) emitRealtime('dds:updated', {});
 
     emitRealtime('deals:updated', { id, action: 'deleted' });
     if (hadTrustEntry > 0) emitRealtime('trust:updated', {});
     // Do'kon daftaridagi qarz yozuvi ham kaskad bilan o'chgan bo'lishi mumkin
     emitRealtime('stores:updated', {});
 
-    return res.json({ success: true, message: "Bitim o'chirildi" });
+    return res.json({
+      success: true,
+      expenseRemoved: removed.net,
+      message: removed.count > 0
+        ? `Bitim o'chirildi; chek chiqimi (${Math.round(removed.net).toLocaleString('ru-RU')}) moliyadan ham o'chirildi`
+        : "Bitim o'chirildi",
+    });
   } catch (error: any) {
     return sendError(res, error, "Bitimni o'chirishda xatolik");
   }
