@@ -387,7 +387,7 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
         ...(dealIds.length ? { dealIds } : {}),
         ...(debtCardId ? { debtCardId } : {}),
         ...(form.incomeType === 'LOAN' && dueDate ? { dueDate } : {}),
-        ...(proof ? { proof } : {}),
+        ...(proof && form.account === 'BANK_CARD' ? { proof } : {}),
       });
       setDupWarning(null);
       setDiffWarning(null);
@@ -710,10 +710,11 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
               </Field>
             )}
 
-            {form.incomeType !== 'TRANSFER' && (
+            {/* Asos (skrin) — faqat bank kartasiga kirimda (egasi, 12.12.2026) */}
+            {form.incomeType !== 'TRANSFER' && form.account === 'BANK_CARD' && (
               <Field
                 label={t('ddsPage.proof_label')}
-                required={form.account !== 'CASH' || amountUzs >= 10_000_000}
+                required
                 htmlFor="dds-inc-proof"
                 error={proofError || undefined}
                 hint={proof ? proof.fileName : t('ddsPage.proof_hint')}

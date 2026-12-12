@@ -638,7 +638,7 @@ router.post('/', authenticateToken, requireRoles(WRITE_ROLES), async (req: AuthR
       proof = proofIn && !('error' in proofIn) ? proofIn : null;
       if (!proof && proofRulesOn() && proofRequired(account, amt)) {
         return res.status(400).json({
-          error: "Asos fayli kerak (o'tkazma skrini yoki kvitansiya rasmi): naqd bo'lmagan har qanday kirim va 10 000 000 dan katta summa uchun",
+          error: "Bank kartasiga kirim uchun asos fayli kerak (o'tkazma skrini yoki kvitansiya rasmi)",
           code: 'PROOF_REQUIRED',
         });
       }

@@ -1816,7 +1816,7 @@ export function incomeTypeOf(code: unknown): IncomeTypeDef | null {
 }
 
 export const DDS_CURRENCIES = ['UZS', 'USD'];
-/** Shu summadan boshlab (va naqd bo'lmagan har qanday kirimda) asos fayli kerak — TZ 13-maydon (2-bosqichda majburiy bo'ladi) */
+/** ESKIRGAN (12.12.2026): asos fayli endi faqat bank kartasiga kirimda so'raladi — incomeLink.proofRequired; bu qiymat ishlatilmaydi */
 export const INCOME_PROOF_FROM = 10_000_000;
 
 /** So'mdagi summa: UZS — o'zi; USD — summa × kurs (tiyinsiz yaxlitlanadi) */

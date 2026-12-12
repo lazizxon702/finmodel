@@ -277,13 +277,17 @@ describe.skipIf(!LOCAL)('Kirim TZ — yo\'llar (faqat lokal baza)', () => {
     await prisma.debtCard.deleteMany({ where: { counterpartyId: { in: [debtor.id, lenderId] } } });
   });
 
-  it("asos fayli: naqd bo'lmagan kirim faylsiz saqlanmaydi; fayl bilan saqlanadi va ro'yxatda ko'rinadi", async () => {
+  it("asos fayli: faqat bank kartasiga kirim faylsiz saqlanmaydi; naqd (katta summa ham) va hisob-raqam — faylsiz", async () => {
     process.env.INCOME_PROOF = 'on';
     try {
       const noFile = await call('POST', '/api/dds', 'CASHIER', income({ account: 'BANK_CARD', amount: 345_678, dateTime: '2001-06-24' }));
       expect([noFile.status, noFile.json.code]).toEqual([400, 'PROOF_REQUIRED']);
       const small = await call('POST', '/api/dds', 'CASHIER', income({ amount: 345_678, dateTime: '2001-06-24' }));
-      expect(small.status).toBe(201); // naqd, 10 mln dan kichik — fayl shart emas
+      expect(small.status).toBe(201); // naqd — fayl shart emas
+      const bigCash = await call('POST', '/api/dds', 'CASHIER', income({ amount: 15_000_000, dateTime: '2001-06-24' }));
+      expect(bigCash.status).toBe(201); // naqd 10 mln dan katta ham — fayl shart emas (12.12.2026)
+      const bank = await call('POST', '/api/dds', 'CASHIER', income({ account: 'SETTLEMENT_ACCOUNT', amount: 345_677, dateTime: '2001-06-24' }));
+      expect(bank.status).toBe(201); // hisob-raqam — fayl shart emas
       const withFile = await call('POST', '/api/dds', 'CASHIER', income({
         account: 'BANK_CARD', amount: 345_679, dateTime: '2001-06-24', proof: { fileName: 'skrin.png', mimeType: 'image/png', dataBase64: Buffer.from('rasm').toString('base64') },
       }));

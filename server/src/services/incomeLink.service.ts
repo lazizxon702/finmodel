@@ -62,9 +62,12 @@ export function returnDiffTooBig(amount: number, expected: number): boolean {
   return Math.abs(amount - expected) > expected * RETURN_DIFF_TOLERANCE;
 }
 
-/** Asos fayli majburiymi (TZ 13-maydon): naqd bo'lmagan har qanday kirim yoki 10 mln va undan katta summa */
-export function proofRequired(account: string, amountUzs: number): boolean {
-  return String(account).toUpperCase() !== 'CASH' || amountUzs >= 10_000_000;
+/**
+ * Asos fayli (skrin) majburiymi: FAQAT bank kartasiga kirim (egasi, 12.12.2026 — naqd va hisob-raqamda kerak emas,
+ * summaga qarab ham so'ralmaydi). Avval: naqd bo'lmagan har qanday kirim yoki 10 mln dan katta summa edi.
+ */
+export function proofRequired(account: string, _amountUzs?: number): boolean {
+  return String(account).toUpperCase() === 'BANK_CARD';
 }
 
 export const PROOF_MIME = ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif', 'application/pdf'];
