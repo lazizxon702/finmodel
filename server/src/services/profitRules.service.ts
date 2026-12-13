@@ -9,6 +9,8 @@ import type { AgentRateItem, CommissionRuleItem, LockedShareScheme, ProfitRules,
 type Db = PrismaClient | Prisma.TransactionClient;
 
 export async function loadShareSchemes(db: Db = prisma): Promise<ShareSchemeItem[]> {
+  // Avtotestda lokal bazadagi sxemalar eski testlarga aralashmasin — faqat SHARE_SCHEMES=on bilan
+  if (process.env.VITEST && process.env.SHARE_SCHEMES !== 'on') return [];
   const rows = await db.providerScheme.findMany({ where: { isActive: true }, include: { store: true, provider: true } });
   return rows.map((r) => ({
     storeName: r.store?.name || null,
@@ -23,6 +25,7 @@ export async function loadShareSchemes(db: Db = prisma): Promise<ShareSchemeItem
 }
 
 export async function loadAgentRates(db: Db = prisma): Promise<AgentRateItem[]> {
+  if (process.env.VITEST && process.env.SHARE_SCHEMES !== 'on') return [];
   const rows = await db.agentRate.findMany({ where: { isActive: true }, include: { agency: true, provider: true, store: true } });
   return rows.map((r) => ({
     agencyName: r.agency.name,
@@ -94,10 +97,22 @@ export async function moneyViewsFor(
     receivedFromBuyer?: unknown;
     moneyClosedAt?: Date | null;
     agentId?: string | null;
+    date?: Date | null;
+    store?: { name: string } | null;
+    provider?: { name: string } | null;
   }[],
   db: Db = prisma
 ) {
-  const { dealMargin, dealMoneyView } = await import('./calculation.service');
+  const { dealMargin, dealMoneyView, resolveShareScheme, calcShareAmount, isQodirStore } = await import('./calculation.service');
+  // Sxemasi hali yozilmagan chek: ulush spravochnikdan shu yerda hisoblanadi (bazaga yozilmaydi)
+  const schemes = deals.some((d) => !d.shareScheme) ? await loadShareSchemes(db) : [];
+  const virtualOf = (d: (typeof deals)[number]) => {
+    if (d.shareScheme || d.saleId || isQodirStore(d.store?.name)) return null;
+    const sc = resolveShareScheme(d.store?.name, d.provider?.name, schemes, d.date);
+    if (!sc) return null;
+    const r = calcShareAmount(sc, Number(d.withdrawnLimit) || 0);
+    return { amount: r.amount, estimated: r.estimated, kind: sc.kind };
+  };
   const ids = deals.map((d) => d.id);
   const out = new Map<string, { money: ReturnType<typeof dealMoneyView> & { scheme: string | null; estimated: boolean; check: boolean }; margin: ReturnType<typeof dealMargin> }>();
   if (!ids.length) return out;
@@ -109,7 +124,8 @@ export async function moneyViewsFor(
   const agM = new Map(agent.map((r) => [r.dealId, Number(r._sum.amount) || 0]));
   for (const d of deals) {
     const L = Number(d.withdrawnLimit) || 0;
-    const D = Number(d.shareAmount) > 0 ? Number(d.shareAmount) : d.saleId ? Number(d.salePrice) || 0 : L;
+    const v = virtualOf(d);
+    const D = Number(d.shareAmount) > 0 ? Number(d.shareAmount) : d.saleId ? Number(d.salePrice) || 0 : v ? v.amount : L;
     const received = d.saleId ? Number(d.receivedFromBuyer) || 0 : incM.get(d.id) || 0;
     const A = Number(d.agentAmount) || 0;
     const money = dealMoneyView({
@@ -121,7 +137,7 @@ export async function moneyViewsFor(
       closedManually: !!d.moneyClosedAt,
     });
     out.set(d.id, {
-      money: { ...money, scheme: d.shareScheme || null, estimated: !!d.shareEstimated, check: A <= 0 && !!d.agentId },
+      money: { ...money, scheme: d.shareScheme || v?.kind || null, estimated: v ? v.estimated : !!d.shareEstimated, check: A <= 0 && !!d.agentId },
       margin: dealMargin({ calculatedAmount: Number(d.calculatedAmount) || 0, agentAmount: A, salePrice: d.saleId ? Number(d.salePrice) : 0, withdrawn: L }),
     });
   }

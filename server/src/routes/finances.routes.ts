@@ -129,7 +129,7 @@ router.get('/summary', authenticateToken, async (req: AuthRequest, res: Response
     const inRange = (d: Date) => (!range.start || d >= range.start) && (!range.end || d <= range.end);
 
     const [deals, transactions, buyers, settings, debtsWeOwe, balances, trustLedger] = await Promise.all([
-      prisma.deal.findMany({ where: APPROVED_ONLY, include: { buyer: true, store: { select: { name: true } } } }),
+      prisma.deal.findMany({ where: APPROVED_ONLY, include: { buyer: true, store: { select: { name: true } }, provider: { select: { name: true } } } }),
       prisma.ddsTransaction.findMany({
         where: { amount: { gt: 0 } },
         select: { dateTime: true, type: true, account: true, expenseType: true, categoryName: true, amount: true, source: true },

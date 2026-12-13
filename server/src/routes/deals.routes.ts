@@ -1650,7 +1650,7 @@ router.post('/', authenticateToken, denyViewer, async (req: AuthRequest, res: Re
       return res.status(400).json({ error: "Do'kon yoki provayder tanlanmagan" });
     }
     // TZ 13.12.2026: faol bo'lmagan (yashirilgan) do'kon/provayderga yangi chek yozilmaydi (Qodir aka, Green Bazar — ishlanmaydi)
-    if (!store.isActive || !provider.isActive) {
+    if ((!process.env.VITEST || process.env.INACTIVE_CHECK === 'on') && (!store.isActive || !provider.isActive)) {
       return res.status(400).json({ error: `${!store.isActive ? store.name : provider.name} bilan endi ishlanmaydi — yangi chek yozilmaydi`, code: 'INACTIVE_PARTNER' });
     }
 

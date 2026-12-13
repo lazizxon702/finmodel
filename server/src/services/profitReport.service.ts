@@ -6,8 +6,8 @@
  *   3) expectedExpensesReport — agentlik → agent → chek (biz agentlarga qarz)
  */
 import { prisma } from '../lib/prisma';
-import { formatTashkentDateTime, tashkentDayRange } from './calculation.service';
-import { moneyViewsFor } from './profitRules.service';
+import { formatTashkentDateTime, resolveShareScheme, tashkentDayRange } from './calculation.service';
+import { loadShareSchemes, moneyViewsFor } from './profitRules.service';
 import type { SheetDef } from './incomeReport.service';
 
 const r2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
@@ -30,6 +30,7 @@ async function loadDeals(p: Period & { providerId?: string; storeId?: string; ag
     include: { store: true, provider: true, agency: true, agent: true, buyer: true },
   });
   const views = await moneyViewsFor(deals as any);
+  const schemes = await loadShareSchemes();
   return deals.map((d) => {
     const v = views.get(d.id)!;
     return {
@@ -42,9 +43,12 @@ async function loadDeals(p: Period & { providerId?: string; storeId?: string; ag
       agentName: d.agent?.name || '',
       buyerName: d.buyer?.name || null,
       sold: !!d.saleId,
-      scheme: d.shareScheme,
-      counterparty: d.saleId ? d.buyer?.name || 'Xaridor' : d.shareCounterparty || d.provider?.name || "Noma'lum",
-      payDays: d.sharePayDays,
+      scheme: d.shareScheme || v.money.scheme,
+      // Qayta hisob yetib bormagan chek — kim to'lashi spravochnikdan
+      counterparty: d.saleId
+        ? d.buyer?.name || 'Xaridor'
+        : d.shareCounterparty || (!d.shareScheme ? resolveShareScheme(d.store?.name, d.provider?.name, schemes, d.date)?.counterparty : null) || d.provider?.name || "Noma'lum",
+      payDays: d.sharePayDays ?? (!d.shareScheme ? resolveShareScheme(d.store?.name, d.provider?.name, schemes, d.date)?.payDays ?? null : null),
       L: r2(Number(d.withdrawnLimit)),
       K: r2(Number(d.calculatedAmount)),
       A: r2(Number(d.agentAmount)),

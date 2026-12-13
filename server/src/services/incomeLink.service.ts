@@ -13,7 +13,8 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { LedgerError } from './ledgerError';
-import { allocateOldestFirst } from './calculation.service';
+import { allocateOldestFirst, calcShareAmount, isQodirStore, resolveShareScheme } from './calculation.service';
+import { loadShareSchemes } from './profitRules.service';
 
 type Db = Prisma.TransactionClient | typeof prisma;
 const r2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
@@ -136,30 +137,56 @@ export async function providerDeals(
     { store: { name: { equals: n, mode: 'insensitive' as const } } },
     { provider: { name: { equals: n, mode: 'insensitive' as const } } },
   ]);
-  const deals = await db.deal.findMany({
+  const dateWhere = opts.from || opts.to ? { date: { ...(opts.from ? { gte: opts.from } : {}), ...(opts.to ? { lte: opts.to } : {}) } } : {};
+  const dealSelect = {
+    id: true, dealNumber: true, date: true, customerName: true, withdrawnLimit: true, calculatedAmount: true, saleId: true,
+    shareAmount: true, shareScheme: true, shareCounterparty: true, sharePayDays: true,
+    store: { select: { name: true } }, provider: { select: { name: true } },
+  } as const;
+  const byName = await db.deal.findMany({
     where: {
       approvalStatus: 'APPROVED',
       OR: nameFilter,
       ...(opts.from || opts.to ? { date: { ...(opts.from ? { gte: opts.from } : {}), ...(opts.to ? { lte: opts.to } : {}) } } : {}),
     },
     orderBy: [{ date: 'asc' }, { dealNumber: 'asc' }],
-    select: {
-      id: true, dealNumber: true, date: true, customerName: true, withdrawnLimit: true, calculatedAmount: true, saleId: true,
-      shareAmount: true, shareScheme: true, shareCounterparty: true, sharePayDays: true,
-      store: { select: { name: true } }, provider: { select: { name: true } },
-    },
+    select: dealSelect,
   });
+  // Sxemasi hali yozilmagan (qayta hisob yetib bormagan) cheklar: kim to'lashi spravochnikdan shu yerda aniqlanadi (bazaga yozilmaydi)
+  const lowerNames = new Set(names.map((n) => n.trim().toLowerCase()));
+  const schemes = await loadShareSchemes(db);
+  const virtual = new Map<string, { amount: number; scheme: string; payDays: number | null }>();
+  let extra: typeof byName = [];
+  if (schemes.some((sc) => sc.counterparty && lowerNames.has(sc.counterparty.trim().toLowerCase()))) {
+    const known = new Set(byName.map((d) => d.id));
+    const cand = await db.deal.findMany({ where: { approvalStatus: 'APPROVED', shareScheme: null, ...dateWhere }, select: dealSelect });
+    extra = cand.filter((d) => {
+      if (known.has(d.id)) return false;
+      const sc = resolveShareScheme(d.store?.name, d.provider?.name, schemes, d.date);
+      if (!sc?.counterparty || !lowerNames.has(sc.counterparty.trim().toLowerCase())) return false;
+      virtual.set(d.id, { amount: calcShareAmount(sc, Number(d.withdrawnLimit) || 0).amount, scheme: sc.kind, payDays: sc.payDays ?? null });
+      return true;
+    });
+  }
+  for (const d of byName) {
+    if (d.shareScheme || isQodirStore(d.store?.name)) continue;
+    const sc = resolveShareScheme(d.store?.name, d.provider?.name, schemes, d.date);
+    if (sc) virtual.set(d.id, { amount: calcShareAmount(sc, Number(d.withdrawnLimit) || 0).amount, scheme: sc.kind, payDays: sc.payDays ?? null });
+  }
+  const deals = [...byName, ...extra].sort((a, b) => a.date.getTime() - b.date.getTime() || a.dealNumber - b.dealNumber);
   const paid = await paidByDeals(deals.map((d) => d.id), db);
   const pct = cp.returnPct === null || cp.returnPct === undefined ? null : Number(cp.returnPct);
   const rows = deals.map((d) => {
     // Kutilgan = chek ulushi D (sxema bo'yicha); D yozilmagan eski chek — kontragent foizi yoki mijozga berilgan summa
-    const expected = Number(d.shareAmount) > 0 ? r2(Number(d.shareAmount)) : expectedReturn(d, pct);
+    const v = virtual.get(d.id);
+    const expected = Number(d.shareAmount) > 0 ? r2(Number(d.shareAmount)) : v && !d.saleId ? r2(v.amount) : expectedReturn(d, pct);
+    const payDays = d.sharePayDays ?? v?.payDays ?? null;
     const p = paid.get(d.id) || 0;
     const daysWaiting = Math.max(0, Math.floor((Date.now() - new Date(d.date).getTime()) / 86_400_000));
     return {
       dealId: d.id, dealNumber: d.dealNumber, date: d.date, storeName: d.store?.name || '', providerName: d.provider?.name || '',
       customerName: d.customerName, withdrawnLimit: Number(d.withdrawnLimit) || 0, expected, paid: p, left: r2(expected - p), sold: !!d.saleId,
-      scheme: d.shareScheme, daysWaiting, overdue: d.sharePayDays !== null && d.sharePayDays !== undefined && daysWaiting > d.sharePayDays && expected - p > 0.5,
+      scheme: d.shareScheme || v?.scheme || null, daysWaiting, overdue: payDays !== null && daysWaiting > payDays && expected - p > 0.5,
     };
   });
   return opts.onlyUnpaid ? rows.filter((r) => r.left > 0.5) : rows;
