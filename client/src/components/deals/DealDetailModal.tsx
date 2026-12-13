@@ -8,6 +8,7 @@ import { ApprovalBadge, DealStatusBadge } from './DealBadges';
 import { DealHistory } from './DealHistory';
 import { DealAttachments } from './DealAttachments';
 import { ActualPaidEditor } from './ActualPaidEditor';
+import { DealMoneyBlock } from './DealMoneyBlock';
 import { useAuth } from '../../context/AuthContext';
 import { cleanText, dealDateTime, dealItems, dealPermissions, dealPhones, isQodirStore, isRegistratura } from './dealUtils';
 
@@ -20,6 +21,8 @@ interface Props {
   onReject: (deal: Deal) => void;
   onExpense: (deal: Deal) => void;
   onDelete: (deal: Deal) => void;
+  /** Pul holati o'zgargach (yopish, agent foizi) ro'yxatni qayta yuklash */
+  onChanged?: () => void;
 }
 
 const Section: React.FC<{ title: string; children: React.ReactNode; className?: string }> = ({ title, children, className }) => (
@@ -43,7 +46,7 @@ const Row: React.FC<{ label: string; children: React.ReactNode; numeric?: boolea
 const DASH = '—';
 
 /** Faqat o'qish uchun batafsil oyna (tahrir formasidan alohida). */
-export const DealDetailModal: React.FC<Props> = ({ deal, role, onClose, onEdit, onApprove, onReject, onExpense, onDelete }) => {
+export const DealDetailModal: React.FC<Props> = ({ deal, role, onClose, onEdit, onApprove, onReject, onExpense, onDelete, onChanged }) => {
   const { t } = useTranslation();
   const can = dealPermissions(role, deal);
   const { user } = useAuth();
@@ -209,6 +212,9 @@ export const DealDetailModal: React.FC<Props> = ({ deal, role, onClose, onEdit, 
           </div>
           )}
         </Section>
+
+        {/* Pul holati: ulush D, kelgan/qolgan, agent, foyda (TZ 13.12.2026) */}
+        {!hideFinance && <DealMoneyBlock key={deal.id} deal={deal} role={role} onChanged={onChanged} />}
 
         <Section title={t('dealsPage.items_title', { count: items.length })}>
           {items.length === 0 ? (

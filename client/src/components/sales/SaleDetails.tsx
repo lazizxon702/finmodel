@@ -2,7 +2,8 @@ import React from 'react';
 import { RotateCcw } from 'lucide-react';
 import { formatDate, formatMoney } from '../../utils/format';
 import { useTranslation } from '../../context/LanguageContext';
-import { Button, cn } from '../ui';
+import { Badge, Button, cn } from '../ui';
+import { calcMargin, marginTone } from '../deals/dealUtils';
 import { SaleItem, SaleRow, num, saleItemImeis } from './saleTypes';
 
 interface SaleDetailsProps {
@@ -31,16 +32,17 @@ export const SaleDetails: React.FC<SaleDetailsProps> = ({ sale, onReturnItem }) 
               <th scope="col" className={th}>{t('sales.col.store')}</th>
               <th scope="col" className={th}>{t('common.product_name')}</th>
               <th scope="col" className={th}>{t('sales.col.imei')}</th>
-              <th scope="col" className={cn(th, 'text-right')}>{t('sales.col.purchase')}</th>
-              <th scope="col" className={cn(th, 'text-right')}>{t('sales.items.priceShare')}</th>
-              <th scope="col" className={cn(th, 'text-right')}>{t('sales.col.profit')}</th>
+              <th scope="col" className={cn(th, 'text-right')} title={t('profitTz.buyout_hint')}>{t('profitTz.buyout')}</th>
+              <th scope="col" className={cn(th, 'text-right')}>{t('profitTz.sale_price')}</th>
+              <th scope="col" className={cn(th, 'text-right')}>{t('profitTz.margin_sum')}</th>
+              <th scope="col" className={cn(th, 'text-right')}>{t('profitTz.margin_pct')}</th>
               {canReturnItem && <th scope="col" className={cn(th, 'text-center')}>{t('common.actions')}</th>}
             </tr>
           </thead>
           <tbody className="divide-y divide-line">
             {items.length === 0 && (
               <tr>
-                <td colSpan={canReturnItem ? 8 : 7} className="px-3 py-4 text-center text-xs text-fg-muted">
+                <td colSpan={canReturnItem ? 9 : 8} className="px-3 py-4 text-center text-xs text-fg-muted">
                   {t('common.noData')}
                 </td>
               </tr>
@@ -48,6 +50,9 @@ export const SaleDetails: React.FC<SaleDetailsProps> = ({ sale, onReturnItem }) 
             {items.map((it) => {
               const imeis = saleItemImeis(it);
               const devices = Array.isArray(it.devices) ? it.devices : [];
+              // Marja: (sotuv narxi − xarid) / sotuv narxi; < 0% qizil, < 5% sariq
+              const buyout = it.buyout !== undefined && it.buyout !== null ? num(it.buyout) : num(it.cost);
+              const m = calcMargin(buyout, num(it.priceShare));
               return (
                 <tr key={it.dealId}>
                   <td className={cn(td, 'whitespace-nowrap font-mono text-xs font-semibold tabular-nums text-accent')}>
@@ -79,7 +84,7 @@ export const SaleDetails: React.FC<SaleDetailsProps> = ({ sale, onReturnItem }) 
                       : '—'}
                   </td>
                   <td className={cn(td, 'whitespace-nowrap text-right tabular-nums text-fg-secondary')}>
-                    {formatMoney(it.cost)}
+                    {formatMoney(buyout)}
                   </td>
                   <td className={cn(td, 'whitespace-nowrap text-right font-semibold tabular-nums')}>
                     {formatMoney(it.priceShare)}
@@ -91,10 +96,15 @@ export const SaleDetails: React.FC<SaleDetailsProps> = ({ sale, onReturnItem }) 
                     className={cn(
                       td,
                       'whitespace-nowrap text-right font-semibold tabular-nums',
-                      num(it.profit) >= 0 ? 'text-success' : 'text-danger'
+                      m.sum >= 0 ? 'text-success' : 'text-danger'
                     )}
                   >
-                    {formatMoney(it.profit)}
+                    {formatMoney(m.sum)}
+                  </td>
+                  <td className={cn(td, 'whitespace-nowrap text-right')}>
+                    <Badge tone={marginTone(m.level)} size="sm" className="tabular-nums">
+                      {m.pct.toFixed(2)}%
+                    </Badge>
                   </td>
                   {canReturnItem && (
                     <td className={cn(td, 'whitespace-nowrap text-center')}>

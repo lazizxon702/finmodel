@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import { AlertCircle, Info } from 'lucide-react';
-import { Button, Field, Input, Modal, SegmentedControl, Select, Textarea, cn, controlClass } from '../ui';
+import { Badge, Button, Field, Input, Modal, SegmentedControl, Select, Textarea, cn, controlClass } from '../ui';
 import { AmountInput } from '../AmountInput';
 import { minWritableYmd, usePeriods } from '../../services/periods';
 import { useTranslation } from '../../context/LanguageContext';
@@ -17,6 +17,12 @@ import {
   isTrustIncomeCategory,
   type DdsAccount,
 } from './constants';
+import { DealChecklist, manualTotal, type ChecklistItem } from './DealChecklist';
+import { AdvanceAllocate } from './AdvanceAllocate';
+import { AgentPayoutPicker, agentSelectedLeft, emptyAgentPayout, type AgentDeal, type AgentPayoutState } from './AgentPayoutPicker';
+
+/** Server "agentga to'lov" chiqimiga shu kategoriyani majburan yozadi */
+const AGENT_PAYOUT_CATEGORY = "Agentlarga to'lov";
 
 interface StoreOption {
   id: string;
@@ -61,7 +67,22 @@ interface FormState {
 
 /** Kirimni nimaga bog'lash mumkin (GET /api/dds/link-options) */
 interface LinkOptions {
-  deals: { dealId: string; dealNumber: number; date: string; storeName: string; customerName: string | null; withdrawnLimit: number; expected: number; paid: number; left: number }[];
+  deals: {
+    dealId: string;
+    dealNumber: number;
+    date: string;
+    storeName: string;
+    providerName?: string;
+    customerName: string | null;
+    withdrawnLimit: number;
+    expected: number;
+    paid: number;
+    left: number;
+    sold?: boolean;
+    scheme?: string | null;
+    overdue?: boolean;
+    daysWaiting?: number;
+  }[];
   debtCards: { id: string; title: string | null; amount: number; paid: number; left: number; dueDate: string | null }[];
   buyer: { id: string; name: string; debt: number; salesCount: number } | null;
   returnPct: number | null;
@@ -124,8 +145,17 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
   const [dueDate, setDueDate] = useState('');
   const [proof, setProof] = useState<{ fileName: string; mimeType: string; dataBase64: string } | null>(null);
   const [proofError, setProofError] = useState<string | null>(null);
-  const [diffWarning, setDiffWarning] = useState<string | null>(null);
-  const confirms = useRef({ dup: false, diff: false });
+  // TZ 13.12: qo'lda taqsimlash (chekka summa) va cheklar ro'yxatini qayta yuklash
+  const [manualLink, setManualLink] = useState(false);
+  const [dealAmounts, setDealAmounts] = useState<Record<string, number>>({});
+  const [linkReload, setLinkReload] = useState(0);
+  const [linkError, setLinkError] = useState<string | null>(null);
+  // Chiqim: "Agent ulushini to'lash" rejimi
+  const [agentMode, setAgentMode] = useState(false);
+  const [agentPay, setAgentPay] = useState<AgentPayoutState>(emptyAgentPayout);
+  const [agentDeals, setAgentDeals] = useState<AgentDeal[]>([]);
+  const [agentError, setAgentError] = useState<string | undefined>(undefined);
+  const confirms = useRef({ dup: false });
   const [serverError, setServerError] = useState<string | null>(null);
 
   // «Do'kondan tushum» uchun do'konlar (bitim formasi ishlatadigan spravochnik); Trust do'konlari kirmaydi, Qodir aka kiradi
@@ -162,8 +192,14 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
     setDueDate('');
     setProof(null);
     setProofError(null);
-    setDiffWarning(null);
-    confirms.current = { dup: false, diff: false };
+    setManualLink(false);
+    setDealAmounts({});
+    setLinkError(null);
+    setAgentMode(false);
+    setAgentPay(emptyAgentPayout());
+    setAgentDeals([]);
+    setAgentError(undefined);
+    confirms.current = { dup: false };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
@@ -172,8 +208,9 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
     setLinkOpts(null);
     setDealIds([]);
     setDebtCardId('');
-    setDiffWarning(null);
-    confirms.current = { dup: false, diff: false };
+    setDealAmounts({});
+    setLinkError(null);
+    confirms.current = { dup: false };
     if (!open || !form.counterpartyId || !form.incomeType) return;
     let cancelled = false;
     axios
@@ -185,7 +222,7 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
     return () => {
       cancelled = true;
     };
-  }, [open, form.counterpartyId, form.incomeType]);
+  }, [open, form.counterpartyId, form.incomeType, linkReload]);
 
   const pickProof = (file: File | null) => {
     setProofError(null);
@@ -306,6 +343,7 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
     }
 
     if (typedIncome) return submitIncome();
+    if (form.type === 'EXPENSE' && agentMode) return submitAgentPayout();
 
     const nextErrors: typeof errors = {};
     if (!form.amount || form.amount <= 0) nextErrors.amount = t('ddsPage.form_amount_required');
@@ -343,9 +381,94 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
     }
   };
 
+  // Agentga to'lov: tanlangan cheklar qoldig'idan oshmasin; qo'lda taqsimlashda yig'indi = summa
+  const submitAgentPayout = async () => {
+    const amount = Number(form.amount) || 0;
+    if (amount <= 0) return setErrors({ amount: t('ddsPage.form_amount_required') });
+    setErrors({});
+    if (!agentPay.agencyId) return setAgentError(t('ddsPage.ap_agency_required'));
+    if (!agentPay.dealIds.length) return setAgentError(t('ddsPage.ap_deals_required'));
+    const left = agentSelectedLeft(agentDeals, agentPay.dealIds);
+    if (amount > left + 0.5) return setAgentError(t('ddsPage.ap_over', { left: formatMoney(left) }));
+    if (agentPay.manual) {
+      const over = agentDeals.find((d) => agentPay.dealIds.includes(d.dealId) && (Number(agentPay.amounts[d.dealId]) || 0) > d.left + 0.5);
+      if (over) return setAgentError(t('ddsPage.chk_over_left', { number: over.dealNumber, left: formatMoney(over.left) }));
+      const sum = manualTotal(agentPay.dealIds, agentPay.amounts);
+      if (Math.abs(sum - amount) > 0.5) return setAgentError(t('ddsPage.chk_manual_total', { sum: formatMoney(sum), amount: formatMoney(amount) }));
+    }
+    setAgentError(undefined);
+    setServerError(null);
+    setSaving(true);
+    try {
+      const res = await axios.post('/api/dds', {
+        dateTime: form.date || todayYmd(),
+        type: 'EXPENSE',
+        account: form.account,
+        expenseType: 'INCOME_TRANSFER',
+        categoryName: AGENT_PAYOUT_CATEGORY, // server baribir shu kategoriyani yozadi
+        sourcePerson: form.sourcePerson.trim(),
+        amount,
+        description: form.description.trim(),
+        ...(form.correctsTxNumber.trim() ? { correctsTxNumber: form.correctsTxNumber.trim() } : {}),
+        agentPayout: {
+          agencyId: agentPay.agencyId,
+          dealIds: agentPay.dealIds,
+          ...(agentPay.manual
+            ? { dealAmounts: Object.fromEntries(agentPay.dealIds.map((id) => [id, Number(agentPay.amounts[id]) || 0])) }
+            : {}),
+        },
+      });
+      onSaved(res.data);
+    } catch (err: any) {
+      const code = err?.response?.data?.code;
+      if (code === 'OVER_LEFT' || code === 'AGENT_PAID' || code === 'AGENT_DEALS') setAgentError(apiErrorMessage(err, t('common.save_error')));
+      else setServerError(apiErrorMessage(err, t('common.save_error')));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // Provayder to'lovi: tanlangan cheklar, qo'lda summalar
+  const providerLink = form.incomeType === 'PROVIDER_RETURN' || form.incomeType === 'CASH_FOR_GOODS';
+  const linkDeals = linkOpts?.deals || [];
+  const selectedLeft = linkDeals.filter((d) => dealIds.includes(d.dealId)).reduce((s, d) => s + d.left, 0);
+  const linkItems: ChecklistItem[] = linkDeals.map((d) => ({
+    id: d.dealId,
+    dealNumber: d.dealNumber,
+    date: d.date,
+    searchText: [d.customerName, d.storeName, d.providerName].filter(Boolean).join(' '),
+    subtitle: [d.storeName, d.providerName, d.customerName].filter(Boolean).join(' · '),
+    left: d.left,
+    badge: (
+      <>
+        {d.sold && <Badge size="sm" tone="neutral">{t('ddsPage.chk_sold')}</Badge>}
+        {d.overdue && <Badge size="sm" tone="danger">{t('ddsPage.chk_overdue')}</Badge>}
+      </>
+    ),
+    metrics: [
+      { label: t('ddsPage.chk_expected'), value: formatMoney(d.expected) },
+      { label: t('ddsPage.chk_paid'), value: formatMoney(d.paid) },
+      ...(d.daysWaiting !== undefined
+        ? [{ label: t('ddsPage.chk_days'), value: String(d.daysWaiting), tone: d.overdue ? ('danger' as const) : undefined }]
+        : []),
+    ],
+  }));
+  const cpName = (meta?.counterparties || []).find((c) => c.id === form.counterpartyId)?.name || '';
+
   // Kirim TZ: tur + kontragent + valyuta bilan saqlash; "takror" javobida tasdiq so'raladi
-  const submitIncome = async (flags: { dup?: boolean; diff?: boolean } = {}) => {
-    confirms.current = { dup: confirms.current.dup || !!flags.dup, diff: confirms.current.diff || !!flags.diff };
+  const submitIncome = async (flags: { dup?: boolean } = {}) => {
+    confirms.current = { dup: confirms.current.dup || !!flags.dup };
+    setLinkError(null);
+    // Chek tanlanmagan provayder to'lovi — avans: izoh majburiy (server ADVANCE_NOTE)
+    if (providerLink && form.counterpartyId && linkOpts && dealIds.length === 0 && form.description.trim().length < 3) {
+      return setLinkError(t('ddsPage.chk_advance_note'));
+    }
+    if (providerLink && manualLink && dealIds.length) {
+      const over = linkDeals.find((d) => dealIds.includes(d.dealId) && (Number(dealAmounts[d.dealId]) || 0) > d.left + 0.5);
+      if (over) return setLinkError(t('ddsPage.chk_over_left', { number: over.dealNumber, left: formatMoney(over.left) }));
+      const sum = manualTotal(dealIds, dealAmounts);
+      if (sum > amountUzs + 0.5) return setLinkError(t('ddsPage.chk_manual_more', { sum: formatMoney(sum), amount: formatMoney(amountUzs) }));
+    }
     const nextErrors: typeof errors = {};
     if (!form.amount || form.amount <= 0) nextErrors.amount = t('ddsPage.form_amount_required');
     if (!incomeDef) nextErrors.incomeType = t('ddsPage.inc_type_required');
@@ -383,19 +506,20 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
         ...(form.correctsTxNumber.trim() ? { correctsTxNumber: form.correctsTxNumber.trim() } : {}),
         ...(needsStore && form.storeId ? { storeId: form.storeId } : {}),
         ...(confirms.current.dup ? { confirmDuplicate: true } : {}),
-        ...(confirms.current.diff ? { confirmDiff: true } : {}),
         ...(dealIds.length ? { dealIds } : {}),
+        ...(providerLink && manualLink && dealIds.length
+          ? { dealAmounts: Object.fromEntries(dealIds.map((id) => [id, Number(dealAmounts[id]) || 0])) }
+          : {}),
         ...(debtCardId ? { debtCardId } : {}),
         ...(form.incomeType === 'LOAN' && dueDate ? { dueDate } : {}),
         ...(proof && form.account === 'BANK_CARD' ? { proof } : {}),
       });
       setDupWarning(null);
-      setDiffWarning(null);
       onSaved(res.data);
     } catch (err: any) {
       const code = err?.response?.data?.code;
       if (code === 'POSSIBLE_DUPLICATE') setDupWarning(String(err.response.data.error || ''));
-      else if (code === 'AMOUNT_DIFF') setDiffWarning(String(err.response.data.error || ''));
+      else if (code === 'ADVANCE_NOTE' || code === 'OVER_LEFT' || code === 'DEAL_PAID' || code === 'DEAL_SOLD') setLinkError(apiErrorMessage(err, t('common.save_error')));
       else setServerError(apiErrorMessage(err, t('common.save_error')));
     } finally {
       setSaving(false);
@@ -443,6 +567,39 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
           />
         </Field>
 
+        {/* Chiqim: oddiy yoki "Agent ulushini to'lash" (cheklarni tanlab, kutilgan chiqimlar) */}
+        {form.type === 'EXPENSE' && (
+          <>
+            <SegmentedControl<'plain' | 'agent'>
+              ariaLabel={t('ddsPage.ap_mode')}
+              fullWidth
+              value={agentMode ? 'agent' : 'plain'}
+              onChange={(v) => {
+                setAgentMode(v === 'agent');
+                setAgentError(undefined);
+              }}
+              items={[
+                { value: 'plain', label: t('ddsPage.ap_mode_plain'), disabled: saving },
+                { value: 'agent', label: t('ddsPage.ap_mode_agent'), disabled: saving },
+              ]}
+            />
+            {agentMode && (
+              <AgentPayoutPicker
+                value={agentPay}
+                onChange={(p) => {
+                  setAgentPay((prev) => ({ ...prev, ...p }));
+                  setAgentError(undefined);
+                }}
+                deals={agentDeals}
+                onDeals={setAgentDeals}
+                amount={Number(form.amount) || 0}
+                disabled={saving}
+                error={agentError}
+              />
+            )}
+          </>
+        )}
+
         {form.type === 'INCOME' && buyerDebts.length > 0 && (
           <div className="rounded-control border border-line bg-surface-2/50 p-3">
             <p className="text-xs font-medium text-fg-secondary">{t('ddsPage.buyer_pay_title')}</p>
@@ -483,21 +640,6 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
                 {t('common.cancel')}
               </Button>
               <Button size="sm" onClick={() => submitIncome({ dup: true })} loading={saving}>
-                {t('ddsPage.inc_dup_confirm')}
-              </Button>
-            </div>
-          </div>
-        )}
-
-        {diffWarning && (
-          <div role="alert" className="rounded-control bg-warning-soft px-3 py-2.5 text-sm text-warning">
-            <p>{diffWarning}</p>
-            <p className="mt-1 text-xs">{t('ddsPage.diff_hint')}</p>
-            <div className="mt-2 flex gap-2">
-              <Button size="sm" variant="secondary" onClick={() => setDiffWarning(null)} disabled={saving}>
-                {t('common.cancel')}
-              </Button>
-              <Button size="sm" onClick={() => submitIncome({ diff: true })} loading={saving}>
                 {t('ddsPage.inc_dup_confirm')}
               </Button>
             </div>
@@ -608,77 +750,93 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
             </div>
             )}
 
-            {/* Provayder to'lovi: qaysi cheklar uchun */}
-            {linkOpts && (form.incomeType === 'PROVIDER_RETURN' || form.incomeType === 'CASH_FOR_GOODS') && (
-              <div className="rounded-control border border-line bg-surface-2/50 p-3">
+            {/* Provayder to'lovi: qaysi cheklar uchun (TZ 13.12: qisman / ortig'i avans / chek tanlanmasa avans) */}
+            {linkOpts && providerLink && (
+              <div className="space-y-2 rounded-control border border-line bg-surface-2/50 p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-xs font-medium text-fg-secondary">
-                    {t('ddsPage.link_deals_title', { count: linkOpts.deals.length })}
+                    {t('ddsPage.link_deals_title', { count: linkDeals.length })}
                     {linkOpts.returnPct ? ` · ${Math.round(linkOpts.returnPct * 1000) / 10}%` : ''}
                   </p>
-                  {linkOpts.deals.length > 1 && form.incomeType === 'PROVIDER_RETURN' && (
-                    <button
-                      type="button"
-                      className="text-xs font-semibold text-accent hover:underline"
-                      onClick={() => setDealIds(dealIds.length === linkOpts.deals.length ? [] : linkOpts.deals.map((d) => d.dealId))}
-                    >
-                      {dealIds.length === linkOpts.deals.length ? t('ddsPage.link_none') : t('ddsPage.link_all')}
-                    </button>
+                  {form.incomeType === 'PROVIDER_RETURN' && linkDeals.length > 0 && (
+                    <label className="flex items-center gap-2 text-xs text-fg-secondary">
+                      <input
+                        type="checkbox"
+                        checked={manualLink}
+                        disabled={saving}
+                        onChange={(e) => {
+                          setManualLink(e.target.checked);
+                          setDealAmounts({});
+                        }}
+                      />
+                      {t('ddsPage.chk_manual')}
+                    </label>
                   )}
                 </div>
-                {linkOpts.deals.length === 0 ? (
-                  <p className="mt-2 text-xs text-fg-muted">{t('ddsPage.link_deals_empty')}</p>
+                {linkDeals.length === 0 ? (
+                  <p className="text-xs text-fg-muted">{t('ddsPage.link_deals_empty')}</p>
                 ) : (
                   <>
-                    {!linkOpts.returnPct && <p className="mt-1 text-xs text-warning">{t('ddsPage.link_no_pct')}</p>}
-                    <div className="mt-2 max-h-48 space-y-1 overflow-y-auto pr-1">
-                      {linkOpts.deals.map((d) => {
-                        const on = dealIds.includes(d.dealId);
-                        return (
-                          <label key={d.dealId} className={cn('flex cursor-pointer items-center gap-2 rounded-control border px-2 py-1.5 text-xs', on ? 'border-brand bg-brand/5' : 'border-line bg-surface')}>
-                            <input
-                              type={form.incomeType === 'CASH_FOR_GOODS' ? 'radio' : 'checkbox'}
-                              name="dds-link-deal"
-                              checked={on}
-                              disabled={saving}
-                              onChange={() =>
-                                setDealIds(form.incomeType === 'CASH_FOR_GOODS' ? [d.dealId] : on ? dealIds.filter((x) => x !== d.dealId) : [...dealIds, d.dealId])
-                              }
-                            />
-                            <span className="font-semibold tabular-nums">#{d.dealNumber}</span>
-                            <span className="min-w-0 flex-1 truncate text-fg-muted">
-                              {String(d.date).slice(0, 10).split('-').reverse().join('.')} · {d.customerName || d.storeName}
-                            </span>
-                            <span className="tabular-nums">{formatMoney(d.left)}</span>
-                          </label>
-                        );
-                      })}
-                    </div>
-                    {dealIds.length > 0 &&
-                      (() => {
-                        const expected = linkOpts.deals.filter((d) => dealIds.includes(d.dealId)).reduce((s, d) => s + d.left, 0);
-                        const diff = amountUzs - expected;
-                        return (
-                          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-                            <span>
-                              {t('ddsPage.link_expected')}: <b className="tabular-nums">{formatMoney(expected)}</b>
-                            </span>
-                            {amountUzs > 0 && Math.abs(diff) >= 1 && (
-                              <span className={Math.abs(diff) > expected * 0.01 ? 'text-danger' : 'text-fg-muted'}>
-                                {t('ddsPage.link_diff')}: <b className="tabular-nums">{formatMoney(diff)}</b>
-                              </span>
-                            )}
-                            {form.currency === 'UZS' && amountUzs !== expected && (
-                              <button type="button" className="font-semibold text-accent hover:underline" onClick={() => patch({ amount: Math.round(expected) })}>
-                                {t('ddsPage.link_fill')}
-                              </button>
-                            )}
-                          </div>
-                        );
-                      })()}
+                    {!linkOpts.returnPct && <p className="text-xs text-warning">{t('ddsPage.link_no_pct')}</p>}
+                    <DealChecklist
+                      name="dds-link-deal"
+                      items={linkItems}
+                      selected={dealIds}
+                      onSelect={(ids) => {
+                        setDealIds(ids);
+                        setLinkError(null);
+                      }}
+                      single={form.incomeType === 'CASH_FOR_GOODS'}
+                      manual={manualLink && form.incomeType === 'PROVIDER_RETURN'}
+                      amounts={dealAmounts}
+                      onAmounts={setDealAmounts}
+                      disabled={saving}
+                    />
                   </>
                 )}
+                {dealIds.length > 0 ? (
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                    <span>
+                      {t('ddsPage.chk_selected_left', { count: dealIds.length })}: <b className="tabular-nums">{formatMoney(selectedLeft)}</b>
+                    </span>
+                    {amountUzs > 0 && (
+                      <span className={cn(amountUzs < selectedLeft - 0.5 ? 'font-semibold text-danger' : 'text-fg-secondary')}>
+                        {t('ddsPage.link_diff')}: <b className="tabular-nums">{formatMoney(amountUzs - selectedLeft)}</b>
+                        {amountUzs < selectedLeft - 0.5 && ` — ${t('ddsPage.chk_less')}`}
+                        {amountUzs > selectedLeft + 0.5 && ` — ${t('ddsPage.chk_more_advance', { advance: formatMoney(amountUzs - selectedLeft) })}`}
+                      </span>
+                    )}
+                    {manualLink && (
+                      <span className={cn(manualTotal(dealIds, dealAmounts) > amountUzs + 0.5 && 'font-semibold text-danger')}>
+                        {t('ddsPage.chk_manual_sum', { sum: formatMoney(manualTotal(dealIds, dealAmounts)) })}
+                      </span>
+                    )}
+                    {form.currency === 'UZS' && Math.abs(amountUzs - selectedLeft) >= 1 && (
+                      <button type="button" className="font-semibold text-accent hover:underline" onClick={() => patch({ amount: Math.round(selectedLeft) })}>
+                        {t('ddsPage.link_fill')}
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  form.counterpartyId && <p className="text-xs text-warning">{t('ddsPage.chk_no_deal_hint')}</p>
+                )}
+                {linkError && (
+                  <p role="alert" className="text-xs font-medium text-danger">
+                    {linkError}
+                  </p>
+                )}
               </div>
+            )}
+
+            {/* Kontragentning bog'lanmagan avansi: tanlangan cheklarga taqsimlash */}
+            {linkOpts && providerLink && form.counterpartyId && (
+              <AdvanceAllocate
+                counterpartyId={form.counterpartyId}
+                counterpartyName={cpName}
+                items={linkItems.filter((x) => !linkDeals.find((d) => d.dealId === x.id)?.sold)}
+                onAllocated={() => setLinkReload((x) => x + 1)}
+                disabled={saving}
+              />
             )}
 
             {/* Sotilgan tovar to'lovi: xaridor qarzi */}
@@ -787,7 +945,7 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
             </Select>
           </Field>
 
-          {form.type === 'EXPENSE' && (
+          {form.type === 'EXPENSE' && !agentMode && (
             <Field label={t('ddsPage.form_expense_type')} htmlFor="dds-form-expense-type">
               <Select
                 id="dds-form-expense-type"
@@ -803,7 +961,7 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
           )}
         </div>
 
-        {!payBuyer && !typedIncome && (
+        {!payBuyer && !typedIncome && !(form.type === 'EXPENSE' && agentMode) && (
         <div>
           <div className="mb-1.5 flex items-center justify-between gap-2">
             <label htmlFor="dds-form-category" className="text-xs font-medium text-fg-secondary">

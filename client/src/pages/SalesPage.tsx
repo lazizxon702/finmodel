@@ -27,6 +27,8 @@ import {
 import { NewSaleModal } from '../components/sales/NewSaleModal';
 import { EditSaleModal, SalePaymentModal, SaleReturnModal, SaleReturnTarget } from '../components/sales/SaleModals';
 import { SaleDetails } from '../components/sales/SaleDetails';
+import { UnsoldStock } from '../components/sales/UnsoldStock';
+import { marginLevel, marginTone } from '../components/deals/dealUtils';
 import {
   EMPTY_TOTALS, SaleRow, SalesTotals, StockRow, legacyInventoryShape, num,
   paymentStatusTone, paymentTypeTone, saleDisplayNumber,
@@ -156,7 +158,7 @@ export const SalesPage: React.FC = () => {
   const totalProfit = num(totals.profit);
   const avgCheck = totalSalesCount > 0 ? Math.round(totalSalesVolume / totalSalesCount) : 0;
   // O'rtacha marja = jami foyda / jami sotuv (sotuv hajmiga ko'ra tortilgan)
-  const avgMargin = totalSalesVolume > 0 ? (totalProfit / totalSalesVolume) * 100 : 0;
+  const avgMargin = totalSalesVolume > 0 ? totalProfit / totalSalesVolume : 0;
 
   // Haridor ismi: server buyerName (xaridor yoki mijoz) qaytaradi; "-" bo'lsa mijoz ismi
   const buyerOf = (item: any): string => {
@@ -359,6 +361,9 @@ export const SalesPage: React.FC = () => {
         />
       </div>
 
+      {/* Omborda 7+ kun turgan (sotilmagan) tovarlar */}
+      <UnsoldStock days={7} reloadKey={availableStock} />
+
       {/* Qidiruv va filtrlar */}
       <Card padding="sm" className="space-y-3">
         <div className="flex flex-col items-stretch gap-3 md:flex-row md:items-center">
@@ -542,7 +547,7 @@ export const SalesPage: React.FC = () => {
                           </span>
                         </Td>
                         <Td align="center" numeric>
-                          <Badge tone="brand" size="sm">{formatPercent(sale.marginPct)}</Badge>
+                          <Badge tone={marginTone(marginLevel(num(sale.marginPct) * 100))} size="sm">{formatPercent(sale.marginPct)}</Badge>
                         </Td>
                         <Td align="center">
                           {sale.paymentType ? (

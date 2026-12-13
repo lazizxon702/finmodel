@@ -192,7 +192,7 @@ describe.skipIf(!LOCAL)('Kirim TZ — yo\'llar (faqat lokal baza)', () => {
     expect(await prisma.ddsTransaction.count({ where: { transferPairId: tr.json.transferPairId } })).toBe(0);
   });
 
-  it("provayder to'lovi cheklarga bog'lanadi: kutilgan summa = limit × foiz, farq ogohlantirishi, to'langan chek bloki", async () => {
+  it("provayder to'lovi cheklarga bog'lanadi: kutilgan summa = limit × foiz, kam/ko'p, avans, to'langan chek bloki", async () => {
     const store = await prisma.store.create({ data: { name: `${TAG}_prov` } });
     const provider = await prisma.provider.create({ data: { name: `${TAG}_provayder` } });
     const mkDeal = (n: number) =>
@@ -211,15 +211,12 @@ describe.skipIf(!LOCAL)('Kirim TZ — yo\'llar (faqat lokal baza)', () => {
       const body = (extra: Record<string, unknown>) => ({
         type: 'INCOME', account: 'CASH', dateTime: '2001-06-21', incomeType: 'PROVIDER_RETURN', incomeSubtype: 'Rebus', counterpartyId: cp.id, ...extra,
       });
-      // chek tanlanmagan — saqlanadi (chek ixtiyoriy, 12.12.2026), lekin moliyachi tasdig'ini kutadi
-      const unlinked = await call('POST', '/api/dds', 'CASHIER', body({ amount: 1_234_000 }));
+      // TZ 13.12.2026: chek tanlanmagan — faqat izoh bilan, kontragent avansi bo'lib (tasdiq kutadi)
+      expect((await call('POST', '/api/dds', 'CASHIER', body({ amount: 1_234_000 }))).json.code).toBe('ADVANCE_NOTE');
+      const unlinked = await call('POST', '/api/dds', 'CASHIER', body({ amount: 1_234_000, description: 'avans, cheklar keyin' }));
       expect(unlinked.status).toBe(201);
       expect(unlinked.json.needsReview).toBe(true);
       expect(await prisma.ddsLink.count({ where: { ddsTransactionId: unlinked.json.id } })).toBe(0);
-      // farq > 1% — ogohlantirish
-      const diff = await call('POST', '/api/dds', 'CASHIER', body({ amount: 8_000_000, dealIds: [d1.id] }));
-      expect(diff.status).toBe(409);
-      expect(diff.json.code).toBe('AMOUNT_DIFF');
       // aniq summa — bog'lanadi, tasdiq kerak emas
       const ok = await call('POST', '/api/dds', 'CASHIER', body({ amount: 8_700_000, dealIds: [d1.id] }));
       expect(ok.status).toBe(201);
@@ -229,17 +226,31 @@ describe.skipIf(!LOCAL)('Kirim TZ — yo\'llar (faqat lokal baza)', () => {
       const again = await call('POST', '/api/dds', 'CASHIER', body({ amount: 8_700_000, dealIds: [d1.id], confirmDuplicate: true }));
       expect(again.status).toBe(409);
       expect(again.json.code).toBe('DEAL_PAID');
-      // farq bilan tasdiqlab saqlash — moliyachi tasdig'ini kutadi; moliyachi tasdiqlaydi
-      const part = await call('POST', '/api/dds', 'CASHIER', body({ amount: 8_000_000, dealIds: [d2.id], confirmDiff: true }));
+      // kam keldi — saqlanadi, qoldiq chekda kutiladi
+      const part = await call('POST', '/api/dds', 'CASHIER', body({ amount: 8_000_000, dealIds: [d2.id] }));
       expect(part.status).toBe(201);
-      expect(part.json.needsReview).toBe(true);
-      expect((await call('POST', `/api/dds/${part.json.id}/confirm`, 'CASHIER')).status).toBe(403);
-      const conf = await call('POST', `/api/dds/${part.json.id}/confirm`, 'CFO');
-      expect(conf.json.needsReview).toBe(false);
+      expect(part.json.needsReview).toBe(false);
+      // qo'lda summa chek qoldig'idan ko'p — blok
+      const over1 = await call('POST', '/api/dds', 'CASHIER', body({ amount: 1_000_000, dealIds: [d2.id], dealAmounts: { [d2.id]: 900_000 } }));
+      expect(over1.json.code).toBe('OVER_LEFT');
+      // ko'p keldi — qoldiq yopiladi, ortig'i avans, moliyachi tasdiqlaydi
+      const over = await call('POST', '/api/dds', 'CASHIER', body({ amount: 1_000_000, dealIds: [d2.id], confirmDuplicate: true }));
+      expect(over.status).toBe(201);
+      expect(over.json.needsReview).toBe(true);
+      expect(over.json.linked.advance).toBe(300_000);
+      expect((await call('POST', `/api/dds/${over.json.id}/confirm`, 'CASHIER')).status).toBe(403);
+      expect((await call('POST', `/api/dds/${over.json.id}/confirm`, 'CFO')).json.needsReview).toBe(false);
       // storno qilinsa chek yana "to'lanmagan" bo'ladi
       expect((await call('POST', `/api/dds/${ok.json.id}/storno`, 'CFO', { reason: 'xato chekka yozilgan' })).status).toBe(201);
       const after = await call('GET', `/api/dds/link-options?counterpartyId=${cp.id}&incomeType=PROVIDER_RETURN`, 'CASHIER');
-      expect(after.json.deals.map((d: any) => [d.dealId, d.left])).toEqual([[d1.id, 8_700_000], [d2.id, 700_000]]);
+      expect(after.json.deals.find((d: any) => d.dealId === d1.id)?.left).toBe(8_700_000);
+      // avans: 1 234 000 + 300 000 → "Avansni taqsimlash" d1 ga
+      const adv = await call('GET', `/api/dds/advances?counterpartyId=${cp.id}`, 'CASHIER');
+      expect(adv.json.total).toBe(1_534_000);
+      const alloc = await call('POST', '/api/dds/advances/allocate', 'CASHIER', { counterpartyId: cp.id, dealIds: [d1.id] });
+      expect(alloc.json).toMatchObject({ allocated: 1_534_000, left: 0 });
+      const fin = await call('GET', `/api/dds/link-options?counterpartyId=${cp.id}&incomeType=PROVIDER_RETURN`, 'CASHIER');
+      expect(fin.json.deals.find((d: any) => d.dealId === d1.id)?.left).toBe(7_166_000);
     } finally {
       const mine = await prisma.ddsTransaction.findMany({ where: { counterpartyId: cp.id }, select: { id: true, stornoOfId: true } });
       for (const r of mine.filter((x) => x.stornoOfId)) await deleteDds(r.id).catch(() => undefined);

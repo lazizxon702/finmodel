@@ -1,3 +1,4 @@
+import { withProfitExtras } from '../services/profitRules.service';
 import { Router, Response } from 'express';
 import { prisma } from '../lib/prisma';
 import { AuthRequest, authenticateToken, requireRoles } from '../middleware/auth.middleware';
@@ -107,7 +108,7 @@ router.post('/deals/:id/approve', authenticateToken, async (req: AuthRequest, re
       where: { isActive: true },
       include: { store: true, provider: true },
     });
-    const mappedRules = rules.map((r) => ({
+    const mappedRules = await withProfitExtras(rules.map((r) => ({
       storeName: r.store?.name || null,
       providerName: r.provider?.name || null,
       ratePercent: Number(r.ratePercent),
@@ -115,7 +116,7 @@ router.post('/deals/:id/approve', authenticateToken, async (req: AuthRequest, re
       validFrom: r.validFrom,
       validTo: r.validTo,
       priority: r.priority,
-    }));
+    })));
 
     const withdrawn = Number(botDeal.withdrawnLimit) || 0;
     const calculatedAmount = withdrawn * 0.70; // 30% standard discount estimate if not given

@@ -5,6 +5,7 @@ import { useTranslation } from '../../context/LanguageContext';
 import { formatMoney, formatNumber, formatPercent } from '../../utils/format';
 import type { Deal, Role } from '../../types';
 import { ApprovalBadge, DealStatusBadge } from './DealBadges';
+import { MoneyCheckBadge, MoneyStatusBadge } from './DealMoneyBlock';
 import { cleanText, dealDateTime, dealPermissions, dealPhones, isQodirStore, isRegistratura, productSummary } from './dealUtils';
 
 export interface DealRowHandlers {
@@ -313,6 +314,9 @@ export const DealsTable: React.FC<Props> = ({ deals, loading, totals, role, filt
                       {d.noGoods ? <Badge tone="neutral" size="sm">{t('dealsPage.no_goods_badge')}</Badge> : <DealStatusBadge status={d.status} />}
                       <ApprovalBadge status={status} />
                       {!hideFinance && <ExpenseMark deal={d} />}
+                      {/* Pul holati (ulush keldimi) va "tekshirish" belgisi — faqat tasdiqlangan chekda */}
+                      {!hideFinance && status === 'APPROVED' && <MoneyStatusBadge deal={d} />}
+                      {!hideFinance && <MoneyCheckBadge deal={d} />}
                     </div>
                     {status === 'REJECTED' && cleanText(d.rejectReason) && (
                       <p className="mt-0.5 truncate text-xs text-danger" title={d.rejectReason || undefined}>
@@ -368,6 +372,8 @@ export const DealsTable: React.FC<Props> = ({ deals, loading, totals, role, filt
                   </div>
                   <div className="flex shrink-0 flex-col items-end gap-1">
                     <ApprovalBadge status={status} />
+                    {!hideFinance && status === 'APPROVED' && <MoneyStatusBadge deal={d} />}
+                    {!hideFinance && <MoneyCheckBadge deal={d} />}
                     {d.noGoods ? <Badge tone="neutral" size="sm">{t('dealsPage.no_goods_badge')}</Badge> : <DealStatusBadge status={d.status} />}
                   </div>
                 </div>

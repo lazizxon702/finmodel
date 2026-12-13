@@ -85,7 +85,8 @@ describe('Moliya: bitim foydasining tarkibi (decomposeDealProfit)', () => {
 
   it('Trust bitimi: foyda = yechilgan limitning 16% i', () => {
     const p = decomposeDealProfit({ ...base, storeName: 'Trust', withdrawnLimit: 10_000_000, trustDebtAmount: 1_600_000, profit: 1_600_000 });
-    expect(p).toMatchObject({ tradeMargin: 0, partnerBonus: 0, trustIncome: 1_600_000, expected: 1_600_000, difference: 0 });
+    // TZ 13.12.2026: P&L'da hammasi bitta qator (tradeMargin); trustIncome — faqat ma'lumot
+    expect(p).toMatchObject({ tradeMargin: 1_600_000, trustIncome: 1_600_000, expected: 1_600_000, difference: 0 });
   });
 
   it("Qodir aka / Green Bazar: saqlangan foyda hamkor ulushi sifatida ko'rsatiladi", () => {
@@ -123,12 +124,12 @@ describe('Moliya: bitim foydasining tarkibi (decomposeDealProfit)', () => {
       .toMatchObject({ tradeMargin: 700_000, trustIncome: 0, partnerBonus: 0 });
     // Qodir aka — 6% foyda hamkor qatoriga
     expect(decomposeDealProfit({ ...base, storeName: 'Qodir aka', withdrawnLimit: 10_000_000, profit: 600_000 }))
-      .toMatchObject({ partnerBonus: 600_000, tradeMargin: 0, trustIncome: 0, expected: 600_000, difference: 0 });
+      .toMatchObject({ partnerBonus: 600_000, tradeMargin: 600_000, trustIncome: 0, expected: 600_000, difference: 0 });
     // Oddiy do'kon — savdo marjasi
     expect(decomposeDealProfit({ ...base, storeName: 'Novza', withdrawnLimit: 10_000_000, profit: 2_500_000 }))
       .toMatchObject({ tradeMargin: 2_500_000, partnerBonus: 0, trustIncome: 0 });
     // Trust provayderi (do'kon oddiy) ham trustDebtAmount > 0 bo'lgani uchun Trust daromadi
     expect(decomposeDealProfit({ ...base, storeName: 'Novza', trustDebtAmount: 1_600_000, profit: 1_600_000 }))
-      .toMatchObject({ trustIncome: 1_600_000, tradeMargin: 0 });
+      .toMatchObject({ trustIncome: 1_600_000, tradeMargin: 1_600_000 });
   });
 });

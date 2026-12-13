@@ -30,6 +30,8 @@ export interface SaleItem {
   imei?: string | null;
   devices?: SaleDevice[];
   cost: number;
+  /** Xarid (vykup) = mijozga + agent ulushi; server bermasa — cost ishlatiladi */
+  buyout?: number;
   priceShare: number;
   received: number;
   debt: number;

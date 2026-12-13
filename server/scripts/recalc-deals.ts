@@ -21,6 +21,7 @@ import { prisma } from '../src/lib/prisma';
 import { CalculationService, formatTashkentDateTime, resolveCommission } from '../src/services/calculation.service';
 import { syncStoreDebtForDeal } from '../src/services/ledger.service';
 import { loadActiveCommissionRules } from '../src/services/sale.service';
+import { lockedSchemeOf, shareFieldsOf } from '../src/services/profitRules.service';
 import { operatorSharePctForDeal } from '../src/services/team.service';
 
 const APPLY = process.argv.includes('--apply');
@@ -92,6 +93,14 @@ async function main() {
       purchaseDiscountPct: true,
       profit: true,
       marginPct: true,
+      shareScheme: true,
+      shareValue: true,
+      shareAmount: true,
+      shareEstimated: true,
+      shareCounterparty: true,
+      sharePayDays: true,
+      agentPctOverride: true,
+      daftarShareAmount: true,
       store: { select: { name: true } },
       provider: { select: { name: true } },
       agency: { select: { name: true } },
@@ -111,7 +120,7 @@ async function main() {
       isDaftar: boolean;
       extraDaftar: number;
       totalExtraBalance: number;
-    };
+    } & ReturnType<typeof shareFieldsOf>;
   }
   const changes: Change[] = [];
   const groups = new Map<string, { count: number; agentBefore: number; agentAfter: number; profitBefore: number; profitAfter: number }>();
@@ -138,6 +147,11 @@ async function main() {
         date: d.date,
         agencyName: d.agency?.name,
         operatorSharePct: await operatorSharePctForDeal(d.agency?.name, d.agentId, d.date),
+        // TZ 13.12.2026: chekka bog'langan sxema va moliyachi foizi saqlanadi (sxemalarni qayta qo'llash — recalc-share-schemes.ts)
+        // --rescheme: sxemani spravochnikdan qayta olish (TZ 13.12.2026, bir martalik qayta hisob)
+        lockedScheme: process.argv.includes('--rescheme') ? undefined : lockedSchemeOf(d),
+        agentPctOverride: d.agentPctOverride === null ? null : Number(d.agentPctOverride),
+        daftarShareAmount: d.daftarShareAmount === null ? null : Number(d.daftarShareAmount),
       },
       rules
     );
@@ -167,6 +181,9 @@ async function main() {
       Math.abs(before.agent - after.agent) >= 1 ||
       Math.abs(before.profit - after.profit) >= 1 ||
       Math.abs(r2(Number(d.totalPurchaseCost)) - r2(c.totalPurchaseCost)) >= 1 ||
+      Math.abs(r2(Number(d.shareAmount)) - r2(c.shareAmount)) >= 1 ||
+      (d.shareScheme || null) !== (c.shareScheme || null) ||
+      (d.shareCounterparty || null) !== (c.shareCounterparty || null) ||
       d.isDaftar !== c.isDaftar; // Daftar "Ha" faqat Imanum + Denov/Jizzax (14.11.2026)
     if (!changed) continue;
     changes.push({
@@ -175,6 +192,7 @@ async function main() {
         `#${String(d.dealNumber).padEnd(7)} ${formatTashkentDateTime(d.date).slice(0, 10)} ${(sName + ' / ' + pName).slice(0, 34).padEnd(34)} ` +
         `limit ${fmt(Number(d.withdrawnLimit)).padStart(11)} | agent ${fmt(before.agent).padStart(10)} → ${fmt(after.agent).padStart(10)} | ` +
         `foyda ${fmt(before.profit).padStart(10)} → ${fmt(after.profit).padStart(10)}${c.profitDeferred ? ' (daftar: kutmoqda)' : ''}` +
+        ` | ulush ${fmt(Number(d.shareAmount)).padStart(11)} → ${fmt(c.shareAmount).padStart(11)} ${c.shareScheme || '—'}${c.shareEstimated ? ' (baho)' : ''}${c.shareCounterparty ? ' ← ' + c.shareCounterparty : ''}` +
         (d.isDaftar !== c.isDaftar ? ` | DAFTAR ${d.isDaftar ? 'Ha' : "Yo'q"} → ${c.isDaftar ? 'Ha' : "Yo'q"}` : ''),
       data: {
         agentAmount: c.agentAmount,
@@ -186,6 +204,7 @@ async function main() {
         isDaftar: c.isDaftar,
         extraDaftar: c.extraDaftar,
         totalExtraBalance: c.totalExtraBalance,
+        ...shareFieldsOf(c),
       },
     });
   }

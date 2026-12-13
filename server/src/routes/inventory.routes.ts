@@ -72,6 +72,37 @@ function sendError(res: Response, error: any, fallback: string) {
 // GET /api/inventory
 // Ombor tovarlari. Doira bo'yicha; sukut bo'yicha faqat tasdiqlangan bitimlar
 // (approvalStatus=all | PENDING_APPROVAL | REJECTED bilan o'zgartiriladi).
+// GET /api/inventory/unsold?days=7 — TZ 13.12.2026: omborda N kundan ko'p turgan (sotilmagan) tovarlar.
+// Omborga kirgan sana alohida saqlanmaydi — chek sanasidan hisoblanadi.
+router.get('/unsold', authenticateToken, async (req: AuthRequest, res: Response) => {
+  try {
+    const days = Math.max(1, Math.min(365, parseInt(String((req.query as any).days || '7'), 10) || 7));
+    const cutoff = new Date(Date.now() - days * 86_400_000);
+    const scope = await dealScopeWhere(req.user!);
+    const deals = await prisma.deal.findMany({
+      where: { AND: [scope, APPROVED_ONLY, { status: { in: [DealStatus.IN_WAREHOUSE, DealStatus.IN_TRANSIT] } }, { saleId: null }, { date: { lt: cutoff } }] },
+      orderBy: { date: 'asc' },
+      select: {
+        id: true, dealNumber: true, date: true, productName: true, imeiBarcode: true, withdrawnLimit: true, calculatedAmount: true, agentAmount: true, status: true,
+        store: { select: { name: true } }, provider: { select: { name: true } },
+      },
+    });
+    const now = Date.now();
+    return res.json({
+      days,
+      items: deals.map((d) => ({
+        ...d,
+        storeName: d.store?.name || '',
+        providerName: d.provider?.name || '',
+        buyout: Math.round((Number(d.calculatedAmount) + Number(d.agentAmount)) * 100) / 100,
+        daysInStock: Math.floor((now - d.date.getTime()) / 86_400_000),
+      })),
+    });
+  } catch (error: any) {
+    return sendError(res, error, "Sotilmagan tovarlarni yuklashda xatolik");
+  }
+});
+
 router.get('/', authenticateToken, async (req: AuthRequest, res: Response) => {
   try {
     const { status, search, storeId, daftar, startDate, endDate, page = '1', limit = '1000' } = req.query as any;

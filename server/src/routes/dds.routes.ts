@@ -1,3 +1,4 @@
+import { AGENT_PAYOUT_CATEGORY, agencyDeals, applyAgentLinksInTx, planAgentPayout } from '../services/agentPayout.service';
 import { Router, Response, NextFunction } from 'express';
 import { AccountType, DdsSource, ExpenseCategoryType, Prisma, Role, TransactionType } from '@prisma/client';
 import { prisma } from '../lib/prisma';
@@ -46,7 +47,9 @@ import { createDdsInTx, createTransfer, deleteTransferPair, stornoDds } from '..
 import {
   DEBT_CARD_KINDS,
   LinkPlan,
+  allocateAdvanceInTx,
   applyLinksInTx,
+  counterpartyAdvances,
   buyerOfCounterparty,
   cleanProof,
   linkOptions,
@@ -579,6 +582,21 @@ router.post('/', authenticateToken, requireRoles(WRITE_ROLES), async (req: AuthR
     let dueDate: Date | null = null;
     let proof: { fileName: string; mimeType: string; data: Buffer } | null = null;
     const reviewReasons: string[] = [];
+    // TZ 13.12.2026: agentga to'lov — cheklarni tanlab (kutilgan chiqimlar)
+    let agentPlan: Awaited<ReturnType<typeof planAgentPayout>> | null = null;
+    const agentPayoutIn = body.agentPayout && typeof body.agentPayout === 'object' ? (body.agentPayout as Record<string, unknown>) : null;
+    if (type === TransactionType.EXPENSE && agentPayoutIn) {
+      const agencyId = typeof agentPayoutIn.agencyId === 'string' ? agentPayoutIn.agencyId : '';
+      if (!agencyId) throw new LedgerError('Agentlik tanlanmagan');
+      agentPlan = await planAgentPayout(prisma, {
+        agencyId,
+        dealIds: Array.isArray(agentPayoutIn.dealIds) ? agentPayoutIn.dealIds.map((x) => String(x)) : [],
+        amount: Math.round(amount * 100) / 100,
+        dealAmounts: agentPayoutIn.dealAmounts && typeof agentPayoutIn.dealAmounts === 'object' ? (agentPayoutIn.dealAmounts as Record<string, number>) : null,
+      });
+      const ag = await prisma.agency.findUnique({ where: { id: agencyId }, select: { name: true } });
+      if (ag) sourcePerson = ag.name;
+    }
     const hasIncomeType =typeof body.incomeType === 'string' && body.incomeType.trim() !== '';
     if (type === TransactionType.INCOME && (hasIncomeType || incomeRulesOn())) {
       const cpId = typeof body.counterpartyId === 'string' && body.counterpartyId.trim() ? body.counterpartyId.trim() : null;
@@ -613,6 +631,8 @@ router.post('/', authenticateToken, requireRoles(WRITE_ROLES), async (req: AuthR
           dealIds: Array.isArray(body.dealIds) ? body.dealIds.map((x) => String(x)) : [],
           amount: amt,
           confirmDiff: body.confirmDiff === true,
+          dealAmounts: body.dealAmounts && typeof body.dealAmounts === 'object' ? (body.dealAmounts as Record<string, number>) : null,
+          description: typeof body.description === 'string' ? body.description : null,
         });
       } else if (cp && def.code === 'DEBT_REPAYMENT') {
         linkPlan = await planDebtRepayment(prisma, {
@@ -709,7 +729,9 @@ router.post('/', authenticateToken, requireRoles(WRITE_ROLES), async (req: AuthR
           type,
           account,
           expenseType,
-          categoryName: finalCategory,
+          categoryName: agentPlan ? AGENT_PAYOUT_CATEGORY : finalCategory,
+          // Agent ulushi chek foydasidan allaqachon ayrilgan — to'lov P&L xarajati emas, majburiyatni yopadi
+          ...(agentPlan ? { expenseType: ExpenseCategoryType.INCOME_TRANSFER } : {}),
           ...incomeFields,
           currency: keepCurrency ? 'USD' : 'UZS',
           amountCurrency: keepCurrency ? amountCurrency : null,
@@ -726,6 +748,7 @@ router.post('/', authenticateToken, requireRoles(WRITE_ROLES), async (req: AuthR
           reviewReason,
         });
         if (linkCtx) await applyLinksInTx(tx, row, { ...linkCtx, plan: linkPlan, dueDate });
+        if (agentPlan) await applyAgentLinksInTx(tx, row.id, agentPlan.links);
         return row;
       });
       emitRealtime('dds:updated', { id: created.id });
@@ -773,7 +796,13 @@ router.post('/', authenticateToken, requireRoles(WRITE_ROLES), async (req: AuthR
     return res.status(201).json({
       ...serializeTx(created),
       // Kirim TZ: nimaga bog'landi (klient xabari uchun)
-      linked: { deals: linkPlan?.links.filter((l) => l.kind === 'DEAL').length || 0, paidToSales, advance: buyerPay || linkCtx?.typeCode === 'SALE' ? restAmount : 0, expected: linkPlan?.expected ?? null },
+      linked: {
+        deals: linkPlan?.links.filter((l) => l.kind === 'DEAL').length || 0,
+        paidToSales,
+        advance: buyerPay || linkCtx?.typeCode === 'SALE' ? restAmount : linkPlan?.advance || 0,
+        expected: linkPlan?.expected ?? null,
+        agentDeals: agentPlan?.links.length || 0,
+      },
       balances,
       // Faqat Trust to'lovida: Trust hisob-kitobining yangi holati { totalDebt, totalPaid, balance }
       trust: trustLedger ? trustLedger.overall : null,
@@ -993,6 +1022,53 @@ router.get('/link-options', authenticateToken, requireRoles(WRITE_ROLES), async 
     return res.json({ ...out, returnPct: cp.returnPct === null ? null : Number(cp.returnPct) });
   } catch (error: any) {
     return sendError(res, error, "Bog'lash variantlarini yuklashda xatolik");
+  }
+});
+
+// ── TZ 13.12.2026: kontragent avansi va agentga to'lov variantlari ──
+// GET /api/dds/advances?counterpartyId= — kontragentning cheklarga taqsimlanmagan avansi
+router.get('/advances', authenticateToken, requireRoles(WRITE_ROLES), async (req: AuthRequest, res: Response) => {
+  try {
+    const cpId = String(req.query.counterpartyId || '');
+    if (!cpId) return res.json({ rows: [], total: 0 });
+    return res.json(await counterpartyAdvances(cpId));
+  } catch (error: any) {
+    return sendError(res, error, 'Avansni yuklashda xatolik');
+  }
+});
+
+// POST /api/dds/advances/allocate { counterpartyId, dealIds } — "Avansni taqsimlash" (eng eski chekdan)
+router.post('/advances/allocate', authenticateToken, requireRoles(WRITE_ROLES), async (req: AuthRequest, res: Response) => {
+  try {
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const cp = await prisma.counterparty.findUnique({ where: { id: String(body.counterpartyId || '') } });
+    if (!cp) throw new LedgerError('Kontragent topilmadi', 404);
+    const dealIds = Array.isArray(body.dealIds) ? body.dealIds.map((x) => String(x)) : [];
+    const result = await prisma.$transaction((tx) => allocateAdvanceInTx(tx, cp, dealIds));
+    await prisma.auditLog
+      .create({ data: { userId: req.user!.id, entity: 'Counterparty', entityId: cp.id, action: 'ADVANCE_ALLOCATE', newValues: { dealIds, ...result } as any } })
+      .catch(() => undefined);
+    emitRealtime('dds:updated', {});
+    return res.json(result);
+  } catch (error: any) {
+    return sendError(res, error, 'Avansni taqsimlashda xatolik');
+  }
+});
+
+// GET /api/dds/agent-deals?agencyId=&agentId=&onlyReceived=1 — agentga to'lov formasi uchun: to'lanmagan agent ulushlari
+router.get('/agent-deals', authenticateToken, requireRoles(WRITE_ROLES), async (req: AuthRequest, res: Response) => {
+  try {
+    const agencyId = String(req.query.agencyId || '');
+    if (!agencyId) return res.json({ deals: [] });
+    const deals = await agencyDeals({
+      agencyId,
+      agentId: req.query.agentId ? String(req.query.agentId) : null,
+      onlyUnpaid: true,
+      onlyReceived: String(req.query.onlyReceived || '') === '1',
+    });
+    return res.json({ deals });
+  } catch (error: any) {
+    return sendError(res, error, 'Agent cheklarini yuklashda xatolik');
   }
 });
 

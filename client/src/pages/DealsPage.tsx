@@ -539,6 +539,7 @@ export const DealsPage: React.FC = () => {
           onReject={setRejectTarget}
           onExpense={setExpenseTarget}
           onDelete={openDelete}
+          onChanged={refreshAfterOwn}
         />
       )}
 

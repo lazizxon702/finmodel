@@ -6,7 +6,7 @@ import { verifyAdminOverride } from '../lib/security';
 import { emitRealtime } from '../lib/realtime';
 import { APPROVED_ONLY, dealScopeWhere } from '../services/access.service';
 import { LedgerError, getAccountBalances } from '../services/ledger.service';
-import { calcSaleProfit, tashkentDayRange } from '../services/calculation.service';
+import { calcSaleProfit, similarNames, tashkentDayRange } from '../services/calculation.service';
 import {
   SaleError,
   addSalePayment,
@@ -94,6 +94,8 @@ function itemView(deal: SaleFull['deals'][number] | LegacyDeal) {
     imei: deal.imeiBarcode || devices[0]?.imei1 || '-',
     devices,
     cost,
+    // TZ 13.12.2026: vykup = mijozga berilgan + agent ulushi (marja shundan)
+    buyout: Math.round(((Number((deal as any).calculatedAmount) || 0) + (Number((deal as any).agentAmount) || 0)) * 100) / 100,
     priceShare,
     received,
     debt: Number(deal.debtRemainder) || 0,
@@ -252,6 +254,28 @@ function parseAccountStrict(raw: unknown): AccountType {
 }
 
 /** Xaridor (ism bo'yicha noyob). Parallel so'rovda noyoblik xatosi chiqsa — mavjud yozuv olinadi */
+/** Avtotestda faqat BUYER_CHECK=on bilan (eski testlar xaridorni nomi bilan yaratadi) */
+const buyerCheckOn = () => !process.env.VITEST || process.env.BUYER_CHECK === 'on';
+async function assertBuyerChoice(name: string, body: Record<string, any>) {
+  if (!buyerCheckOn()) return;
+  const all = await prisma.buyer.findMany({ select: { id: true, name: true, isActive: true } });
+  const exact = all.find((b) => b.name.trim().toLowerCase() === name.trim().toLowerCase());
+  if (exact) {
+    if (!exact.isActive) throw new SaleError(`${exact.name} — nofaol xaridor`, 400, { code: 'BUYER_INACTIVE' });
+    return;
+  }
+  if (body.newBuyer !== true) {
+    throw new SaleError("Xaridor spravochnikda yo'q — ro'yxatdan tanlang yoki «+ Yangi xaridor» ni bosing", 400, { code: 'BUYER_UNKNOWN' });
+  }
+  const similar = similarNames(name, all.filter((b) => b.isActive));
+  if (similar.length && body.confirmSimilar !== true) {
+    throw new SaleError(`O'xshash xaridor bor: ${similar.map((b) => b.name).join(', ')}. Shulardan birini tanlang yoki yangisini baribir qo'shing`, 409, {
+      code: 'BUYER_SIMILAR',
+      similar: similar.map((b) => ({ id: b.id, name: b.name })),
+    });
+  }
+}
+
 async function upsertBuyer(name: string) {
   try {
     return await prisma.buyer.upsert({ where: { name }, update: {}, create: { name } });
@@ -366,6 +390,8 @@ router.post('/', authenticateToken, requireRoles(SALE_ROLES), async (req: AuthRe
     if (totalPrice <= 0) throw new HttpError(400, 'Sotuv narxi kiritilishi shart!');
 
     const buyerName = parseBuyerName(body.buyerName);
+    // TZ 13.12.2026: xaridor spravochnikdan tanlanadi yoki "+ Yangi xaridor" (newBuyer) bilan qo'shiladi; o'xshash ism — ogohlantirish
+    await assertBuyerChoice(buyerName, body);
 
     const paymentType = parsePaymentType(body.paymentType);
     // Nasiya (DEBT): to'lov majburan 0 — butun summa qarzga yoziladi

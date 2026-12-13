@@ -148,3 +148,68 @@ export function dealPermissions(role: Role | string | null | undefined, deal: De
     expense: canUseExpense(role) && status === 'APPROVED' && !deal.checkExpense,
   };
 }
+
+// --- Pul holati va marja (TZ «прибыль по чекам», 13.12.2026) ---
+
+export type MoneyStatus = 'WAIT' | 'PARTIAL' | 'RECEIVED' | 'CLOSED';
+
+/** Server `money` bloki: D (ulush), kelgan/qolgan, agent to'lovi, uch xil foyda */
+export interface DealMoney {
+  shareAmount: number;
+  received: number;
+  shareLeft: number;
+  agentPaid: number;
+  agentLeft: number;
+  expectedProfit: number;
+  grossProfit: number | null;
+  netProfit: number | null;
+  status: MoneyStatus;
+  difference: number;
+  scheme: string | null;
+  estimated: boolean;
+  check: boolean;
+}
+
+/** Server `margin` bloki: xarid (mijozga + agent), narx, marja */
+export interface DealMargin {
+  buyout: number;
+  price: number;
+  estimated: boolean;
+  sum: number;
+  pct: number;
+  level: 'RED' | 'YELLOW' | 'OK';
+}
+
+/** Bitimdagi pul holati (yashirilgan rollarda yoki eski javobda — null) */
+export function dealMoney(deal: Deal): DealMoney | null {
+  const m = (deal as any).money;
+  return m && typeof m === 'object' && m.status ? (m as DealMoney) : null;
+}
+
+export function dealMargin(deal: Deal): DealMargin | null {
+  const m = (deal as any).margin;
+  return m && typeof m === 'object' ? (m as DealMargin) : null;
+}
+
+export const MONEY_STATUS_TONE: Record<MoneyStatus, 'warning' | 'info' | 'success' | 'neutral'> = {
+  WAIT: 'warning',
+  PARTIAL: 'info',
+  RECEIVED: 'success',
+  CLOSED: 'neutral',
+};
+
+/** Marja darajasi: < 0% — qizil, < 5% — sariq */
+export function marginLevel(pct: number): 'RED' | 'YELLOW' | 'OK' {
+  return pct < 0 ? 'RED' : pct < 5 ? 'YELLOW' : 'OK';
+}
+
+export function marginTone(level: 'RED' | 'YELLOW' | 'OK'): 'danger' | 'warning' | 'success' {
+  return level === 'RED' ? 'danger' : level === 'YELLOW' ? 'warning' : 'success';
+}
+
+/** Marja hisobi (klientda): (narx − xarid) / narx × 100 */
+export function calcMargin(buyout: number, price: number): { sum: number; pct: number; level: 'RED' | 'YELLOW' | 'OK' } {
+  const sum = Math.round((price - buyout) * 100) / 100;
+  const pct = price > 0 ? Math.round((sum / price) * 10000) / 100 : 0;
+  return { sum, pct, level: marginLevel(pct) };
+}

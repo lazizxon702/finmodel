@@ -150,6 +150,8 @@ model Store {
   commissionRules CommissionRule[]
   ledgerEntries   StoreLedgerEntry[]
   providerPairs   StoreProviderPair[]
+  shareSchemes    ProviderScheme[]
+  agentRates      AgentRate[]
 }
 
 model Provider {
@@ -162,6 +164,8 @@ model Provider {
   commissionRules CommissionRule[]
   storePairs      StoreProviderPair[]
   reconciliations ReconciliationAct[]
+  shareSchemes    ProviderScheme[]
+  agentRates      AgentRate[]
 }
 
 model CommissionRule {
@@ -193,6 +197,7 @@ model Agency {
   deals  Deal[]
   users  User[]
   commissionRules CommissionRule[]
+  agentRates      AgentRate[]
 }
 
 model Agent {
@@ -211,6 +216,11 @@ model Buyer {
   name        String  @unique
   phone       String?
   isWholesale Boolean @default(true)
+  // TZ 13.12.2026: tur (PHONES | TECH | RETAIL), qarz limiti, to'lov muddati (kun), faol
+  type        String?
+  debtLimit   Decimal?
+  payDays     Int?
+  isActive    Boolean @default(true)
   deals       Deal[]
   sales       Sale[]
 }
@@ -325,6 +335,22 @@ model Deal {
   // (salePrice, receivedFromBuyer, debtRemainder, profit ...) sotuvdan ulush bo'yicha hisoblab yoziladi.
   saleId              String?
   sale                Sale?             @relation(fields: [saleId], references: [id], onDelete: SetNull)
+
+  // TZ «прибыль по чекам» (13.12.2026): chek ulushi D — provayder sxemasi bo'yicha bizga qaytadigan summa (chek tasdiqlanganda yoziladi;
+  // sxema o'zgarsa eski chek qayta hisoblanmaydi — shu maydonlar surati). PERCENT | MINUS | GOODS | DAFTAR
+  shareScheme         String?
+  shareValue          Decimal?
+  shareAmount         Decimal           @default(0)
+  shareEstimated      Boolean           @default(false)
+  shareCounterparty   String?
+  sharePayDays        Int?
+  // Daftar sxemasi: daftar ro'yxati summasidan shu chekka taqsimlangan qism (limitga mutanosib). Bo'sh — baho (= limit)
+  daftarShareAmount   Decimal?
+  // Moliyachi agent foizini chekda o'zgartirgan bo'lsa (ulush, 0.10 = 10%) — A = limit × shu foiz
+  agentPctOverride    Decimal?
+  // Pul holati: moliyachi "farq bilan yopish" bosgan vaqt va izohi (ulush to'liq kelmagan bo'lsa ham chek yopiladi)
+  moneyClosedAt       DateTime?
+  moneyCloseNote      String?
 
   @@index([saleId])
   @@index([approvalStatus])
@@ -1145,4 +1171,40 @@ model ExchangeRate {
   ymd       String   @id
   rate      Decimal
   updatedAt DateTime @updatedAt
+}
+
+// TZ «прибыль по чекам» (13.12.2026): do'kon/provayder juftligining sxemasi — limitdan bizga qancha qaytadi va kim to'laydi.
+// kind: PERCENT (D = L × value), MINUS (D = L × (1 − value)), GOODS (D = sotuv narxi; sotilmaguncha baho = L), DAFTAR (taqsimlangan daftar summasi).
+// Chek o'z sanasida amal qilayotgan qoidani oladi (validFrom ≤ chek sanasi, eng keyingisi).
+model ProviderScheme {
+  id           String    @id @default(uuid())
+  storeId      String?
+  store        Store?    @relation(fields: [storeId], references: [id])
+  providerId   String?
+  provider     Provider? @relation(fields: [providerId], references: [id])
+  kind         String
+  value        Decimal   @default(0)
+  counterparty String?
+  payDays      Int?
+  validFrom    DateTime?
+  isActive     Boolean   @default(true)
+  note         String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+}
+
+// TZ 13.12.2026: agentlikning provayder bo'yicha kelishilgan agent foizi (A = L × pct; pct ulush, 0.10 = 10%). Masalan Asadbek/Nazirbek dekabr: Trust 10%, Uzum 7%
+model AgentRate {
+  id         String    @id @default(uuid())
+  agencyId   String
+  agency     Agency    @relation(fields: [agencyId], references: [id])
+  providerId String?
+  provider   Provider? @relation(fields: [providerId], references: [id])
+  storeId    String?
+  store      Store?    @relation(fields: [storeId], references: [id])
+  pct        Decimal
+  validFrom  DateTime?
+  validTo    DateTime?
+  isActive   Boolean   @default(true)
+  createdAt  DateTime  @default(now())
 }

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import axios from 'axios';
-import { ArrowLeft, Download, FileBarChart } from 'lucide-react';
+import { ArrowLeft, ChevronDown, ChevronRight, Download, FileBarChart } from 'lucide-react';
 import { useTranslation } from '../context/LanguageContext';
 import {
   Badge,
@@ -26,7 +26,7 @@ import {
 } from '../components/ui';
 import { formatDate, formatMoney, formatNumber } from '../utils/format';
 
-type TabKey = 'type' | 'counterparty' | 'cheques' | 'unlinked' | 'providers';
+type TabKey = 'type' | 'counterparty' | 'cheques' | 'unlinked' | 'providers' | 'dealProfit' | 'expectedIn' | 'expectedOut';
 type T = (key: string, vars?: Record<string, string | number>) => string;
 type Params = Record<string, string | undefined>;
 
@@ -36,6 +36,9 @@ const PATHS: Record<TabKey, string> = {
   cheques: 'cheque-profit',
   unlinked: 'unlinked',
   providers: 'providers',
+  dealProfit: 'deal-profit',
+  expectedIn: 'expected-incomes',
+  expectedOut: 'expected-expenses',
 };
 const ACCOUNTS = ['CASH', 'BANK_CARD', 'SETTLEMENT_ACCOUNT'];
 const STATUSES = ['all', 'review', 'confirmed'];
@@ -702,6 +705,515 @@ const ProvidersTab: React.FC<{ period: Params; t: T }> = ({ period, t }) => {
   );
 };
 
+// ─────────────────────────── 6–8) TZ «прибыль по чекам» (13.12.2026) ───────────────────────────
+
+type MoneyStatus = 'WAIT' | 'PARTIAL' | 'RECEIVED' | 'CLOSED';
+interface Margin { count?: number; buyout: number; price: number; sum?: number; pct: number | null; level?: 'RED' | 'YELLOW' | 'OK' }
+interface ProfitDealRow {
+  id: string; dealNumber: number; date: string; storeName: string; providerName: string; agencyName: string; agentName: string; counterparty: string;
+  scheme: 'PERCENT' | 'MINUS' | 'GOODS' | 'DAFTAR' | null; L: number; K: number; A: number; shareAmount: number; estimated: boolean;
+  received: number; agentPaid: number; shareLeft: number; agentLeft: number; expectedProfit: number; grossProfit: number | null; netProfit: number | null;
+  status: MoneyStatus; check: boolean; margin: Margin; daysWaiting?: number; overdue?: boolean;
+}
+interface ProfitSums { count: number; L: number; K: number; A: number; D: number; received: number; agentPaid: number; expected: number; gross: number; net: number; pctOfL: number; margin: Margin }
+interface DealProfitData {
+  total: ProfitSums;
+  providers: (ProfitSums & { provider: string; stores: (ProfitSums & { store: string; deals: ProfitDealRow[] })[] })[];
+  buyers: { buyer: string; count: number; price: number; buyout: number; pct: number | null }[];
+}
+interface ExpectedInData {
+  total: { count: number; expected: number; received: number; left: number; overdue: number; advance: number };
+  counterparties: { counterparty: string; count: number; expected: number; received: number; left: number; overdue: number; maxDays: number; advance: number; deals: ProfitDealRow[] }[];
+}
+interface ExpSums { count: number; accrued: number; paid: number; left: number; leftShareReceived: number }
+interface ExpectedOutData {
+  total: ExpSums;
+  agencies: (ExpSums & { agency: string; agents: (ExpSums & { agent: string; deals: ProfitDealRow[] })[] })[];
+  check: number[];
+}
+
+const STATUS_TONE: Record<MoneyStatus, 'warning' | 'info' | 'success' | 'neutral'> = { WAIT: 'warning', PARTIAL: 'info', RECEIVED: 'success', CLOSED: 'neutral' };
+
+/** Marja foizi: manfiy — qizil, 5% dan kam — sariq */
+const marginTone = (pct: number | null | undefined) => (pct === null || pct === undefined ? undefined : pct < 0 ? 'text-danger' : pct < 5 ? 'text-warning' : 'text-success');
+const pctText = (pct: number | null | undefined) => (pct === null || pct === undefined ? '—' : `${pct}%`);
+
+/** Ochiladigan qatorlar uchun kalitlar to'plami */
+function useExpanded() {
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  const toggle = (k: string) =>
+    setOpen((prev) => {
+      const next = new Set(prev);
+      if (next.has(k)) next.delete(k);
+      else next.add(k);
+      return next;
+    });
+  return { has: (k: string) => open.has(k), toggle };
+}
+
+const Caret: React.FC<{ open: boolean }> = ({ open }) =>
+  open ? <ChevronDown className="mr-1 inline h-3.5 w-3.5" /> : <ChevronRight className="mr-1 inline h-3.5 w-3.5" />;
+
+const DealLabel: React.FC<{ d: ProfitDealRow; t: T; extra?: string }> = ({ d, t, extra }) => (
+  <span className="whitespace-nowrap">
+    #{d.dealNumber} <span className="text-fg-muted">· {formatDate(d.date)}</span>
+    {extra ? <span className="text-fg-muted"> · {extra}</span> : null}
+    {d.scheme && <span className="ml-1 text-fg-muted">· {t(`incomeReports.scheme_${d.scheme}`)}</span>}
+    <Badge size="sm" tone={STATUS_TONE[d.status]} className="ml-1">
+      {t(`incomeReports.mstatus_${d.status}`)}
+    </Badge>
+  </span>
+);
+
+const AllToggle: React.FC<{ value: boolean; onChange: (v: boolean) => void; t: T }> = ({ value, onChange, t }) => (
+  <label className="flex items-center gap-2 text-xs text-fg-secondary">
+    <input type="checkbox" checked={value} onChange={(e) => onChange(e.target.checked)} />
+    {t('incomeReports.show_closed')}
+  </label>
+);
+
+/** 6) Cheklar foydasi (sxema): provayder → do'kon → chek */
+const DealProfitTab: React.FC<{ period: Params; t: T }> = ({ period, t }) => {
+  const { data, loading, error } = useReport<DealProfitData>(PATHS.dealProfit, period, t);
+  const ex = useExpanded();
+  const sumCells = (s: ProfitSums, bold?: boolean) => (
+    <>
+      <Td align="right" numeric className={cn(bold && 'font-semibold')}>
+        {formatNumber(s.count)}
+      </Td>
+      <Money value={s.L} bold={bold} />
+      <Money value={s.K} bold={bold} />
+      <Money value={s.A} bold={bold} />
+      <Money value={s.D} bold={bold} />
+      <Money value={s.received} bold={bold} className="text-success" />
+      <Money value={s.expected} bold={bold} />
+      <Money value={s.gross} bold={bold} />
+      <Money value={s.net} bold={bold} />
+      <Td align="right" numeric className={cn(bold && 'font-semibold')}>
+        {s.pctOfL}%
+      </Td>
+      <Td align="right" numeric className={cn(bold && 'font-semibold', marginTone(s.margin.pct))}>
+        {pctText(s.margin.pct)}
+      </Td>
+    </>
+  );
+  return (
+    <>
+      <ErrorLine text={error} />
+      {loading && !data ? (
+        <LoadingBlock />
+      ) : data ? (
+        <>
+          <Card className="mb-4">
+            <dl className="grid grid-cols-2 gap-x-8 gap-y-3 lg:grid-cols-4">
+              <Figure label={t('incomeReports.dp_L')} value={formatMoney(data.total.L)} hint={t('incomeReports.cheques', { count: formatNumber(data.total.count) })} />
+              <Figure label={t('incomeReports.dp_D')} value={formatMoney(data.total.D)} hint={t('incomeReports.dp_received_hint', { amount: formatMoney(data.total.received) })} />
+              <Figure label={t('incomeReports.dp_expected')} value={formatMoney(data.total.expected)} hint={t('incomeReports.dp_pct_hint', { pct: data.total.pctOfL })} />
+              <Figure
+                label={t('incomeReports.dp_net')}
+                value={formatMoney(data.total.net)}
+                tone="text-success"
+                hint={t('incomeReports.dp_gross_hint', { amount: formatMoney(data.total.gross) })}
+              />
+              <Figure label={t('incomeReports.dp_K')} value={formatMoney(data.total.K)} />
+              <Figure label={t('incomeReports.dp_A')} value={formatMoney(data.total.A)} hint={t('incomeReports.dp_agent_paid_hint', { amount: formatMoney(data.total.agentPaid) })} />
+              <Figure
+                label={t('incomeReports.dp_margin')}
+                value={pctText(data.total.margin.pct)}
+                tone={marginTone(data.total.margin.pct)}
+                hint={t('incomeReports.dp_margin_hint', { count: formatNumber(data.total.margin.count || 0) })}
+              />
+            </dl>
+          </Card>
+          <Card padding="none">
+            <CardHeader
+              bordered
+              title={t('incomeReports.tab_dealProfit')}
+              description={t('incomeReports.dp_note')}
+              actions={<ExcelButton path={PATHS.dealProfit} params={period} t={t} />}
+            />
+            <TableContainer bare maxHeightClass="max-h-[65vh]">
+              <Table>
+                <Thead>
+                  <Tr>
+                    <Th>{t('incomeReports.dp_col_name')}</Th>
+                    <Th align="right">{t('incomeReports.col_cheques')}</Th>
+                    <Th align="right">L</Th>
+                    <Th align="right">K</Th>
+                    <Th align="right">A</Th>
+                    <Th align="right">D</Th>
+                    <Th align="right">{t('incomeReports.ch_received')}</Th>
+                    <Th align="right">{t('incomeReports.dp_expected')}</Th>
+                    <Th align="right">{t('incomeReports.dp_gross')}</Th>
+                    <Th align="right">{t('incomeReports.dp_net')}</Th>
+                    <Th align="right">{t('incomeReports.dp_pct')}</Th>
+                    <Th align="right">{t('incomeReports.dp_margin')}</Th>
+                  </Tr>
+                </Thead>
+                <Tbody>
+                  {data.providers.length === 0 && <TableEmpty colSpan={12} title={t('incomeReports.empty')} />}
+                  {data.providers.map((p) => {
+                    const pk = `p:${p.provider}`;
+                    return (
+                      <React.Fragment key={pk}>
+                        <Tr clickable onClick={() => ex.toggle(pk)}>
+                          <Td className="font-semibold">
+                            <Caret open={ex.has(pk)} />
+                            {p.provider || '—'}
+                          </Td>
+                          {sumCells(p, true)}
+                        </Tr>
+                        {ex.has(pk) &&
+                          p.stores.map((s) => {
+                            const sk = `${pk}|${s.store}`;
+                            return (
+                              <React.Fragment key={sk}>
+                                <Tr clickable onClick={() => ex.toggle(sk)}>
+                                  <Td className="pl-8 font-medium">
+                                    <Caret open={ex.has(sk)} />
+                                    {s.store || '—'}
+                                  </Td>
+                                  {sumCells(s)}
+                                </Tr>
+                                {ex.has(sk) &&
+                                  s.deals.map((d) => (
+                                    <Tr key={d.id} className="text-xs">
+                                      <Td className="pl-14">
+                                        <DealLabel d={d} t={t} />
+                                      </Td>
+                                      <Td />
+                                      <Money value={d.L} />
+                                      <Money value={d.K} />
+                                      <Money value={d.A} />
+                                      <Td align="right" numeric>
+                                        {formatMoney(d.shareAmount)}
+                                        {d.estimated && (
+                                          <Badge size="sm" tone="warning" className="ml-1">
+                                            {t('incomeReports.dp_estimated')}
+                                          </Badge>
+                                        )}
+                                      </Td>
+                                      <Money value={d.received} className="text-success" />
+                                      <Money value={d.expectedProfit} />
+                                      <Money value={d.grossProfit} />
+                                      <Money value={d.netProfit} />
+                                      <Td />
+                                      <Td align="right" numeric className={marginTone(d.margin.pct)} title={t('incomeReports.dp_margin_title', { price: formatMoney(d.margin.price), buyout: formatMoney(d.margin.buyout) })}>
+                                        {pctText(d.margin.pct)}
+                                      </Td>
+                                    </Tr>
+                                  ))}
+                              </React.Fragment>
+                            );
+                          })}
+                      </React.Fragment>
+                    );
+                  })}
+                  {data.providers.length > 0 && (
+                    <Tr>
+                      <Td className="font-semibold">{t('common.total')}</Td>
+                      {sumCells(data.total, true)}
+                    </Tr>
+                  )}
+                </Tbody>
+              </Table>
+            </TableContainer>
+          </Card>
+          <Card padding="none" className="mt-4">
+            <CardHeader bordered title={t('incomeReports.dp_buyers')} description={t('incomeReports.dp_buyers_note')} />
+            <TableContainer bare maxHeightClass="max-h-[45vh]">
+              <Table>
+                <Thead>
+                  <Tr>
+                    <Th>{t('incomeReports.dp_buyer')}</Th>
+                    <Th align="right">{t('incomeReports.col_cheques')}</Th>
+                    <Th align="right">{t('incomeReports.dp_price')}</Th>
+                    <Th align="right">{t('incomeReports.dp_buyout')}</Th>
+                    <Th align="right">{t('incomeReports.dp_margin')}</Th>
+                  </Tr>
+                </Thead>
+                <Tbody>
+                  {data.buyers.length === 0 && <TableEmpty colSpan={5} title={t('incomeReports.empty')} />}
+                  {data.buyers.map((b) => (
+                    <Tr key={b.buyer}>
+                      <Td className="font-medium">{b.buyer}</Td>
+                      <Td align="right" numeric>
+                        {formatNumber(b.count)}
+                      </Td>
+                      <Money value={b.price} />
+                      <Money value={b.buyout} />
+                      <Td align="right" numeric className={cn('font-semibold', marginTone(b.pct))}>
+                        {pctText(b.pct)}
+                      </Td>
+                    </Tr>
+                  ))}
+                </Tbody>
+              </Table>
+            </TableContainer>
+          </Card>
+        </>
+      ) : null}
+    </>
+  );
+};
+
+/** 7) Kutilgan kirimlar: kontragent → chek */
+const ExpectedIncomesTab: React.FC<{ period: Params; t: T }> = ({ period, t }) => {
+  const [all, setAll] = useState(false);
+  const params: Params = { ...period, all: all ? '1' : undefined };
+  const { data, loading, error } = useReport<ExpectedInData>(PATHS.expectedIn, params, t);
+  const ex = useExpanded();
+  return (
+    <>
+      <ErrorLine text={error} />
+      {loading && !data ? (
+        <LoadingBlock />
+      ) : data ? (
+        <>
+          <Card className="mb-4">
+            <dl className="grid grid-cols-2 gap-x-8 gap-y-3 lg:grid-cols-3">
+              <Figure label={t('incomeReports.ei_expected')} value={formatMoney(data.total.expected)} hint={t('incomeReports.cheques', { count: formatNumber(data.total.count) })} />
+              <Figure label={t('incomeReports.ch_received')} value={formatMoney(data.total.received)} tone="text-success" />
+              <Figure label={t('incomeReports.ei_left')} value={formatMoney(data.total.left)} tone={data.total.left > 0 ? 'text-warning' : undefined} />
+              <Figure label={t('incomeReports.ei_overdue')} value={formatMoney(data.total.overdue)} tone={data.total.overdue > 0 ? 'text-danger' : undefined} />
+              <Figure label={t('incomeReports.ei_advance')} value={formatMoney(data.total.advance)} hint={t('incomeReports.ei_advance_hint')} />
+            </dl>
+          </Card>
+          <Card padding="none">
+            <CardHeader
+              bordered
+              title={t('incomeReports.tab_expectedIn')}
+              description={t('incomeReports.ei_note')}
+              actions={
+                <div className="flex flex-wrap items-center gap-3">
+                  <AllToggle value={all} onChange={setAll} t={t} />
+                  <ExcelButton path={PATHS.expectedIn} params={params} t={t} />
+                </div>
+              }
+            />
+            <TableContainer bare maxHeightClass="max-h-[65vh]">
+              <Table>
+                <Thead>
+                  <Tr>
+                    <Th>{t('incomeReports.col_counterparty')}</Th>
+                    <Th align="right">{t('incomeReports.col_cheques')}</Th>
+                    <Th align="right">{t('incomeReports.ei_expected')}</Th>
+                    <Th align="right">{t('incomeReports.ch_received')}</Th>
+                    <Th align="right">{t('incomeReports.ei_left')}</Th>
+                    <Th align="right">{t('incomeReports.ei_overdue')}</Th>
+                    <Th align="right">{t('incomeReports.ei_days')}</Th>
+                    <Th align="right">{t('incomeReports.ei_advance')}</Th>
+                  </Tr>
+                </Thead>
+                <Tbody>
+                  {data.counterparties.length === 0 && <TableEmpty colSpan={8} title={t('incomeReports.empty')} />}
+                  {data.counterparties.map((c) => {
+                    const k = c.counterparty;
+                    return (
+                      <React.Fragment key={k}>
+                        <Tr clickable onClick={() => ex.toggle(k)}>
+                          <Td className="font-semibold">
+                            <Caret open={ex.has(k)} />
+                            {c.counterparty}
+                          </Td>
+                          <Td align="right" numeric>
+                            {formatNumber(c.count)}
+                          </Td>
+                          <Money value={c.expected} />
+                          <Money value={c.received} className="text-success" />
+                          <Money value={c.left} bold />
+                          <Money value={c.overdue} className={c.overdue > 0 ? 'font-semibold text-danger' : undefined} />
+                          <Td align="right" numeric>
+                            {formatNumber(c.maxDays)}
+                          </Td>
+                          <Money value={c.advance} />
+                        </Tr>
+                        {ex.has(k) &&
+                          c.deals.map((d) => (
+                            <Tr key={d.id} className={cn('text-xs', d.overdue && 'bg-danger-soft/40')}>
+                              <Td className="pl-8">
+                                <DealLabel d={d} t={t} extra={[d.storeName, d.providerName].filter(Boolean).join(' / ')} />
+                              </Td>
+                              <Td />
+                              <Money value={d.shareAmount} />
+                              <Money value={d.received} className="text-success" />
+                              <Money value={d.shareLeft} />
+                              <Td align="right">
+                                {d.overdue ? (
+                                  <Badge size="sm" tone="danger">
+                                    {t('incomeReports.ei_overdue_badge')}
+                                  </Badge>
+                                ) : (
+                                  '—'
+                                )}
+                              </Td>
+                              <Td align="right" numeric className={d.overdue ? 'font-semibold text-danger' : undefined}>
+                                {formatNumber(d.daysWaiting ?? 0)}
+                              </Td>
+                              <Td />
+                            </Tr>
+                          ))}
+                      </React.Fragment>
+                    );
+                  })}
+                  {data.counterparties.length > 0 && (
+                    <Tr>
+                      <Td className="font-semibold">{t('common.total')}</Td>
+                      <Td align="right" numeric className="font-semibold">
+                        {formatNumber(data.total.count)}
+                      </Td>
+                      <Money value={data.total.expected} bold />
+                      <Money value={data.total.received} bold />
+                      <Money value={data.total.left} bold />
+                      <Money value={data.total.overdue} bold />
+                      <Td />
+                      <Money value={data.total.advance} bold />
+                    </Tr>
+                  )}
+                </Tbody>
+              </Table>
+            </TableContainer>
+          </Card>
+        </>
+      ) : null}
+    </>
+  );
+};
+
+/** 8) Kutilgan chiqimlar: agentlik → agent → chek (agent ulushi qarzimiz) */
+const ExpectedExpensesTab: React.FC<{ period: Params; t: T }> = ({ period, t }) => {
+  const [all, setAll] = useState(false);
+  const params: Params = { ...period, all: all ? '1' : undefined };
+  const { data, loading, error } = useReport<ExpectedOutData>(PATHS.expectedOut, params, t);
+  const ex = useExpanded();
+  const sums = (s: ExpSums, bold?: boolean) => (
+    <>
+      <Td align="right" numeric className={cn(bold && 'font-semibold')}>
+        {formatNumber(s.count)}
+      </Td>
+      <Money value={s.accrued} bold={bold} />
+      <Money value={s.paid} bold={bold} className="text-success" />
+      <Money value={s.left} bold={bold} className={s.left > 0 ? 'text-warning' : undefined} />
+      <Money value={s.leftShareReceived} bold={bold} className={s.leftShareReceived > 0 ? 'text-danger' : undefined} />
+    </>
+  );
+  return (
+    <>
+      <ErrorLine text={error} />
+      {loading && !data ? (
+        <LoadingBlock />
+      ) : data ? (
+        <>
+          <Card className="mb-4">
+            <dl className="grid grid-cols-2 gap-x-8 gap-y-3 lg:grid-cols-4">
+              <Figure label={t('incomeReports.ee_accrued')} value={formatMoney(data.total.accrued)} hint={t('incomeReports.cheques', { count: formatNumber(data.total.count) })} />
+              <Figure label={t('incomeReports.ee_paid')} value={formatMoney(data.total.paid)} tone="text-success" />
+              <Figure label={t('incomeReports.ee_left')} value={formatMoney(data.total.left)} tone={data.total.left > 0 ? 'text-warning' : undefined} />
+              <Figure label={t('incomeReports.ee_left_received')} value={formatMoney(data.total.leftShareReceived)} tone={data.total.leftShareReceived > 0 ? 'text-danger' : undefined} hint={t('incomeReports.ee_left_received_hint')} />
+            </dl>
+            {data.check.length > 0 && (
+              <p className="mt-3 rounded-control bg-warning-soft px-3 py-2 text-xs text-warning">
+                {t('incomeReports.ee_check', { list: data.check.map((n) => `#${n}`).join(', ') })}
+              </p>
+            )}
+          </Card>
+          <Card padding="none">
+            <CardHeader
+              bordered
+              title={t('incomeReports.tab_expectedOut')}
+              description={t('incomeReports.ee_note')}
+              actions={
+                <div className="flex flex-wrap items-center gap-3">
+                  <AllToggle value={all} onChange={setAll} t={t} />
+                  <ExcelButton path={PATHS.expectedOut} params={params} t={t} />
+                </div>
+              }
+            />
+            <TableContainer bare maxHeightClass="max-h-[65vh]">
+              <Table>
+                <Thead>
+                  <Tr>
+                    <Th>{t('incomeReports.ee_col_name')}</Th>
+                    <Th align="right">{t('incomeReports.col_cheques')}</Th>
+                    <Th align="right">{t('incomeReports.ee_accrued')}</Th>
+                    <Th align="right">{t('incomeReports.ee_paid')}</Th>
+                    <Th align="right">{t('incomeReports.ee_left')}</Th>
+                    <Th align="right">{t('incomeReports.ee_left_received')}</Th>
+                  </Tr>
+                </Thead>
+                <Tbody>
+                  {data.agencies.length === 0 && <TableEmpty colSpan={6} title={t('incomeReports.empty')} />}
+                  {data.agencies.map((a) => {
+                    const ak = `a:${a.agency}`;
+                    return (
+                      <React.Fragment key={ak}>
+                        <Tr clickable onClick={() => ex.toggle(ak)}>
+                          <Td className="font-semibold">
+                            <Caret open={ex.has(ak)} />
+                            {a.agency}
+                          </Td>
+                          {sums(a, true)}
+                        </Tr>
+                        {ex.has(ak) &&
+                          a.agents.map((g) => {
+                            const gk = `${ak}|${g.agent}`;
+                            return (
+                              <React.Fragment key={gk}>
+                                <Tr clickable onClick={() => ex.toggle(gk)}>
+                                  <Td className="pl-8 font-medium">
+                                    <Caret open={ex.has(gk)} />
+                                    {g.agent}
+                                  </Td>
+                                  {sums(g)}
+                                </Tr>
+                                {ex.has(gk) &&
+                                  g.deals.map((d) => (
+                                    <Tr key={d.id} className="text-xs">
+                                      <Td className="pl-14">
+                                        <DealLabel d={d} t={t} extra={[d.storeName, d.providerName].filter(Boolean).join(' / ')} />
+                                        {d.check && (
+                                          <Badge size="sm" tone="warning" className="ml-1">
+                                            {t('incomeReports.ee_check_badge')}
+                                          </Badge>
+                                        )}
+                                      </Td>
+                                      <Td />
+                                      <Money value={d.A} />
+                                      <Money value={d.agentPaid} className="text-success" />
+                                      <Money value={d.agentLeft} />
+                                      <Td align="right">
+                                        {d.status === 'RECEIVED' || d.status === 'CLOSED' ? (
+                                          <Badge size="sm" tone="success">
+                                            {t('incomeReports.ee_share_in')}
+                                          </Badge>
+                                        ) : (
+                                          '—'
+                                        )}
+                                      </Td>
+                                    </Tr>
+                                  ))}
+                              </React.Fragment>
+                            );
+                          })}
+                      </React.Fragment>
+                    );
+                  })}
+                  {data.agencies.length > 0 && (
+                    <Tr>
+                      <Td className="font-semibold">{t('common.total')}</Td>
+                      {sums(data.total, true)}
+                    </Tr>
+                  )}
+                </Tbody>
+              </Table>
+            </TableContainer>
+          </Card>
+        </>
+      ) : null}
+    </>
+  );
+};
+
 /**
  * Kirim hisobotlari (Kirim TZ, 11.12.2026): tur bo'yicha, kontragent bo'yicha, cheklar foydasi, bog'lanmagan pullar, provayderlar.
  * Hammasi faqat o'qiydi; storno va ichki o'tkazmalar yig'indiga kirmaydi. Har bir yorliqda Excel tugmasi.
@@ -724,6 +1236,9 @@ export const IncomeReportsPage: React.FC = () => {
       {tab === 'cheques' && <ChequeProfitTab period={period} t={t} />}
       {tab === 'unlinked' && <UnlinkedTab period={period} t={t} />}
       {tab === 'providers' && <ProvidersTab period={period} t={t} />}
+      {tab === 'dealProfit' && <DealProfitTab period={period} t={t} />}
+      {tab === 'expectedIn' && <ExpectedIncomesTab period={period} t={t} />}
+      {tab === 'expectedOut' && <ExpectedExpensesTab period={period} t={t} />}
     </div>
   );
 };

@@ -199,16 +199,12 @@ export const FinancesSummaryPage: React.FC = () => {
             <Card className="xl:col-span-2">
               <CardHeader title={t('financesPage.pnl_title')} description={period} />
               <div className="space-y-1">
-                <LineRow label={t('financesPage.pnl_trade_margin')} value={pnl?.tradeMargin} hint={t('financesPage.pnl_trade_margin_hint')} />
+                {/* TZ 13.12.2026: chek foydasi = D − K − A; "Hamkor bonusi 5%" va "Trust 16%" qatorlari olib tashlandi */}
+                <LineRow label={t('financesPage.pnl_gross_deals')} value={pnl?.dealsGrossBeforeAgent} hint={t('financesPage.pnl_gross_deals_hint')} />
                 <LineRow
-                  label={t('financesPage.pnl_partner_bonus')}
-                  value={pnl?.partnerBonus}
-                  hint={t('financesPage.pnl_partner_bonus_hint')}
-                />
-                <LineRow
-                  label={t('financesPage.pnl_trust_income', { rate: trustRate })}
-                  value={pnl?.trustIncome}
-                  hint={t('financesPage.pnl_trust_income_hint', { rate: trustRate })}
+                  label={t('financesPage.pnl_agent_shares')}
+                  value={pnl?.agentShares !== undefined ? -Number(pnl.agentShares) : undefined}
+                  hint={t('financesPage.pnl_agent_shares_hint')}
                 />
                 {adjustment !== 0 && (
                   <LineRow
@@ -224,6 +220,15 @@ export const FinancesSummaryPage: React.FC = () => {
                   value={pnl?.dealsProfit}
                   valueClass={profitClass(pnl?.dealsProfit)}
                 />
+
+                <p className="px-0 pb-1 pt-4 text-xs font-medium text-fg-muted">{t('financesPage.pnl_cash_heading')}</p>
+                <LineRow
+                  label={t('financesPage.pnl_share_received')}
+                  value={pnl?.shareReceived}
+                  hint={t('financesPage.pnl_share_received_hint', { total: formatMoney(pnl?.shareTotal) })}
+                />
+                <LineRow label={t('financesPage.pnl_cash_gross')} value={pnl?.receivedGross} hint={t('financesPage.pnl_cash_gross_hint')} valueClass={profitClass(pnl?.receivedGross)} />
+                <LineRow label={t('financesPage.pnl_cash_net')} value={pnl?.receivedNet} hint={t('financesPage.pnl_cash_net_hint')} valueClass={profitClass(pnl?.receivedNet)} />
 
                 <p className="px-0 pb-1 pt-4 text-xs font-medium text-fg-muted">{t('financesPage.pnl_opex_heading')}</p>
                 {opexBreakdown.length === 0 && <p className="border-b border-line py-2 pl-4 text-sm text-fg-muted">{t('financesPage.pnl_opex_empty')}</p>}

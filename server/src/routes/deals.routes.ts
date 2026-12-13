@@ -1,3 +1,4 @@
+import { lockedSchemeOf, moneyViewsFor, shareFieldsOf } from '../services/profitRules.service';
 import { Router, Response } from 'express';
 import { AccountType, ApprovalStatus, DdsSource, DealStatus, PaymentStatus, Prisma, Role } from '@prisma/client';
 import { prisma } from '../lib/prisma';
@@ -487,6 +488,7 @@ export function dealItemsView(deal: any) {
 const HIDDEN_FINANCE_FIELDS = [
   'profit', 'marginPct', 'agentAmount', 'agentPct', 'totalPurchaseCost', 'trustDebtAmount',
   'qodirDebt', 'qodirBalance', 'greenBazarBalance', 'trustBalance', 'totalExtraBalance', 'extraDaftar', 'devicePurchaseAmount',
+  'shareAmount', 'shareValue', 'agentPctOverride',
 ] as const;
 const HIDDEN_TOTALS_FIELDS = [
   'totalAgentAmount', 'totalPurchaseCost', 'totalProfit', 'totalDaftar', 'totalQodirDebt', 'totalQodirBalance',
@@ -921,10 +923,12 @@ router.get('/', authenticateToken, async (req: AuthRequest, res: Response) => {
 
     // Ulush qoidasi bor jamoa operatori: har bir chekda agent summasi o'rniga o'z ulushi (tasdiqlanmagan chek — 0)
     const { rule: operatorShareRule, shares } = await operatorSharesForUser(req.user!);
+    // TZ 13.12.2026: ulush, kelgan pul, agentga to'langan, uchta foyda, marja
+    const views = hidesDealFinance(req.user!.role) ? new Map() : await moneyViewsFor(deals as any);
 
     return res.json({
       deals: deals.map((d) => {
-        const dto = maskDealForRole(serializeDeal(d), req.user!.role);
+        const dto = maskDealForRole({ ...serializeDeal(d), ...(views.get(d.id) || {}) }, req.user!.role);
         return operatorShareRule ? { ...dto, operatorShare: Math.round(shares.get(d.id) || 0) } : dto;
       }),
       operatorShareRule,
@@ -1579,6 +1583,34 @@ router.get('/:id/history', authenticateToken, async (req: AuthRequest, res: Resp
   }
 });
 
+// POST /api/deals/:id/money-close { note } — moliyachi: ulush to'liq kelmagan bo'lsa ham chekni "farq bilan yopish" (TZ 13.12.2026).
+// DELETE /api/deals/:id/money-close — qayta ochish (qoldiqni kutish)
+router.post('/:id/money-close', authenticateToken, requireRoles([Role.ADMIN, Role.CFO]), async (req: AuthRequest, res: Response) => {
+  try {
+    const note = typeof req.body?.note === 'string' ? req.body.note.trim() : '';
+    if (note.length < 3) return res.status(400).json({ error: 'Izoh yozing (nega farq bilan yopilmoqda)' });
+    const deal = await prisma.deal.findUnique({ where: { id: req.params.id } });
+    if (!deal) return res.status(404).json({ error: 'Bitim topilmadi' });
+    if (deal.approvalStatus !== 'APPROVED') return res.status(400).json({ error: 'Faqat tasdiqlangan chek yopiladi' });
+    const updated = await prisma.deal.update({ where: { id: deal.id }, data: { moneyClosedAt: new Date(), moneyCloseNote: note } });
+    await writeAudit(req.user!.id, deal.id, 'MONEY_CLOSE', { moneyClosedAt: null }, { moneyClosedAt: updated.moneyClosedAt, note });
+    const views = await moneyViewsFor([updated as any]);
+    return res.json({ ...views.get(deal.id), moneyClosedAt: updated.moneyClosedAt, moneyCloseNote: note });
+  } catch (error: any) {
+    return sendError(res, error, 'Chekni yopishda xatolik');
+  }
+});
+router.delete('/:id/money-close', authenticateToken, requireRoles([Role.ADMIN, Role.CFO]), async (req: AuthRequest, res: Response) => {
+  try {
+    const updated = await prisma.deal.update({ where: { id: req.params.id }, data: { moneyClosedAt: null, moneyCloseNote: null } });
+    await writeAudit(req.user!.id, updated.id, 'MONEY_REOPEN', {}, { moneyClosedAt: null });
+    const views = await moneyViewsFor([updated as any]);
+    return res.json({ ...views.get(updated.id), moneyClosedAt: null });
+  } catch (error: any) {
+    return sendError(res, error, 'Chekni qayta ochishda xatolik');
+  }
+});
+
 router.get('/:id', authenticateToken, async (req: AuthRequest, res: Response) => {
   try {
     const deal = await prisma.deal.findFirst({
@@ -1586,7 +1618,8 @@ router.get('/:id', authenticateToken, async (req: AuthRequest, res: Response) =>
       include: { ...DEAL_INCLUDE, botDeal: true },
     });
     if (!deal) return res.status(404).json({ error: 'Bitim topilmadi' });
-    return res.json(maskDealForRole(serializeDeal(deal), req.user!.role));
+    const views = hidesDealFinance(req.user!.role) ? new Map() : await moneyViewsFor([deal as any]);
+    return res.json(maskDealForRole({ ...serializeDeal(deal), ...(views.get(deal.id) || {}) }, req.user!.role));
   } catch (error: any) {
     return sendError(res, error, 'Bitimni olishda xatolik');
   }
@@ -1615,6 +1648,10 @@ router.post('/', authenticateToken, denyViewer, async (req: AuthRequest, res: Re
     ]);
     if (!store || !provider) {
       return res.status(400).json({ error: "Do'kon yoki provayder tanlanmagan" });
+    }
+    // TZ 13.12.2026: faol bo'lmagan (yashirilgan) do'kon/provayderga yangi chek yozilmaydi (Qodir aka, Green Bazar — ishlanmaydi)
+    if (!store.isActive || !provider.isActive) {
+      return res.status(400).json({ error: `${!store.isActive ? store.name : provider.name} bilan endi ishlanmaydi — yangi chek yozilmaydi`, code: 'INACTIVE_PARTNER' });
     }
 
     const approvalStatus = initialApprovalStatus(user.role);
@@ -1844,6 +1881,7 @@ router.post('/', authenticateToken, denyViewer, async (req: AuthRequest, res: Re
             customerLimit,
             withdrawnLimit,
             agentAmount: calcResult.agentAmount,
+            ...shareFieldsOf(calcResult),
             totalPurchaseCost: calcResult.totalPurchaseCost,
             purchaseDiscountPct: calcResult.purchaseDiscountPct,
             agentPct: calcResult.agentPct,
@@ -2128,6 +2166,23 @@ router.put('/:id', authenticateToken, denyViewer, async (req: AuthRequest, res: 
       }
     }
 
+    // TZ 13.12.2026: agent foizini chekda faqat moliyachi/admin o'zgartiradi (foizda: 10 = 10%; bo'sh — qoidadagi), agentga to'lov bo'lmaguncha
+    const sameShareKey =
+      storeId === existing.storeId && providerId === existing.providerId && tashkentYmd(date) === tashkentYmd(existing.date);
+    let putAgentPct: number | null = existing.agentPctOverride === null ? null : Number(existing.agentPctOverride);
+    if (given('agentPctOverride')) {
+      if (!([Role.ADMIN, Role.CFO] as Role[]).includes(user.role)) return res.status(403).json({ error: "Agent foizini faqat moliyachi yoki admin o'zgartiradi" });
+      const raw = body.agentPctOverride;
+      const next = raw === null || raw === '' ? null : Number(String(raw).replace(',', '.'));
+      if (next !== null && (!isFinite(next) || next < 0 || next > 100)) return res.status(400).json({ error: "Agent foizi 0–100 oralig'ida bo'lishi kerak" });
+      const nextPct = next === null ? null : Math.round(next * 100) / 10000;
+      if (nextPct !== putAgentPct) {
+        const paid = await prisma.ddsLink.count({ where: { dealId: id, kind: 'AGENT' } });
+        if (paid) return res.status(409).json({ error: "Bu chek bo'yicha agentga to'lov qilingan — foizni o'zgartirib bo'lmaydi", code: 'AGENT_PAID' });
+      }
+      putAgentPct = nextPct;
+    }
+
     const calcResult = CalculationService.calculateDeal(
       {
         customerLimit: Number(customerLimit),
@@ -2144,6 +2199,10 @@ router.put('/:id', authenticateToken, denyViewer, async (req: AuthRequest, res: 
         status: newStatus || existing.status,
         date,
         agencyName: putAgencyName,
+        // TZ 13.12.2026: do'kon/provayder/sana o'zgarmasa — chekning sxemasi (surati) saqlanadi; agent foizi — moliyachi o'zgartirgani
+        lockedScheme: sameShareKey ? lockedSchemeOf(existing) : undefined,
+        agentPctOverride: putAgentPct,
+        daftarShareAmount: existing.daftarShareAmount === null ? null : Number(existing.daftarShareAmount),
         operatorSharePct: await operatorSharePctForDeal(
           putAgencyName,
           putYandex ? putYandex.agentId : given('agentId') ? (body.agentId ? String(body.agentId) : null) : existing.agentId,
@@ -2209,6 +2268,8 @@ router.put('/:id', authenticateToken, denyViewer, async (req: AuthRequest, res: 
       exchangeRate: given('exchangeRate') ? toAmount(body.exchangeRate, 'Valyuta kursi') || 1 : existing.exchangeRate,
       profit: calcResult.profit,
       marginPct: calcResult.marginPct,
+      ...shareFieldsOf(calcResult),
+      agentPctOverride: putAgentPct,
       receivedFromBuyer,
       debtRemainder: calcResult.debtRemainder,
       paymentStatus: calcResult.paymentStatus,

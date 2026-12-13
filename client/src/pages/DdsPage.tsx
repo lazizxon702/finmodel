@@ -251,6 +251,10 @@ export const DdsPage: React.FC = () => {
         ? t('ddsPage.saved_buyer', { name: created.buyerName, amount: formatMoney((created.debtBefore || 0) - (created.debtAfter || 0)), left: formatMoney(created.debtAfter || 0) })
         : created?.trust
         ? t('ddsPage.saved_trust', { tx: created.txNumber, balance: formatMoney(created.trust.balance) })
+        : created?.linked?.agentDeals > 0
+        ? t('ddsPage.saved_agent', { tx: created.txNumber, count: created.linked.agentDeals })
+        : created?.linked?.advance > 0
+        ? t('ddsPage.saved_advance', { tx: created.txNumber, deals: created.linked.deals || 0, advance: formatMoney(created.linked.advance) })
         : t('ddsPage.saved', { tx: created?.txNumber || '' }),
     });
     if (created?.categoryName) setCategories((prev) => Array.from(new Set([...prev, created.categoryName])));

@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import axios from 'axios';
-import { AlertTriangle, BadgeDollarSign, ChevronDown, Minus, PackageOpen, Plus, Search, Warehouse, X } from 'lucide-react';
+import { AlertTriangle, BadgeDollarSign, ChevronDown, Minus, PackageOpen, Plus, ScanLine, Search, Warehouse, X } from 'lucide-react';
 import { formatMoney, todayYmd } from '../../utils/format';
 import { useTranslation } from '../../context/LanguageContext';
 import { AmountInput } from '../AmountInput';
 import { Badge, Button, Field, Input, Modal, Select, controlClass, cn } from '../ui';
+import { BuyerPicker, type BuyerRef } from './BuyerPicker';
 import {
   DEFAULT_MARKUP,
   SALE_PAYMENT_TYPES,
@@ -30,7 +31,6 @@ interface NewSaleModalProps {
 
 const emptyForm = () => ({
   saleDate: todayYmd(),
-  buyerName: '',
   totalPrice: 0,
   paidAmount: 0,
   dueDate: '',
@@ -60,6 +60,11 @@ export const NewSaleModal: React.FC<NewSaleModalProps> = ({ open, onClose, stock
   const [error, setError] = useState('');
   const [requiresOverride, setRequiresOverride] = useState(false);
   const [existingDebtNotice, setExistingDebtNotice] = useState(0);
+  // Xaridor — faqat spravochnikdan (TZ 13.12.2026)
+  const [buyer, setBuyer] = useState<BuyerRef | null>(null);
+  // IMEI skaneri / qo'lda kiritish: Enter — tovar tanlanadi
+  const [imeiInput, setImeiInput] = useState('');
+  const [imeiMsg, setImeiMsg] = useState('');
 
   // Oyna har ochilganda toza holat
   useEffect(() => {
@@ -74,6 +79,9 @@ export const NewSaleModal: React.FC<NewSaleModalProps> = ({ open, onClose, stock
     setError('');
     setRequiresOverride(false);
     setExistingDebtNotice(0);
+    setBuyer(null);
+    setImeiInput('');
+    setImeiMsg('');
   }, [open]);
 
   // Sotiladigan birliklar: butun chek yoki ko'p tovarli chekning bitta tovari
@@ -149,6 +157,22 @@ export const NewSaleModal: React.FC<NewSaleModalProps> = ({ open, onClose, stock
   const toggleGroupOpen = (key: string) =>
     setOpenGroups((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
 
+  /** IMEI bo'yicha tovarni topib tanlaydi (skaner Enter yuboradi) */
+  const pickByImei = () => {
+    const q = imeiInput.replace(/\s/g, '');
+    if (!q) return;
+    const exact = units.filter((u) => u.imeis.some((v) => v.replace(/\s/g, '') === q));
+    const found = exact.length ? exact : q.length >= 5 ? units.filter((u) => u.imeis.some((v) => v.includes(q))) : [];
+    if (found.length !== 1) {
+      setImeiMsg(found.length === 0 ? t('profitTz.imei_not_found', { imei: q }) : t('profitTz.imei_many', { count: found.length }));
+      return;
+    }
+    const unit = found[0];
+    setSelectedIds((prev) => (prev.includes(unit.key) ? prev : [...prev, unit.key]));
+    setImeiMsg(t('profitTz.imei_picked', { name: unit.productName || '—', number: unit.dealNumber ?? '—' }));
+    setImeiInput('');
+  };
+
   const toggle = (id: string) => {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
@@ -168,7 +192,7 @@ export const NewSaleModal: React.FC<NewSaleModalProps> = ({ open, onClose, stock
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (selectedIds.length === 0) return setError(t('sales.new.errNoItems'));
-    if (!form.buyerName.trim()) return setError(t('sales.form.buyerRequired'));
+    if (!buyer) return setError(t('profitTz.buyer_pick_required'));
     if (form.totalPrice <= 0) return setError(t('sales.edit.priceRequired'));
     if (overpaid) return setError(t('sales.new.errPaidOverTotal'));
 
@@ -181,7 +205,7 @@ export const NewSaleModal: React.FC<NewSaleModalProps> = ({ open, onClose, stock
         dealIds,
         ...(partial.length > 0 ? { partial } : {}),
         totalPrice: form.totalPrice,
-        buyerName: form.buyerName.trim(),
+        buyerName: buyer.name,
         paidAmount: isDebtType ? 0 : form.paidAmount,
         paymentType: form.paymentType,
         dueDate: showDueDate && form.dueDate ? form.dueDate : undefined,
@@ -276,6 +300,29 @@ export const NewSaleModal: React.FC<NewSaleModalProps> = ({ open, onClose, stock
                   </Select>
                 </div>
               )}
+            </div>
+
+            <div>
+              <Input
+                type="text"
+                inputMode="numeric"
+                leftIcon={<ScanLine />}
+                value={imeiInput}
+                onChange={(e) => {
+                  setImeiInput(e.target.value);
+                  setImeiMsg('');
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    pickByImei();
+                  }
+                }}
+                placeholder={t('profitTz.imei_scan')}
+                aria-label={t('profitTz.imei_scan')}
+                autoComplete="off"
+              />
+              {imeiMsg && <p className="mt-1 text-xs text-fg-secondary">{imeiMsg}</p>}
             </div>
 
             <div className="max-h-[26rem] overflow-y-auto overscroll-contain rounded-card border border-line bg-surface-2 p-2">
@@ -496,15 +543,7 @@ export const NewSaleModal: React.FC<NewSaleModalProps> = ({ open, onClose, stock
               required
             />
           </Field>
-          <Field label={t('sales.form.buyer')} required>
-            <Input
-              type="text"
-              value={form.buyerName}
-              onChange={(e) => setForm({ ...form, buyerName: e.target.value })}
-              placeholder={t('sales.form.buyerPlaceholder')}
-              required
-            />
-          </Field>
+          <BuyerPicker open={open} value={buyer} onChange={setBuyer} />
 
           <Field label={t('sales.new.totalPrice')} required hint={t('sales.new.totalPriceHint')}>
             <AmountInput

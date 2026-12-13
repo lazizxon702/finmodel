@@ -1,3 +1,4 @@
+import { lockedSchemeOf } from './profitRules.service';
 import { DealStatus, Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { CalculationService, normalizeDealItems, splitItemCosts } from './calculation.service';
@@ -92,6 +93,8 @@ export async function splitDealByItems(dealId: string, itemIds: string[], userId
             receivedFromBuyer: 0,
             date: d.date,
             agencyName: d.agency?.name,
+            lockedScheme: lockedSchemeOf(d as any),
+            agentPctOverride: (d as any).agentPctOverride === null ? null : Number((d as any).agentPctOverride),
           } as any,
           rules as any
         ) as unknown as Record<string, unknown>;

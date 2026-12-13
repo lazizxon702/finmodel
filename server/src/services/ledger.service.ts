@@ -1,3 +1,4 @@
+import { withProfitExtras } from './profitRules.service';
 import { randomUUID } from 'crypto';
 import { revertLinksInTx } from './incomeLink.service';
 import {
@@ -551,7 +552,7 @@ export async function syncTrustDebtForDeal(tx: Tx, dealId: string) {
 /** Faol komissiya qoidalari (sale.service bilan aylanma import bo'lmasligi uchun shu yerda alohida o'qiladi) */
 async function loadRulesForLedger(db: Tx | typeof prisma) {
   const rules = await db.commissionRule.findMany({ where: { isActive: true }, include: { store: true, provider: true, agency: true } });
-  return rules.map((r) => ({
+  return withProfitExtras(rules.map((r) => ({
     storeName: r.store?.name || null,
     providerName: r.provider?.name || null,
     agencyName: r.agency?.name || null,
@@ -560,7 +561,7 @@ async function loadRulesForLedger(db: Tx | typeof prisma) {
     validFrom: r.validFrom,
     validTo: r.validTo,
     priority: r.priority,
-  }));
+  })), db);
 }
 
 interface DealForStoreDebt {

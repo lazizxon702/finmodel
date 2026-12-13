@@ -2,12 +2,17 @@ import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import {
   Settings, Store, Building2, Users, Percent, ShoppingBag,
-  Plus, CheckCircle, RefreshCw, Sliders
+  Plus, CheckCircle, RefreshCw, Sliders, Layers, UserCog, GitMerge
 } from 'lucide-react';
-import { formatPercent } from '../utils/format';
+import { formatMoney, formatPercent } from '../utils/format';
+import { useAuth } from '../context/AuthContext';
+import { BuyerMergeModal } from '../components/references/BuyerMergeModal';
+import { ShareSchemesTab } from '../components/references/ShareSchemesTab';
+import { AgentRatesTab } from '../components/references/AgentRatesTab';
+import { AmountInput } from '../components/AmountInput';
 import { useTranslation } from '../context/LanguageContext';
 import {
-  Button, Card, Modal, PageHeader, Badge, Field, Input, Select,
+  Button, Card, Modal, PageHeader, Badge, Field, Input, Select, controlClass,
   TableContainer, Table, Thead, Tbody, Tr, Th, Td, TableEmpty, EmptyState, Tabs, cn,
 } from '../components/ui';
 import { RowActions } from '../components/references/RowActions';
@@ -15,7 +20,11 @@ import {
   RuleFormState, emptyRuleForm, ruleToForm, formToRuleBody, isoToTashkentYmd,
 } from '../components/references/ruleForm';
 
-type RefTab = 'RULES' | 'PROVIDERS' | 'STORES' | 'AGENCIES' | 'BUYERS' | 'SETTINGS';
+type RefTab = 'RULES' | 'SCHEMES' | 'AGENT_RATES' | 'PROVIDERS' | 'STORES' | 'AGENCIES' | 'BUYERS' | 'SETTINGS';
+
+// Xaridor turlari (TZ 13.12.2026)
+const BUYER_TYPES = ['PHONES', 'TECH', 'RETAIL'] as const;
+const emptyBuyerForm = () => ({ name: '', phone: '', isWholesale: true, type: '', debtLimit: 0, payDays: '' });
 
 // Tab ichidagi yuqori qator: izoh matni + "qo'shish" tugmasi (mobilda ustma-ust)
 const SectionBar: React.FC<{ hint: React.ReactNode; action?: React.ReactNode }> = ({ hint, action }) => (
@@ -30,6 +39,10 @@ const checkboxClass = 'h-4 w-4 shrink-0 rounded border-line-strong accent-brand'
 
 export const ReferencesPage: React.FC = () => {
   const { t } = useTranslation();
+  const { user } = useAuth();
+  const role = user?.role || '';
+  // Sxemalar va agent foizlari — faqat moliyachi (CFO) yoki admin o'zgartiradi
+  const canEditSchemes = role === 'ADMIN' || role === 'CFO';
   const [activeTab, setActiveTab] = useState<RefTab>('RULES');
   const [loading, setLoading] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
@@ -68,7 +81,8 @@ export const ReferencesPage: React.FC = () => {
 
   const [showAddBuyer, setShowAddBuyer] = useState(false);
   const [editingBuyerId, setEditingBuyerId] = useState<string | null>(null);
-  const [buyerForm, setBuyerForm] = useState({ name: '', phone: '', isWholesale: true });
+  const [buyerForm, setBuyerForm] = useState(emptyBuyerForm);
+  const [mergeFrom, setMergeFrom] = useState<any | null>(null);
 
   // Provayder → do'konlar (egasi, 26.11.2026): spravochnikda provayderga do'kon biriktirish
   const [pairMap, setPairMap] = useState<{ enabled: boolean; map: Record<string, string[]> }>({ enabled: false, map: {} });
@@ -107,7 +121,7 @@ export const ReferencesPage: React.FC = () => {
         axios.get('/api/references/providers', { params: { all: 1 } }),
         axios.get('/api/references/stores', { params: { all: 1 } }),
         axios.get('/api/references/agencies', { params: { all: 1 } }),
-        axios.get('/api/references/buyers'),
+        axios.get('/api/references/buyers', { params: { all: 1 } }),
         axios.get('/api/references/settings'),
       ]);
       setRules(rRes.data);
@@ -308,23 +322,51 @@ export const ReferencesPage: React.FC = () => {
   // Xaridor amallari
   const openBuyerModal = (b: any | null) => {
     setEditingBuyerId(b?.id || null);
-    setBuyerForm({ name: b?.name || '', phone: b?.phone || '', isWholesale: b ? Boolean(b.isWholesale) : true });
+    setBuyerForm(
+      b
+        ? {
+            name: b.name || '',
+            phone: b.phone || '',
+            isWholesale: Boolean(b.isWholesale),
+            type: b.type || '',
+            debtLimit: Number(b.debtLimit) || 0,
+            payDays: b.payDays === null || b.payDays === undefined ? '' : String(b.payDays),
+          }
+        : emptyBuyerForm()
+    );
     setShowAddBuyer(true);
   };
 
   const handleSaveBuyer = async (e: React.FormEvent) => {
     e.preventDefault();
+    const body = {
+      name: buyerForm.name,
+      phone: buyerForm.phone,
+      isWholesale: buyerForm.type ? buyerForm.type !== 'RETAIL' : buyerForm.isWholesale,
+      type: buyerForm.type || null,
+      debtLimit: buyerForm.debtLimit > 0 ? buyerForm.debtLimit : null,
+      payDays: buyerForm.payDays === '' ? null : Number(buyerForm.payDays),
+    };
     try {
       if (editingBuyerId) {
-        await axios.put(`/api/references/buyers/${editingBuyerId}`, buyerForm);
+        await axios.put(`/api/references/buyers/${editingBuyerId}`, body);
         notify(t('references.buyers.updated'));
       } else {
-        await axios.post('/api/references/buyers', buyerForm);
+        try {
+          await axios.post('/api/references/buyers', body);
+        } catch (err: any) {
+          // O'xshash ism (Umirzoq / Umarzoq) — tasdiqlansa baribir qo'shiladi
+          const data = err?.response?.data;
+          if (data?.code !== 'BUYER_SIMILAR') throw err;
+          const names = (data.similar || []).map((x: any) => x.name).join(', ');
+          if (!window.confirm(t('profitTz.buyer_similar_confirm', { names }))) return;
+          await axios.post('/api/references/buyers', { ...body, confirmSimilar: true });
+        }
         notify(t('references.buyers.added'));
       }
       setShowAddBuyer(false);
       setEditingBuyerId(null);
-      setBuyerForm({ name: '', phone: '', isWholesale: true });
+      setBuyerForm(emptyBuyerForm());
       fetchAll();
     } catch (err: any) {
       showError(err);
@@ -379,13 +421,23 @@ export const ReferencesPage: React.FC = () => {
         onChange={setActiveTab}
         items={[
           { value: 'RULES', label: t('references.tab.rules'), icon: <Percent />, count: rules.length },
+          { value: 'SCHEMES', label: t('profitTz.tab_schemes'), icon: <Layers /> },
+          { value: 'AGENT_RATES', label: t('profitTz.tab_rates'), icon: <UserCog /> },
           { value: 'PROVIDERS', label: t('references.tab.providers'), icon: <Building2 />, count: providers.length },
           { value: 'STORES', label: t('references.tab.stores'), icon: <Store />, count: stores.length },
           { value: 'AGENCIES', label: t('references.tab.agencies'), icon: <Users />, count: agencies.length },
-          { value: 'BUYERS', label: t('references.tab.buyers'), icon: <ShoppingBag />, count: buyers.length },
+          { value: 'BUYERS', label: t('references.tab.buyers'), icon: <ShoppingBag />, count: buyers.filter((b) => b.isActive !== false).length },
           { value: 'SETTINGS', label: t('references.tab.settings'), icon: <Settings /> },
         ]}
       />
+
+      {/* Provayder sxemalari (TZ 13.12.2026) */}
+      {activeTab === 'SCHEMES' && <ShareSchemesTab stores={stores} providers={providers} canEdit={canEditSchemes} />}
+
+      {/* Agentlik agent foizlari (TZ 13.12.2026) */}
+      {activeTab === 'AGENT_RATES' && (
+        <AgentRatesTab agencies={agencies} providers={providers} stores={stores} canEdit={canEditSchemes} />
+      )}
 
       {/* 1-TAB: Komissiya qoidalari */}
       {activeTab === 'RULES' && (
@@ -675,6 +727,12 @@ export const ReferencesPage: React.FC = () => {
             }
           />
 
+          {buyers.some((x) => x.isActive === false) && (
+            <button type="button" className="text-xs font-semibold text-accent hover:underline" onClick={() => setShowHidden((v) => !v)}>
+              {showHidden ? t('references.hide_hidden') : t('references.show_hidden', { count: buyers.filter((x) => x.isActive === false).length })}
+            </button>
+          )}
+
           <TableContainer>
             <Table>
               <Thead>
@@ -682,25 +740,52 @@ export const ReferencesPage: React.FC = () => {
                   <Th>{t('references.buyers.col.name')}</Th>
                   <Th>{t('common.phone')}</Th>
                   <Th align="center">{t('references.buyers.col.type')}</Th>
+                  <Th align="right">{t('profitTz.buyer_debt_limit')}</Th>
+                  <Th align="right">{t('profitTz.buyer_pay_days')}</Th>
                   <Th align="center">{t('common.actions')}</Th>
                 </Tr>
               </Thead>
               <Tbody>
-                {buyers.length === 0 && <TableEmpty colSpan={4} title={t('references.buyers.empty')} />}
-                {buyers.map((b) => (
-                  <Tr key={b.id}>
-                    <Td className="font-semibold text-fg">{b.name}</Td>
+                {buyers.length === 0 && <TableEmpty colSpan={6} title={t('references.buyers.empty')} />}
+                {buyers.filter((b) => showHidden || b.isActive !== false).map((b) => (
+                  <Tr key={b.id} className={dimmed(b.isActive === false)}>
+                    <Td className="font-semibold text-fg">{b.name}{hiddenBadge(b.isActive === false)}</Td>
                     <Td numeric className="text-fg-secondary">{b.phone || '-'}</Td>
                     <Td align="center">
-                      <Badge tone={b.isWholesale ? 'brand' : 'neutral'}>
-                        {b.isWholesale ? t('references.buyers.wholesale') : t('references.buyers.retail')}
-                      </Badge>
+                      {b.type ? (
+                        <Badge tone="brand">{t(`profitTz.buyer_type.${b.type}`)}</Badge>
+                      ) : (
+                        <Badge tone="neutral">
+                          {b.isWholesale ? t('references.buyers.wholesale') : t('references.buyers.retail')}
+                        </Badge>
+                      )}
+                    </Td>
+                    <Td align="right" numeric className="text-fg-secondary">
+                      {Number(b.debtLimit) > 0 ? formatMoney(b.debtLimit) : '—'}
+                    </Td>
+                    <Td align="right" numeric className="text-fg-secondary">
+                      {b.payDays ?? '—'}
                     </Td>
                     <Td align="center">
-                      <RowActions
-                        onEdit={() => openBuyerModal(b)}
-                        onDelete={() => handleDelete(`buyers/${b.id}`, b.name, t('references.buyers.deleted'))}
-                      />
+                      <div className="inline-flex items-center gap-1">
+                        {role === 'ADMIN' && (
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            title={t('profitTz.merge')}
+                            aria-label={t('profitTz.merge')}
+                            onClick={() => setMergeFrom(b)}
+                          >
+                            <GitMerge className="h-4 w-4" />
+                          </Button>
+                        )}
+                        <RowActions
+                          inactive={b.isActive === false}
+                          onRestore={() => handleRestore(`buyers/${b.id}`)}
+                          onEdit={() => openBuyerModal(b)}
+                          onDelete={() => handleDelete(`buyers/${b.id}`, b.name, t('references.buyers.deleted'))}
+                        />
+                      </div>
                     </Td>
                   </Tr>
                 ))}
@@ -1103,18 +1188,62 @@ export const ReferencesPage: React.FC = () => {
               onChange={(e) => setBuyerForm({ ...buyerForm, phone: e.target.value })}
             />
           </Field>
-          <label htmlFor="optCheck" className="flex min-h-touch cursor-pointer items-center gap-2 text-sm text-fg-secondary">
-            <input
-              type="checkbox"
-              id="optCheck"
-              checked={buyerForm.isWholesale}
-              onChange={(e) => setBuyerForm({ ...buyerForm, isWholesale: e.target.checked })}
-              className={checkboxClass}
-            />
-            {t('references.buyers.field.wholesale')}
-          </label>
+          <Field label={t('profitTz.buyer_type_label')} htmlFor="ref-buyer-type">
+            <Select id="ref-buyer-type" value={buyerForm.type} onChange={(e) => setBuyerForm({ ...buyerForm, type: e.target.value })}>
+              <option value="">—</option>
+              {BUYER_TYPES.map((k) => (
+                <option key={k} value={k}>
+                  {t(`profitTz.buyer_type.${k}`)}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label={t('profitTz.buyer_debt_limit')}>
+              <AmountInput
+                value={buyerForm.debtLimit}
+                onChange={(v) => setBuyerForm({ ...buyerForm, debtLimit: Number(v) || 0 })}
+                className={cn(controlClass, 'tabular-nums')}
+                placeholder="0"
+              />
+            </Field>
+            <Field label={t('profitTz.buyer_pay_days')} htmlFor="ref-buyer-days">
+              <Input
+                id="ref-buyer-days"
+                type="number"
+                min={0}
+                value={buyerForm.payDays}
+                onChange={(e) => setBuyerForm({ ...buyerForm, payDays: e.target.value })}
+              />
+            </Field>
+          </div>
+          {!buyerForm.type && (
+            <label htmlFor="optCheck" className="flex min-h-touch cursor-pointer items-center gap-2 text-sm text-fg-secondary">
+              <input
+                type="checkbox"
+                id="optCheck"
+                checked={buyerForm.isWholesale}
+                onChange={(e) => setBuyerForm({ ...buyerForm, isWholesale: e.target.checked })}
+                className={checkboxClass}
+              />
+              {t('references.buyers.field.wholesale')}
+            </label>
+          )}
         </form>
       </Modal>
+
+      {mergeFrom && (
+        <BuyerMergeModal
+          from={mergeFrom}
+          buyers={buyers.filter((b) => b.isActive !== false)}
+          onClose={() => setMergeFrom(null)}
+          onDone={(msg) => {
+            setMergeFrom(null);
+            notify(msg);
+            fetchAll();
+          }}
+        />
+      )}
     </div>
   );
 };

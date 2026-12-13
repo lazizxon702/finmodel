@@ -1,3 +1,4 @@
+import { similarNames } from '../services/calculation.service';
 import { Router, Request, Response } from 'express';
 import { prisma } from '../lib/prisma';
 import { AuthRequest, authenticateToken, requireRoles } from '../middleware/auth.middleware';
@@ -466,12 +467,54 @@ router.delete(
 // ---------------------------------------------------------------------------
 // Xaridorlar
 // ---------------------------------------------------------------------------
+/** TZ 13.12.2026: tur (PHONES | TECH | RETAIL), qarz limiti, to'lov muddati (kun), faol */
+function buyerExtra(body: any) {
+  const out: Record<string, unknown> = {};
+  if (!body || typeof body !== 'object') return out;
+  if (body.type !== undefined) out.type = ['PHONES', 'TECH', 'RETAIL'].includes(String(body.type)) ? String(body.type) : null;
+  if (body.debtLimit !== undefined) out.debtLimit = body.debtLimit === null || body.debtLimit === '' ? null : Math.max(0, Number(String(body.debtLimit).replace(/\s/g, '')) || 0);
+  if (body.payDays !== undefined) out.payDays = body.payDays === null || body.payDays === '' ? null : Math.max(0, Math.round(Number(body.payDays) || 0));
+  if (body.isActive !== undefined) out.isActive = Boolean(body.isActive);
+  return out;
+}
 router.get('/buyers', authenticateToken, async (req, res: Response) => {
-  const buyers = await prisma.buyer.findMany({ orderBy: { name: 'asc' } });
+  // TZ 13.12.2026: nofaol xaridorlar faqat ?all=1 bilan
+  const buyers = await prisma.buyer.findMany({ where: req.query.all === '1' ? {} : { isActive: true }, orderBy: { name: 'asc' } });
   return res.json(buyers);
 });
 
-router.post('/buyers', authenticateToken, requireRoles([Role.ADMIN, Role.MANAGER]), async (req, res: Response) => {
+// GET /api/references/buyers/similar?name= — o'xshash xaridorlar (yangisini qo'shishdan oldin)
+router.get('/buyers/similar', authenticateToken, async (req, res: Response) => {
+  const name = isStr(req.query.name) ? String(req.query.name) : '';
+  const all = await prisma.buyer.findMany({ where: { isActive: true }, select: { id: true, name: true, phone: true } });
+  return res.json(name.trim() ? similarNames(name, all) : []);
+});
+
+// POST /api/references/buyers/:id/merge { intoId } — takror xaridorni boshqasiga birlashtirish: sotuvlar, cheklar, kontragent bog'lanishi ko'chadi, takror o'chadi (ADMIN)
+router.post('/buyers/:id/merge', authenticateToken, requireRoles([Role.ADMIN]), async (req: any, res: Response) => {
+  try {
+    const { id } = req.params;
+    const intoId = isStr(req.body?.intoId) ? String(req.body.intoId) : '';
+    if (!intoId || intoId === id) return res.status(400).json({ error: 'Qaysi xaridorga birlashtirilishini tanlang' });
+    const [from, into] = await Promise.all([prisma.buyer.findUnique({ where: { id } }), prisma.buyer.findUnique({ where: { id: intoId } })]);
+    if (!from || !into) return res.status(404).json({ error: 'Xaridor topilmadi' });
+    const moved = await prisma.$transaction(async (tx) => {
+      const sales = await tx.sale.updateMany({ where: { buyerId: id }, data: { buyerId: intoId } });
+      const deals = await tx.deal.updateMany({ where: { buyerId: id }, data: { buyerId: intoId } });
+      await tx.counterparty.updateMany({ where: { buyerId: id }, data: { buyerId: intoId } });
+      await tx.buyer.delete({ where: { id } });
+      return { sales: sales.count, deals: deals.count };
+    });
+    await prisma.auditLog
+      .create({ data: { userId: req.user?.id, entity: 'Buyer', entityId: id, action: 'MERGE', oldValues: { name: from.name } as any, newValues: { intoId, intoName: into.name, ...moved } as any } })
+      .catch(() => undefined);
+    return res.json({ success: true, into: into.name, ...moved });
+  } catch (error: any) {
+    return res.status(500).json({ error: 'Birlashtirishda xatolik: ' + (error.message || error) });
+  }
+});
+
+router.post('/buyers', authenticateToken, requireRoles([Role.ADMIN, Role.MANAGER, Role.COO, Role.CFO, Role.SELLER]), async (req, res: Response) => {
   try {
     const { phone, isWholesale } = req.body || {};
     const name = isStr(req.body?.name) ? cleanName(req.body.name) : '';
@@ -481,8 +524,13 @@ router.post('/buyers', authenticateToken, requireRoles([Role.ADMIN, Role.MANAGER
     const duplicate = existing.find((b) => normalizeName(b.name) === normalizeName(name));
     if (duplicate) return duplicateResponse(res, 'xaridor', duplicate);
 
+    // O'xshash ism (Umirzoq / Umarzoq) — tasdiqsiz qo'shilmaydi
+    const similar = similarNames(name, existing.filter((b) => b.isActive));
+    if (similar.length && req.body?.confirmSimilar !== true) {
+      return res.status(409).json({ error: `O'xshash xaridor bor: ${similar.map((b) => b.name).join(', ')}`, code: 'BUYER_SIMILAR', similar: similar.map((b) => ({ id: b.id, name: b.name })) });
+    }
     const buyer = await prisma.buyer.create({
-      data: { name, phone: optText(phone), isWholesale: isWholesale !== undefined ? Boolean(isWholesale) : true },
+      data: { name, phone: optText(phone), isWholesale: isWholesale !== undefined ? Boolean(isWholesale) : true, ...buyerExtra(req.body) },
     });
     return res.status(201).json(buyer);
   } catch (error: any) {
@@ -507,6 +555,7 @@ router.put('/buyers/:id', authenticateToken, requireRoles([Role.ADMIN, Role.MANA
     }
     if (req.body?.phone !== undefined) data.phone = optText(req.body.phone);
     if (req.body?.isWholesale !== undefined) data.isWholesale = Boolean(req.body.isWholesale);
+    Object.assign(data, buyerExtra(req.body));
 
     const buyer = await prisma.buyer.update({ where: { id }, data });
     return res.json(buyer);

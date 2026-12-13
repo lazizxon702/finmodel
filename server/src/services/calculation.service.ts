@@ -21,6 +21,15 @@ export interface DealCalculationInput {
    * tasdiqlangan yechilgan limitiga qarab chaqiruvchi beradi (team.service operatorSharePctForDeal). Berilmasa — eng past pog'ona.
    */
   operatorSharePct?: number;
+  /**
+   * TZ 13.12.2026: chekka bog'langan sxema (tahrirda eski sxema saqlanishi uchun). undefined — qoidalardan topiladi
+   * (rules.schemes); null — sxemasiz ('limit − 0%').
+   */
+  lockedScheme?: LockedShareScheme | null;
+  /** Moliyachi chekda o'zgartirgan agent foizi (ulush, 0.10) — A = L × shu */
+  agentPctOverride?: number | null;
+  /** Daftar sxemasi: shu chekka taqsimlangan daftar summasi */
+  daftarShareAmount?: number | null;
 }
 
 export interface CommissionRuleItem {
@@ -1195,6 +1204,15 @@ export class CalculationService {
     const purchaseDiscountPct = withdrawn > 0 ? (withdrawn - calculated) / withdrawn : 0;
     const commission = resolveCommission(sName, pName, rules, input.date, input.agencyName);
     const ruleRate = commission.rate;
+    // TZ 13.12.2026: sxema (bitimdagi surat yoki qoidalardan) va agentlikning kelishilgan agent foizi
+    const ext = rules as ProfitRules;
+    const schemesLoaded = Array.isArray(ext.schemes);
+    const scheme: ResolvedShareScheme | null =
+      input.lockedScheme !== undefined ? input.lockedScheme : schemesLoaded ? resolveShareScheme(sName, pName, ext.schemes, input.date) : null;
+    const hasOverride = input.agentPctOverride !== null && input.agentPctOverride !== undefined && isFinite(Number(input.agentPctOverride));
+    const agreedAgentPct = hasOverride
+      ? Number(input.agentPctOverride)
+      : resolveAgentRate(input.agencyName, sName, pName, ext.agentRates || [], input.date);
 
     // Agent foydasi = limit × (diskont − kompaniya ulushi); diskont ulushdan kichik bo'lsa 0 (manfiy bo'lmaydi)
     const agentShare = Math.max(0, withdrawn * (purchaseDiscountPct - ruleRate));
@@ -1204,9 +1222,15 @@ export class CalculationService {
     // operator ulushi (yechilgan limit × pog'ona foizi), diskontning qolgani kompaniya foydasiga
     const opRule = noAgent ? null : operatorShareRuleFor(input.agencyName);
     const tiered = !!opRule && !!input.date && isTieredMonth(opRule, tashkentMonthKey(new Date(input.date)));
-    const agentAmount = noAgent ? 0 : tiered ? round2((withdrawn * (input.operatorSharePct ?? operatorTierPct(opRule!, 0))) / 100) : agentShare;
+    const agentAmount = noAgent
+      ? 0
+      : agreedAgentPct !== null
+        ? round2(withdrawn * agreedAgentPct)
+        : tiered
+          ? round2((withdrawn * (input.operatorSharePct ?? operatorTierPct(opRule!, 0))) / 100)
+          : agentShare;
     // Kutilayotgan foyda (holatga bog'liq emas): limit − mijozga berilgan − agent − hamkor ulushi
-    const expectedProfit = round2(
+    const legacyExpected = round2(
       calcExpectedProfit(withdrawn, purchaseDiscountPct, ruleRate, commission.profitRate) + (agentShare - agentAmount)
     );
     const totalPurchaseCost = agentAmount + calculated;
@@ -1238,6 +1262,13 @@ export class CalculationService {
     const salePrice = Number(input.salePrice) || 0;
     const receivedFromBuyer = Number(input.receivedFromBuyer) || 0;
 
+    // TZ 13.12.2026: chek ulushi D va kutilgan foyda = D − mijozga − agent. Qodir aka (hamkor, endi ishlanmaydi) — eski usulda.
+    // Sxemalar yuklanmagan chaqiriqda (eski testlar) va Qodir akada — eski formula.
+    const soldWithPrice = status === DealStatus.SOLD && salePrice > 0;
+    const share = calcShareAmount(scheme, withdrawn, { soldPrice: soldWithPrice ? salePrice : 0, daftarAmount: input.daftarShareAmount });
+    const useShare = (schemesLoaded || input.lockedScheme !== undefined) && !isQodir;
+    const expectedProfit = useShare ? round2(share.amount - calculated - agentAmount) : legacyExpected;
+
     // Trust bizga yechilgan limitning 16% ini qarzdor bo'ladi (Trust daftari)
     const trustDebtAmount = isTrust ? calcTrustDebt(withdrawn) : 0;
 
@@ -1245,7 +1276,7 @@ export class CalculationService {
     //   • sotilgan tovar         — sotuv narxi − tannarx (mijozga berilgan + agent foydasi);
     //   • daftar "Ha" — qurilma SOTILGUNCHA 0; sotilgach foyda/zarar = sotuv narxi − kompaniya sarflagani (egasi, 15.11.2026);
     //   • qolgan hamma bitim     — kutilayotgan foyda avtomatik (limit × kompaniya ulushi; hamkor do'konlarda o'z foizi).
-    const profitDeferred = isDaftar && !(status === DealStatus.SOLD && salePrice > 0);
+    const profitDeferred = !useShare && isDaftar && !(status === DealStatus.SOLD && salePrice > 0);
     let profit = profitDeferred ? 0 : expectedProfit;
     let marginPct = withdrawn > 0 ? profit / withdrawn : 0;
     let debtRemainder = 0;
@@ -1291,6 +1322,15 @@ export class CalculationService {
       profitRate: commission.profitRate,
       expectedProfit,
       profitDeferred,
+      // TZ 13.12.2026 — chekka yoziladigan sxema surati
+      // Sxema surati: sotilgan chekda ham ASL sxema saqlanadi (omborga qaytsa o'sha sxema bilan hisoblanadi); D esa — sotuv narxi
+      shareScheme: useShare ? (scheme ? scheme.kind : share.kind) : null,
+      shareValue: useShare ? (scheme ? scheme.value : 0) : null,
+      shareAmount: useShare ? share.amount : 0,
+      shareEstimated: useShare ? share.estimated : false,
+      shareCounterparty: useShare ? scheme?.counterparty || null : null,
+      sharePayDays: useShare ? scheme?.payDays ?? null : null,
+      lockedScheme: scheme,
       profit,
       marginPct,
       debtRemainder,
@@ -1306,12 +1346,12 @@ export class CalculationService {
 export function calcUnsoldDealProfit(
   input: Omit<DealCalculationInput, 'salePrice' | 'receivedFromBuyer' | 'status'>,
   rules: CommissionRuleItem[] = []
-): { profit: number; marginPct: number } {
+): { profit: number; marginPct: number; shareAmount: number; shareEstimated: boolean } {
   const r = CalculationService.calculateDeal(
     { ...input, salePrice: 0, receivedFromBuyer: 0, status: DealStatus.IN_WAREHOUSE },
     rules
   );
-  return { profit: r.profit, marginPct: r.marginPct };
+  return { profit: r.profit, marginPct: r.marginPct, shareAmount: r.shareAmount, shareEstimated: r.shareEstimated };
 }
 
 // ───────────────────────── Ko'p tovarli sotuv (Sale) ─────────────────────────
@@ -1935,4 +1975,244 @@ export function cashCloseProblem(ymd: unknown, todayYmd: string, alreadyClosed: 
   if (ymd > todayYmd) return { message: "Kelajakdagi kunni yopib bo'lmaydi", status: 400, code: 'DAY_FUTURE' };
   if (alreadyClosed) return { message: 'Bu kun allaqachon yopilgan', status: 409, code: 'DAY_ALREADY_CLOSED' };
   return null;
+}
+
+// ════════════════════════════════════════════════════════════════════
+//  TZ «прибыль по чекам, ожидаемые приходы и расходы» (13.12.2026)
+//  Chek ulushi D — provayder sxemasi bo'yicha bizga qaytadigan summa; foyda = D − mijozga (K) − agent (A).
+// ════════════════════════════════════════════════════════════════════
+
+export type ShareSchemeKind = 'PERCENT' | 'MINUS' | 'GOODS' | 'DAFTAR';
+export const SHARE_SCHEME_KINDS: ShareSchemeKind[] = ['PERCENT', 'MINUS', 'GOODS', 'DAFTAR'];
+
+export interface ShareSchemeItem {
+  storeName?: string | null;
+  providerName?: string | null;
+  kind: ShareSchemeKind | string;
+  /** PERCENT: 0.87 = 87%; MINUS: 0.015 = 1,5% komissiya; GOODS/DAFTAR: e'tiborga olinmaydi */
+  value: number;
+  /** Kim to'laydi (kontragent nomi): Rebus, Iman, Trust ... GOODS — xaridor (bo'sh) */
+  counterparty?: string | null;
+  /** Kutish muddati (kun) — chek sanasi + shu kun: muddati o'tgan ulush */
+  payDays?: number | null;
+  validFrom?: Date | string | null;
+  isActive?: boolean;
+}
+
+export interface AgentRateItem {
+  agencyName: string;
+  providerName?: string | null;
+  storeName?: string | null;
+  /** Agent foizi (ulush): 0.10 = 10% */
+  pct: number;
+  validFrom?: Date | string | null;
+  validTo?: Date | string | null;
+}
+
+/** Komissiya qoidalari + chek sxemalari + agent foizlari (bitta yuklovchi beradi — hamma joyda bir xil hisob uchun) */
+export type ProfitRules = CommissionRuleItem[] & { schemes?: ShareSchemeItem[]; agentRates?: AgentRateItem[] };
+
+export interface ResolvedShareScheme {
+  kind: ShareSchemeKind;
+  value: number;
+  counterparty: string | null;
+  payDays: number | null;
+}
+
+/** Chekka bog'langan (surat) sxema — chek tahririda qoida o'zgargan bo'lsa ham eski sxema saqlanadi */
+export type LockedShareScheme = ResolvedShareScheme;
+
+const schemeKey = (v?: string | null) => normalizeName(v || '');
+
+/**
+ * Chek sanasida amal qilayotgan sxema. Mos kelishi: do'kon ko'rsatilgan bo'lsa — ANIQ teng, provayder — ANIQ teng
+ * (kanonik nomlar). Ustuvorlik: do'kon+provayder → faqat provayder → faqat do'kon; teng bo'lsa kechroq boshlangan.
+ */
+export function resolveShareScheme(
+  storeName: string | null | undefined,
+  providerName: string | null | undefined,
+  schemes: ShareSchemeItem[] = [],
+  dealDate?: Date | string | null
+): ResolvedShareScheme | null {
+  const s = schemeKey(canonicalStoreName(storeName));
+  const p = schemeKey(canonicalProviderName(providerName));
+  const pRaw = schemeKey(providerName);
+  const sRaw = schemeKey(storeName);
+  const at = toTime(dealDate) ?? Date.now();
+  let best: { score: number; from: number; item: ShareSchemeItem } | null = null;
+  for (const it of schemes) {
+    if (it.isActive === false) continue;
+    if (!SHARE_SCHEME_KINDS.includes(it.kind as ShareSchemeKind)) continue;
+    const rs = schemeKey(canonicalStoreName(it.storeName));
+    const rp = schemeKey(canonicalProviderName(it.providerName));
+    if (!rs && !rp) continue;
+    if (rs && rs !== s && rs !== sRaw) continue;
+    if (rp && rp !== p && rp !== pRaw) continue;
+    const from = toTime(it.validFrom) ?? -Infinity;
+    if (from > at) continue;
+    const score = rs && rp ? 3 : rp ? 2 : 1;
+    if (!best || score > best.score || (score === best.score && from > best.from)) best = { score, from, item: it };
+  }
+  if (!best) return null;
+  return {
+    kind: best.item.kind as ShareSchemeKind,
+    value: Number(best.item.value) || 0,
+    counterparty: best.item.counterparty || null,
+    payDays: best.item.payDays ?? null,
+  };
+}
+
+/**
+ * Chek ulushi D. Sotilgan (narxi bor) chek — har doim sotuv narxi (xaridor to'laydi); qolganlari sxema bo'yicha:
+ *   PERCENT → L × value;  MINUS → L × (1 − value);  GOODS (sotilmagan) → baho = L;  DAFTAR → taqsimlangan summa yoki baho = L.
+ * Sxema yo'q — "limit − 0%" (D = L, baho emas).
+ */
+export function calcShareAmount(
+  scheme: Pick<ResolvedShareScheme, 'kind' | 'value'> | null,
+  withdrawn: number,
+  opts: { soldPrice?: number | null; daftarAmount?: number | null } = {}
+): { amount: number; estimated: boolean; kind: ShareSchemeKind } {
+  const L = Number(withdrawn) || 0;
+  const sold = Number(opts.soldPrice) || 0;
+  if (sold > 0) return { amount: round2(sold), estimated: false, kind: 'GOODS' };
+  if (!scheme) return { amount: round2(L), estimated: false, kind: 'MINUS' };
+  const v = Number(scheme.value) || 0;
+  switch (scheme.kind) {
+    case 'PERCENT':
+      return { amount: round2(L * v), estimated: false, kind: 'PERCENT' };
+    case 'MINUS':
+      return { amount: round2(L * (1 - v)), estimated: false, kind: 'MINUS' };
+    case 'DAFTAR': {
+      const d = opts.daftarAmount === null || opts.daftarAmount === undefined ? null : Number(opts.daftarAmount);
+      return d === null || !isFinite(d) ? { amount: round2(L), estimated: true, kind: 'DAFTAR' } : { amount: round2(d), estimated: false, kind: 'DAFTAR' };
+    }
+    case 'GOODS':
+    default:
+      return { amount: round2(L), estimated: true, kind: 'GOODS' };
+  }
+}
+
+/** Agentlikning kelishilgan agent foizi (provayder/do'kon bo'yicha; eng aniq va eng keyingi). Topilmasa — null */
+export function resolveAgentRate(
+  agencyName: string | null | undefined,
+  storeName: string | null | undefined,
+  providerName: string | null | undefined,
+  rates: AgentRateItem[] = [],
+  dealDate?: Date | string | null
+): number | null {
+  const a = schemeKey(canonicalAgencyName(agencyName));
+  if (!a) return null;
+  const s = schemeKey(canonicalStoreName(storeName));
+  const p = schemeKey(canonicalProviderName(providerName));
+  const pRaw = schemeKey(providerName);
+  const at = toTime(dealDate) ?? Date.now();
+  let best: { score: number; from: number; pct: number } | null = null;
+  for (const r of rates) {
+    if (schemeKey(canonicalAgencyName(r.agencyName)) !== a) continue;
+    const rs = schemeKey(canonicalStoreName(r.storeName));
+    const rp = schemeKey(canonicalProviderName(r.providerName));
+    if (rs && rs !== s) continue;
+    if (rp && rp !== p && rp !== pRaw) continue;
+    const from = toTime(r.validFrom) ?? -Infinity;
+    const to = toTime(r.validTo);
+    if (from > at || (to !== null && at > to)) continue;
+    const score = (rs ? 1 : 0) + (rp ? 2 : 0);
+    if (!best || score > best.score || (score === best.score && from > best.from)) best = { score, from, pct: Number(r.pct) || 0 };
+  }
+  return best ? best.pct : null;
+}
+
+/** Pul holati: ulushni kutyapmiz → qisman → ulush keldi, agentga to'lanmagan → yopildi */
+export type DealMoneyStatus = 'WAIT' | 'PARTIAL' | 'RECEIVED' | 'CLOSED';
+
+/**
+ * Chekning uchta foydasi va pul holati (TZ 2–3-bo'lim).
+ *   kutilgan = D − K − A;  yalpi = kelgan ulush − K (ulush kelgach);  sof = kelgan ulush − K − agentga to'langan (yopilganda).
+ * Yopilgan: ulush to'liq kelgan va agent ulushi to'liq to'langan — yoki moliyachi "farq bilan yopgan".
+ */
+export function dealMoneyView(input: {
+  shareAmount: number;
+  calculatedAmount: number;
+  agentAmount: number;
+  received: number;
+  agentPaid: number;
+  closedManually?: boolean;
+}) {
+  const D = Number(input.shareAmount) || 0;
+  const K = Number(input.calculatedAmount) || 0;
+  const A = Number(input.agentAmount) || 0;
+  const received = round2(Number(input.received) || 0);
+  const agentPaid = round2(Number(input.agentPaid) || 0);
+  const shareLeft = round2(Math.max(0, D - received));
+  const agentLeft = round2(Math.max(0, A - agentPaid));
+  const expectedProfit = round2(D - K - A);
+  const shareFull = D > 0 ? received >= D - 0.5 : received > 0;
+  const agentFull = agentPaid >= A - 0.5;
+  let status: DealMoneyStatus = received <= 0 ? 'WAIT' : shareFull ? 'RECEIVED' : 'PARTIAL';
+  if ((shareFull && agentFull) || input.closedManually) status = 'CLOSED';
+  const grossProfit = received > 0 ? round2(received - K) : null;
+  const netProfit = status === 'CLOSED' ? round2(received - K - agentPaid) : null;
+  return { shareAmount: round2(D), received, shareLeft, agentPaid, agentLeft, expectedProfit, grossProfit, netProfit, status, difference: round2(received - D) };
+}
+
+/** Marja (TZ): xarid = mijozga + agent; marja = (sotuv narxi − xarid) / sotuv narxi. Sotilmagan — baho (L) bilan */
+export function dealMargin(input: { calculatedAmount: number; agentAmount: number; salePrice?: number | null; withdrawn: number }) {
+  const buyout = round2((Number(input.calculatedAmount) || 0) + (Number(input.agentAmount) || 0));
+  const sold = Number(input.salePrice) || 0;
+  const price = sold > 0 ? round2(sold) : round2(Number(input.withdrawn) || 0);
+  const sum = round2(price - buyout);
+  const pct = price > 0 ? Math.round((sum / price) * 10000) / 100 : 0;
+  return { buyout, price, estimated: !(sold > 0), sum, pct, level: pct < 0 ? 'RED' : pct < 5 ? 'YELLOW' : 'OK' };
+}
+
+/** Daftar summasini cheklarga yechilgan limitga mutanosib taqsimlaydi (oxirgisi yaxlitlash qoldig'ini oladi) */
+export function allocateDaftarAmount(total: number, deals: { id: string; withdrawn: number }[]): { id: string; amount: number }[] {
+  const sumL = deals.reduce((s, d) => s + (Number(d.withdrawn) || 0), 0);
+  if (!(sumL > 0)) return deals.map((d) => ({ id: d.id, amount: 0 }));
+  let left = round2(total);
+  return deals.map((d, i) => {
+    const a = i === deals.length - 1 ? left : round2((total * (Number(d.withdrawn) || 0)) / sumL);
+    left = round2(left - a);
+    return { id: d.id, amount: a };
+  });
+}
+
+/** Ulush/agent to'lovini cheklarga taqsimlash: eng eski chek birinchi, har chekka ko'pi bilan qoldig'i. Ortgani — `rest` */
+export function allocateOldestFirst(total: number, items: { id: string; left: number; date: Date | string }[]) {
+  const sorted = [...items].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+  let rest = round2(total);
+  const out: { id: string; amount: number }[] = [];
+  for (const it of sorted) {
+    if (rest <= 0) break;
+    const a = round2(Math.min(rest, Math.max(0, it.left)));
+    if (a > 0) out.push({ id: it.id, amount: a });
+    rest = round2(rest - a);
+  }
+  return { parts: out, rest };
+}
+
+/** O'xshash ismlar (TZ 13.12.2026: "Umirzoq", "umirzoq", "Umarzoq" — xaridor takrorlanmasin): kalit teng, biri ikkinchisini o'z ichiga oladi yoki 2 harfdan kam farq */
+export function similarNames<T extends { name: string }>(name: string, list: T[]): T[] {
+  const k = personNameKey(name).replace(/[^a-z0-9]/g, '');
+  if (!k) return [];
+  const lev = (a: string, b: string) => {
+    const dp = Array.from({ length: b.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= a.length; i++) {
+      let prev = dp[0];
+      dp[0] = i;
+      for (let j = 1; j <= b.length; j++) {
+        const tmp = dp[j];
+        dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
+        prev = tmp;
+      }
+    }
+    return dp[b.length];
+  };
+  return list.filter((it) => {
+    const o = personNameKey(it.name).replace(/[^a-z0-9]/g, '');
+    if (!o) return false;
+    if (o === k) return true;
+    if (Math.min(o.length, k.length) >= 4 && (o.includes(k) || k.includes(o))) return true;
+    return Math.min(o.length, k.length) >= 4 && lev(o, k) <= (Math.max(o.length, k.length) >= 7 ? 2 : 1);
+  });
 }

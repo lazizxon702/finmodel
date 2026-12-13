@@ -1,3 +1,4 @@
+import { moneyViewsFor } from '../services/profitRules.service';
 import { Router, Response } from 'express';
 import { DdsSource, DealStatus, ExpenseCategoryType, TransactionType } from '@prisma/client';
 import { prisma } from '../lib/prisma';
@@ -53,11 +54,12 @@ export function decomposeDealProfit(d: DealProfitLike) {
   let tradeMargin = 0;
   let partnerBonus = 0;
   let trustIncome = 0;
-  if (sold) tradeMargin = stored;
-  else if (isTrust) trustIncome = stored;
-  else if (isPartnerStore) partnerBonus = stored;
-  else tradeMargin = stored;
-  const expected = tradeMargin + partnerBonus + trustIncome;
+  // TZ 13.12.2026: "Hamkor bonusi 5%" va "Trust daromadi 16%" qatorlari P&L'dan olib tashlandi — hamma chek foydasi
+  // bitta qatorda (D − K − A). trustIncome / partnerBonus faqat ma'lumot uchun (Trust kartochkasi), P&L yig'indisiga kirmaydi.
+  tradeMargin = stored;
+  if (!sold && isTrust) trustIncome = stored;
+  else if (!sold && isPartnerStore) partnerBonus = stored;
+  const expected = tradeMargin;
   return { tradeMargin, partnerBonus, trustIncome, expected, stored, difference: stored - expected };
 }
 
@@ -226,7 +228,26 @@ router.get('/summary', authenticateToken, async (req: AuthRequest, res: Response
     partnerBonus = round2(partnerBonus);
     trustIncome = round2(trustIncome);
     dealsNetProfit = round2(dealsNetProfit);
-    const pnlDealsProfit = round2(tradeMargin + partnerBonus + trustIncome);
+    const pnlDealsProfit = round2(tradeMargin);
+    // TZ 13.12.2026: hisoblangan (kutilgan) va kassada (kelgan pul bo'yicha) foyda, agent ulushlari
+    const views = await moneyViewsFor(periodDeals as any);
+    let agentShares = 0;
+    let agentPaidOnDeals = 0;
+    let shareTotal = 0;
+    let shareReceived = 0;
+    let receivedGross = 0;
+    let receivedNet = 0;
+    for (const d of periodDeals) {
+      const v = views.get(d.id)?.money;
+      if (!v) continue;
+      agentShares += Number(d.agentAmount) || 0;
+      agentPaidOnDeals += v.agentPaid;
+      shareTotal += v.shareAmount;
+      shareReceived += v.received;
+      // Kassada: faqat pul kelgan qism hisoblanadi (kelgan − K); sof — agentga to'langan ham ayriladi
+      receivedGross += v.received - (Number(d.calculatedAmount) || 0);
+      receivedNet += v.received - (Number(d.calculatedAmount) || 0) - v.agentPaid;
+    }
     const dealsProfitDifference = round2(dealsNetProfit - pnlDealsProfit);
 
     // Operatsion xarajatlar: DDS chiqimlari, expenseType = OPEX (kategoriya nomi qaysi tilda bo'lishidan qat'i nazar)
@@ -351,7 +372,15 @@ router.get('/summary', authenticateToken, async (req: AuthRequest, res: Response
         tradeMargin, // savdo marjasi: Σ (sotuv narxi − yechilgan limit), sotilgan bitimlar
         partnerBonus, // hamkor bonusi 5% (Qodir aka / Green Bazar)
         trustIncome, // Trust daromadi 16% — hisoblash usuli (Σ trustDebtAmount)
-        dealsProfitComponents: pnlDealsProfit, // yuqoridagi uch qator yig'indisi
+        dealsProfitComponents: pnlDealsProfit,
+        // TZ 13.12.2026: hisoblangan ↔ kassada
+        agentShares: round2(agentShares), // Σ A — agent ulushlari (chek foydasidan allaqachon ayrilgan)
+        agentPaidOnDeals: round2(agentPaidOnDeals), // cheklarga bog'lab to'langan agent ulushi
+        dealsGrossBeforeAgent: round2(pnlDealsProfit + agentShares), // Σ (D − K)
+        shareTotal: round2(shareTotal), // Σ D — kutilgan kirim
+        shareReceived: round2(shareReceived), // shundan kelgan
+        receivedGross: round2(receivedGross), // kassada yalpi: kelgan − K
+        receivedNet: round2(receivedNet), // kassada sof: kelgan − K − agentga to'langan
         dealsProfitAdjustment: dealsProfitDifference, // bitim kartasidagi foyda qoidadan farq qilsa (0 bo'lishi kerak)
         dealsProfit: dealsNetProfit, // "Bitimlar bo'yicha foyda" = Σ Deal.profit = Bitimlar sahifasidagi "Sof foyda"
         // Operatsion xarajatlar (DDS, expenseType = OPEX)

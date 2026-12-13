@@ -417,9 +417,9 @@ describe("Ko'p tovarli sotuv: allocateProportional", () => {
     expect(trust.marginPct).toBe(0.16);
     for (const storeName of ['Trust', 'Qodir aka', 'Oddiy do\'kon']) {
       const full = CalculationService.calculateDeal({ ...base, storeName, status: 'IN_WAREHOUSE' as any });
-      expect(calcUnsoldDealProfit({ ...base, storeName })).toEqual({ profit: full.profit, marginPct: full.marginPct });
+      expect(calcUnsoldDealProfit({ ...base, storeName })).toMatchObject({ profit: full.profit, marginPct: full.marginPct });
     }
-    expect(calcUnsoldDealProfit({ ...base, storeName: 'Oddiy do\'kon' })).toEqual({ profit: 0, marginPct: 0 });
+    expect(calcUnsoldDealProfit({ ...base, storeName: 'Oddiy do\'kon' })).toMatchObject({ profit: 0, marginPct: 0 });
     expect(calcUnsoldDealProfit({ ...base, storeName: 'Qodir aka' }).profit).toBeGreaterThan(0);
   });
 });

@@ -388,7 +388,9 @@ describe.skipIf(!LOCAL)('Ledger integratsiyasi (faqat lokal baza)', () => {
       // Trust daromadi — hisoblash usuli: Σ trustDebtAmount
       expect(pnl.trustIncome).toBeCloseTo(Number(agg._sum.trustDebtAmount) || 0, 2);
       // Tarkib + tuzatish = bitimlar bo'yicha foyda; farq yashirilmaydi
-      expect(pnl.reconciliation.pnlDealsProfit).toBeCloseTo(pnl.tradeMargin + pnl.partnerBonus + pnl.trustIncome, 2);
+      // TZ 13.12.2026: hamkor bonusi / Trust qatorlari P&L'dan olib tashlandi — tarkib = bitta qator (D − K − A)
+      expect(pnl.reconciliation.pnlDealsProfit).toBeCloseTo(pnl.tradeMargin, 2);
+      expect(pnl.dealsGrossBeforeAgent).toBeCloseTo(pnl.tradeMargin + pnl.agentShares, 2);
       expect(pnl.dealsProfitComponents + pnl.dealsProfitAdjustment).toBeCloseTo(pnl.dealsProfit, 2);
       expect(pnl.reconciliation.difference).toBeCloseTo(pnl.dealsProfit - pnl.reconciliation.pnlDealsProfit, 2);
       expect(pnl.reconciliation.isReconciled).toBe(Math.abs(pnl.reconciliation.difference) < 1);

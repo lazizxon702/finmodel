@@ -27,6 +27,14 @@ import {
   unlinkedIncomes,
   unlinkedSheets,
 } from '../services/incomeReport.service';
+import {
+  dealProfitReport,
+  dealProfitSheets,
+  expectedExpensesReport,
+  expectedExpensesSheets,
+  expectedIncomesReport,
+  expectedIncomesSheets,
+} from '../services/profitReport.service';
 
 const router = Router();
 const VIEW_ROLES: Role[] = [Role.ADMIN, Role.CFO, Role.MANAGER, Role.COO, Role.VIEWER];
@@ -131,6 +139,46 @@ router.get('/providers', async (req: AuthRequest, res: Response) => {
     if (!p) return;
     const data = await providersReport(p);
     if (isXlsx(req)) return await sendXlsx(res, 'provayderlar', p, providersSheets(data));
+    return res.json(data);
+  } catch (e) {
+    return fail(res, e);
+  }
+});
+
+// ── TZ «прибыль по чекам» (13.12.2026) ──
+// GET /deal-profit?startDate&endDate&providerId?&storeId? — provayder → do'kon → chek: L, K, A, D, kutilgan / yalpi / sof, marja
+router.get('/deal-profit', async (req: AuthRequest, res: Response) => {
+  try {
+    const p = period(req, res);
+    if (!p) return;
+    const data = await dealProfitReport({ ...p, providerId: str(req.query.providerId), storeId: str(req.query.storeId) });
+    if (isXlsx(req)) return await sendXlsx(res, 'cheklar-foydasi-sxema', p, dealProfitSheets(data));
+    return res.json(data);
+  } catch (e) {
+    return fail(res, e);
+  }
+});
+
+// GET /expected-incomes?startDate&endDate&counterparty?&all=1 — bizga qarz: kontragent → chek (qoldiq, kutish kuni, muddati o'tgan) + avans
+router.get('/expected-incomes', async (req: AuthRequest, res: Response) => {
+  try {
+    const p = period(req, res);
+    if (!p) return;
+    const data = await expectedIncomesReport({ ...p, counterparty: str(req.query.counterparty), onlyOpen: req.query.all !== '1' });
+    if (isXlsx(req)) return await sendXlsx(res, 'kutilgan-kirimlar', p, expectedIncomesSheets(data));
+    return res.json(data);
+  } catch (e) {
+    return fail(res, e);
+  }
+});
+
+// GET /expected-expenses?startDate&endDate&agencyId?&all=1 — biz agentlarga qarz: agentlik → agent → chek
+router.get('/expected-expenses', async (req: AuthRequest, res: Response) => {
+  try {
+    const p = period(req, res);
+    if (!p) return;
+    const data = await expectedExpensesReport({ ...p, agencyId: str(req.query.agencyId), onlyOpen: req.query.all !== '1' });
+    if (isXlsx(req)) return await sendXlsx(res, 'kutilgan-chiqimlar', p, expectedExpensesSheets(data));
     return res.json(data);
   } catch (e) {
     return fail(res, e);

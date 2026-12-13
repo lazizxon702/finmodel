@@ -44,6 +44,7 @@ import kaizenRoutes from './routes/kaizen.routes';
 import periodsRoutes from './routes/periods.routes';
 import appDebtsRoutes from './routes/appDebts.routes';
 import incomeReportsRoutes from './routes/incomeReports.routes';
+import shareSchemesRoutes from './routes/shareSchemes.routes';
 import staffRoutes from './routes/staff.routes';
 import attendanceRoutes from './routes/attendance.routes';
 
@@ -94,6 +95,7 @@ app.use('/api/kaizen', kaizenRoutes);
 app.use('/api/periods', periodsRoutes);
 app.use('/api/app-debts', appDebtsRoutes);
 app.use('/api/income-reports', incomeReportsRoutes);
+app.use('/api/share-schemes', shareSchemesRoutes);
 app.use('/api/staff', staffRoutes);
 app.use('/api/attendance', attendanceRoutes);
 

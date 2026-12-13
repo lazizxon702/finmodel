@@ -1,3 +1,4 @@
+import { lockedSchemeOf, withProfitExtras } from './profitRules.service';
 import {
   AccountType,
   DdsSource,
@@ -94,7 +95,7 @@ export async function loadActiveCommissionRules(db: Db = prisma) {
     include: { store: true, provider: true, agency: true },
     orderBy: { priority: 'desc' },
   });
-  return rules.map((r) => ({
+  return withProfitExtras(rules.map((r) => ({
     storeName: r.store?.name || null,
     providerName: r.provider?.name || null,
     agencyName: r.agency?.name || null,
@@ -103,7 +104,7 @@ export async function loadActiveCommissionRules(db: Db = prisma) {
     validFrom: r.validFrom,
     validTo: r.validTo,
     priority: r.priority,
-  }));
+  })), db);
 }
 
 /**
@@ -124,6 +125,12 @@ export async function computeDealProfitForStatus(dealId: string, status: DealSta
       store: { select: { name: true } },
       provider: { select: { name: true } },
       agency: { select: { name: true } },
+      shareScheme: true,
+      shareValue: true,
+      shareCounterparty: true,
+      sharePayDays: true,
+      agentPctOverride: true,
+      daftarShareAmount: true,
     },
   });
   if (!d) return null;
@@ -140,10 +147,13 @@ export async function computeDealProfitForStatus(dealId: string, status: DealSta
       status,
       date: d.date,
       agencyName: d.agency?.name,
+      lockedScheme: lockedSchemeOf(d),
+      agentPctOverride: d.agentPctOverride === null ? null : Number(d.agentPctOverride),
+      daftarShareAmount: d.daftarShareAmount === null ? null : Number(d.daftarShareAmount),
     },
     await loadActiveCommissionRules(db)
   );
-  return { profit: r.profit, marginPct: r.marginPct };
+  return { profit: r.profit, marginPct: r.marginPct, shareAmount: r.shareAmount, shareEstimated: r.shareEstimated };
 }
 
 /**
@@ -216,6 +226,12 @@ async function resetDealsToWarehouse(tx: Tx, where: Prisma.DealWhereInput) {
       store: { select: { name: true } },
       provider: { select: { name: true } },
       agency: { select: { name: true } },
+      shareScheme: true,
+      shareValue: true,
+      shareCounterparty: true,
+      sharePayDays: true,
+      agentPctOverride: true,
+      daftarShareAmount: true,
     },
   });
   if (!deals.length) return;
@@ -234,6 +250,9 @@ async function resetDealsToWarehouse(tx: Tx, where: Prisma.DealWhereInput) {
         imeiBarcode: d.imeiBarcode || undefined,
         date: d.date,
         agencyName: d.agency?.name,
+        lockedScheme: lockedSchemeOf(d),
+        agentPctOverride: d.agentPctOverride === null ? null : Number(d.agentPctOverride),
+        daftarShareAmount: d.daftarShareAmount === null ? null : Number(d.daftarShareAmount),
       },
       rules
     );
@@ -305,6 +324,9 @@ export async function applySaleToDeals(tx: Tx, saleId: string) {
         paymentStatus: s.paymentStatus as PaymentStatus,
         profit: s.profit,
         marginPct: s.marginPct,
+        // TZ 13.12.2026: sotilgan chekda ulush D = sotuv narxi (xaridor to'laydi); asl sxema surati saqlanadi
+        shareAmount: s.priceShare,
+        shareEstimated: false,
         debtDueDate: sale.debtDueDate,
         paidCashUzs: s.paidCashUzs,
         paidBank: s.paidBank,
