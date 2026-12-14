@@ -777,6 +777,8 @@ model Employee {
   manager     Employee?       @relation("EmployeeManager", fields: [managerId], references: [id], onDelete: SetNull)
   reports     Employee[]      @relation("EmployeeManager")
   weeklyDayOff Int? // haftalik dam olish kuni: 1 = dushanba … 7 = yakshanba (6/1 jadval)
+  workStart   String? // shaxsiy ish boshlanishi "13:00" (bo'sh — Sozlamalardagi umumiy vaqt); 14.12.2026
+  workEnd     String? // shaxsiy ish tugashi "20:00" (bo'sh — umumiy "Ketdim" vaqti)
   status      String          @default("ISHLAYDI") // SINOVDA | ISHLAYDI | BOSHAGAN
   level       String? // STAJYOR | ASOSIY | KUCHLI (keyingi bosqich; oklad bilan birga faqat admin ko'radi)
   workDays    WorkDay[]

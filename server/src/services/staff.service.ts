@@ -16,6 +16,8 @@ export interface OrgEmployee {
   status: string;
   isActive: boolean;
   weeklyDayOff: number | null;
+  workStart: string | null;
+  workEnd: string | null;
   hireDate: Date;
 }
 
@@ -26,7 +28,7 @@ export async function loadOrg(): Promise<OrgEmployee[]> {
   return prisma.employee.findMany({
     select: {
       id: true, fullName: true, position: true, managerId: true, userId: true, status: true, isActive: true,
-      weeklyDayOff: true, hireDate: true,
+      weeklyDayOff: true, workStart: true, workEnd: true, hireDate: true,
     },
     orderBy: { fullName: 'asc' },
   });

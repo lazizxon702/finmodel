@@ -38,6 +38,8 @@ interface Employee {
   username: string | null;
   role: string | null;
   weeklyDayOff: number | null;
+  workStart: string | null;
+  workEnd: string | null;
   hireDate: string;
   status: string;
   isActive: boolean;
@@ -54,7 +56,7 @@ interface UserOption {
 
 const STATUS_TONE: Record<string, Tone> = { SINOVDA: 'warning', ISHLAYDI: 'success', BOSHAGAN: 'neutral' };
 const EMPTY_FORM = {
-  fullName: '', phone: '', telegram: '', position: '', department: 'Asosiy', managerId: '', weeklyDayOff: '', hireDate: '',
+  fullName: '', phone: '', telegram: '', position: '', department: 'Asosiy', managerId: '', weeklyDayOff: '', workStart: '', workEnd: '', hireDate: '',
   status: 'ISHLAYDI', userId: '', level: '', baseSalary: '', reason: '',
 };
 
@@ -123,6 +125,8 @@ export const StaffPage: React.FC = () => {
       department: e.department || 'Asosiy',
       managerId: e.managerId || '',
       weeklyDayOff: e.weeklyDayOff ? String(e.weeklyDayOff) : '',
+      workStart: e.workStart || '',
+      workEnd: e.workEnd || '',
       hireDate: toYmdTashkent(e.hireDate),
       status: e.status,
       userId: e.userId || '',
@@ -274,6 +278,7 @@ export const StaffPage: React.FC = () => {
                   <Th>{t('staff.f_manager')}</Th>
                   <Th>{t('staff.f_phone')}</Th>
                   <Th>{t('staff.f_dayoff')}</Th>
+                  <Th>{t('staff.f_hours')}</Th>
                   <Th>{t('staff.f_hire')}</Th>
                   <Th>{t('staff.f_login')}</Th>
                   <Th>{t('staff.f_status')}</Th>
@@ -290,6 +295,7 @@ export const StaffPage: React.FC = () => {
                     <Td>{(e.managerId && byId.get(e.managerId)?.fullName) || <span className="text-fg-muted">—</span>}</Td>
                     <Td>{e.phone || '—'}</Td>
                     <Td>{e.weeklyDayOff ? t(`weekday.${e.weeklyDayOff}`) : '—'}</Td>
+                    <Td>{e.workStart || e.workEnd ? `${e.workStart || '…'}–${e.workEnd || '…'}` : <span className="text-fg-muted">{t('staff.f_hours_common')}</span>}</Td>
                     <Td>{formatDate(e.hireDate)}</Td>
                     <Td>{e.username || '—'}</Td>
                     <Td>
@@ -376,6 +382,13 @@ export const StaffPage: React.FC = () => {
                 </option>
               ))}
             </Select>
+          </Field>
+          <Field label={t('staff.f_hours')} hint={t('staff.f_hours_hint')}>
+            <div className="flex items-center gap-2">
+              <Input type="time" value={form.workStart} onChange={set('workStart')} aria-label={t('staff.f_work_start')} />
+              <span className="text-fg-muted">—</span>
+              <Input type="time" value={form.workEnd} onChange={set('workEnd')} aria-label={t('staff.f_work_end')} />
+            </div>
           </Field>
           <Field label={t('staff.f_hire')}>
             <Input type="date" value={form.hireDate} onChange={set('hireDate')} />

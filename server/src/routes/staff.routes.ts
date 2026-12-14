@@ -4,7 +4,7 @@ import { prisma } from '../lib/prisma';
 import { AuthRequest, authenticateToken } from '../middleware/auth.middleware';
 import { loadOrg, visibleEmployeeIds, wouldCycle } from '../services/staff.service';
 import { getWorkRules, saveWorkRules } from '../services/settings.service';
-import { WORK_RULE_DEFAULTS } from '../services/calculation.service';
+import { WORK_RULE_DEFAULTS, cleanWorkTime, workHoursProblem } from '../services/calculation.service';
 import { clientIp } from '../lib/clientIp';
 
 /**
@@ -35,7 +35,7 @@ const bad = (message: string, status = 400) => Object.assign(new Error(message),
 
 const SELECT = {
   id: true, fullName: true, phone: true, telegram: true, position: true, department: true, managerId: true, userId: true,
-  weeklyDayOff: true, hireDate: true, status: true, isActive: true, level: true, baseSalary: true,
+  weeklyDayOff: true, workStart: true, workEnd: true, hireDate: true, status: true, isActive: true, level: true, baseSalary: true,
 } as const;
 
 function view(e: Prisma.EmployeeGetPayload<{ select: typeof SELECT }>, admin: boolean, users: Map<string, { username: string; role: string }>) {
@@ -52,6 +52,8 @@ function view(e: Prisma.EmployeeGetPayload<{ select: typeof SELECT }>, admin: bo
     username: u?.username || null,
     role: u?.role || null,
     weeklyDayOff: e.weeklyDayOff,
+    workStart: e.workStart,
+    workEnd: e.workEnd,
     hireDate: e.hireDate,
     status: e.status,
     isActive: e.isActive,
@@ -134,6 +136,22 @@ async function readBody(b: any, me: { role: string }, existingId: string | null)
   if (has('weeklyDayOff')) {
     const n = Number(b.weeklyDayOff);
     data.weeklyDayOff = Number.isInteger(n) && n >= 1 && n <= 7 ? n : null;
+  }
+  // Shaxsiy ish vaqti (bo'sh — umumiy Sozlamalar vaqti)
+  for (const k of ['workStart', 'workEnd'] as const) {
+    if (!has(k)) continue;
+    const r = cleanWorkTime(b[k]);
+    if ('error' in r) throw bad(r.error);
+    data[k] = r.value;
+  }
+  if (has('workStart') || has('workEnd')) {
+    const cur = existingId && (!has('workStart') || !has('workEnd'))
+      ? await prisma.employee.findUnique({ where: { id: existingId }, select: { workStart: true, workEnd: true } })
+      : null;
+    const start = has('workStart') ? (data.workStart as string | null) : cur?.workStart ?? null;
+    const end = has('workEnd') ? (data.workEnd as string | null) : cur?.workEnd ?? null;
+    const problem = workHoursProblem(start, end);
+    if (problem) throw bad(problem);
   }
   if (has('hireDate') && b.hireDate) {
     const d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(String(b.hireDate)) ? `${b.hireDate}T09:00:00+05:00` : String(b.hireDate));

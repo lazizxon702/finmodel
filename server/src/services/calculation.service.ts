@@ -1701,6 +1701,52 @@ export function unmarkedDayState(
   return 'ABSENT';
 }
 
+// ─────────────── Shaxsiy ish vaqti (egasi, 14.12.2026: call-markaz operatorlari grafigi) ───────────────
+const HM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const minutesToHm = (m: number) => {
+  const v = Math.max(0, Math.min(23 * 60 + 59, Math.round(m)));
+  return `${String(Math.floor(v / 60)).padStart(2, '0')}:${String(v % 60).padStart(2, '0')}`;
+};
+
+/** Xodimning ish vaqti maydoni: "9:00" → "09:00"; bo'sh → null; noto'g'ri → xato matni */
+export function cleanWorkTime(raw: unknown): { value: string | null } | { error: string } {
+  const v = String(raw ?? '').trim().replace('.', ':');
+  if (!v) return { value: null };
+  const m = v.match(/^(\d{1,2}):(\d{2})$/);
+  const hm = m ? `${m[1].padStart(2, '0')}:${m[2]}` : v;
+  return HM_RE.test(hm) ? { value: hm } : { error: "Ish vaqti SS:DD ko'rinishida bo'lishi kerak (masalan 13:00)" };
+}
+
+/** Boshlanish va tugash vaqti birga to'g'rimi (tugash boshlanishdan keyin) */
+export function workHoursProblem(start: string | null, end: string | null): string | null {
+  if (start && end && hmToMinutes(end) <= hmToMinutes(start)) return 'Ish tugash vaqti boshlanishdan keyin bo\'lishi kerak';
+  return null;
+}
+
+/**
+ * Xodimning shaxsiy davomat qoidalari. Ish boshlanishi yozilgan bo'lsa, umumiy oraliqlar shu vaqtga suriladi:
+ *   "O'z vaqtida" = boshlanish; "Kech (50%)" oralig'i, "Kelmadi" muddati va "Keldim" ochilishi — umumiy qoidadagi
+ *   farq bilan (standart: +15 daqiqa, +2 soat, −2 soat). Ish tugashi yozilgan bo'lsa — "Ketdim" shu vaqtdan.
+ *   Bo'sh maydon — Sozlamalardagi umumiy vaqt.
+ */
+export function rulesForEmployee(rules: WorkRules, emp: { workStart?: string | null; workEnd?: string | null } | null | undefined): WorkRules {
+  const start = emp?.workStart && HM_RE.test(emp.workStart) ? emp.workStart : null;
+  const end = emp?.workEnd && HM_RE.test(emp.workEnd) ? emp.workEnd : null;
+  if (!start && !end) return rules;
+  const out: WorkRules = { ...rules };
+  if (start) {
+    const base = hmToMinutes(rules.attOnTimeUntil);
+    const s = hmToMinutes(start);
+    out.attOnTimeUntil = start;
+    out.attLate50Until = minutesToHm(s + (hmToMinutes(rules.attLate50Until) - base));
+    out.attAbsentAfter = minutesToHm(s + (hmToMinutes(rules.attAbsentAfter) - base));
+    out.attOpenFrom = minutesToHm(s - (base - hmToMinutes(rules.attOpenFrom)));
+    out.attNotifyAt = minutesToHm(s + (hmToMinutes(rules.attNotifyAt) - base));
+  }
+  if (end) out.attLeaveFrom = end;
+  return out;
+}
+
 /** Ikki nuqta orasidagi masofa, metr (haversine) */
 export function distanceMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
   const R = 6371000;
