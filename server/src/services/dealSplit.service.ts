@@ -126,6 +126,8 @@ export async function splitDealByItems(dealId: string, itemIds: string[], userId
           status: DealStatus.IN_WAREHOUSE,
           statusChangeReason: `№${d.dealNumber} chekidan ajratildi (tovar alohida sotiladi)`,
           botDealId: null,
+          // Shartnoma raqami noyob (23.11): ajratilgan chekka asl raqam + yangi chek raqami (aks holda sotuv P2002 bilan yiqiladi)
+          contractNumber: d.contractNumber ? `${d.contractNumber} (№${dealNumber})` : null,
           note: `№${d.dealNumber} chekidan ajratildi: tovar alohida sotiladi.`,
         } as any,
       });
