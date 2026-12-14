@@ -48,6 +48,8 @@ export interface DealPrefill {
   customerPhone1?: string;
   customerPhone2?: string;
   customerLimit?: number;
+  /** TZ Meta Ads: Target → Lidlar → "Chek yaratish" */
+  leadId?: string;
 }
 
 interface Props {
@@ -104,7 +106,21 @@ interface FormState {
   autoDdsExpense: boolean;
   ddsAccount: AccountCode;
   note: string;
+  /** TZ Meta Ads: META | OWN | REFERRAL | OTHER | '' (tanlanmagan — telefon bo'yicha avtomatik) */
+  clientSource: string;
+  leadId: string;
 }
+
+/** GET /api/meta/lead-options — bo'sh reklama lidlari */
+interface LeadOption {
+  id: string;
+  leadNumber: number;
+  fullName: string | null;
+  phone: string | null;
+  leadAtLabel: string;
+  agentName?: string;
+}
+const CLIENT_SOURCES = ['META', 'OWN', 'REFERRAL', 'OTHER'] as const;
 
 const DISCOUNT_PRESETS = [20, 25, 28, 30, 33, 35, 40];
 
@@ -134,6 +150,8 @@ function initialForm(deal: Deal | null, prefill: DealPrefill | null | undefined,
       autoDdsExpense: false,
       ddsAccount: 'CASH',
       note: deal.note || '',
+      clientSource: deal.clientSource || '',
+      leadId: deal.leadId || '',
     };
   }
   const limit = Number(prefill?.customerLimit) || 10000000;
@@ -162,6 +180,8 @@ function initialForm(deal: Deal | null, prefill: DealPrefill | null | undefined,
     autoDdsExpense: true,
     ddsAccount: 'CASH',
     note: '',
+    clientSource: prefill?.leadId ? 'META' : '',
+    leadId: prefill?.leadId || '',
   };
 }
 
@@ -292,6 +312,22 @@ export const DealFormModal: React.FC<Props> = ({ deal, prefill, stores, provider
 
   // Provayder → do'konlar (egasi, 23.11.2026): faqat faol do'konlar; "Trust 1" — faqat Trust; ro'yxat yoqilgan bo'lsa —
   // provayderga biriktirilgan do'konlar (biriktirilmagan provayderda hamma faol do'kon). Tahrirda chekning o'z do'koni har doim ro'yxatda.
+  // TZ Meta Ads: "Meta reklama" tanlansa — shu telefon bilan (yoki o'z doirasidagi) bo'sh lidlar
+  const [leadOptions, setLeadOptions] = useState<LeadOption[]>([]);
+  useEffect(() => {
+    if (form.clientSource !== 'META') return;
+    const timer = setTimeout(() => {
+      const params: Record<string, string> = {};
+      if (isUzPhone(form.customerPhone1)) params.phone = form.customerPhone1;
+      if (deal?.id) params.dealId = deal.id;
+      axios
+        .get('/api/meta/lead-options', { params })
+        .then((r) => setLeadOptions(Array.isArray(r.data?.items) ? r.data.items : []))
+        .catch(() => setLeadOptions([]));
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [form.clientSource, form.customerPhone1, deal?.id]);
+
   const [pairMap, setPairMap] = useState<{ enabled: boolean; map: Record<string, string[]> } | null>(null);
   useEffect(() => {
     axios
@@ -425,6 +461,11 @@ export const DealFormModal: React.FC<Props> = ({ deal, prefill, stores, provider
         payload.salePrice = Number(deal.salePrice) || 0;
         payload.receivedFromBuyer = Number(deal.receivedFromBuyer) || 0;
       }
+
+      // TZ Meta Ads: manba bo'sh — null (server telefon bo'yicha o'zi bog'laydi); lid faqat "Meta reklama"da
+      payload.clientSource = form.clientSource || null;
+      if (form.clientSource === 'META' && form.leadId) payload.leadId = form.leadId;
+      else delete payload.leadId;
 
       const res = deal ? await axios.put(`/api/deals/${deal.id}`, payload) : await axios.post('/api/deals', payload);
       // Yangi chek: tanlangan hujjatlar endi yuklanadi; xato bo'lsa chek baribir saqlangan — Batafsil'dan qayta qo'shiladi
@@ -586,6 +627,33 @@ export const DealFormModal: React.FC<Props> = ({ deal, prefill, stores, provider
             <Field label={t('dealsPage.contract_number')} required hint={t('dealsPage.contract_number_hint')}>
               <Input value={form.contractNumber} autoComplete="off" onChange={(e) => set({ contractNumber: e.target.value })} />
             </Field>
+            <Field label={t('dealsPage.client_source')} hint={form.clientSource === 'META' ? t('dealsPage.client_source_hint') : undefined}>
+              <Select value={form.clientSource} onChange={(e) => set({ clientSource: e.target.value, leadId: e.target.value === 'META' ? form.leadId : '' })}>
+                <option value="">{t('dealsPage.cs_none')}</option>
+                {CLIENT_SOURCES.map((c) => (
+                  <option key={c} value={c}>
+                    {t(`dealsPage.cs_${c}`)}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            {form.clientSource === 'META' && (
+              <Field label={t('dealsPage.lead_pick')} hint={!leadOptions.length ? t('dealsPage.lead_none') : undefined}>
+                <Select value={form.leadId} onChange={(e) => set({ leadId: e.target.value })}>
+                  <option value="">{t('dealsPage.lead_auto')}</option>
+                  {leadOptions.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      №{l.leadNumber} · {l.fullName || '—'} · {l.phone ? `+${l.phone}` : ''} · {l.leadAtLabel}{l.agentName ? ` · ${l.agentName}` : ''}
+                    </option>
+                  ))}
+                  {form.leadId && !leadOptions.some((l) => l.id === form.leadId) && (
+                    <option value={form.leadId}>
+                      {deal?.lead ? t('dealsPage.lead_linked', { n: deal.lead.leadNumber, agent: deal.lead.agent?.name || '—' }) : form.leadId}
+                    </option>
+                  )}
+                </Select>
+              </Field>
+            )}
           </div>
 
           {/* Hujjat: shartnoma surati, ilova skrini yoki tasdiq xati — kamida bittasisiz chek tasdiqlanmaydi */}

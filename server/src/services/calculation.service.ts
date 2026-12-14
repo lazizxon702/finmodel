@@ -2279,3 +2279,245 @@ export function similarNames<T extends { name: string }>(name: string, list: T[]
     return Math.min(o.length, k.length) >= 4 && lev(o, k) <= (Math.max(o.length, k.length) >= 7 ? 2 : 1);
   });
 }
+
+// ─────────────────────────── TZ Meta Ads (15.12.2026): reklama → lid → chek, agentlar bo'yicha ───────────────────────────
+/** Lid holatlari (TZ jadvali). DEAL_CREATED, SUCCESS, PROVIDER_REFUSED — chek bo'yicha avtomatik */
+export const AD_LEAD_STATUSES = ['NEW', 'NO_ANSWER', 'QUALIFIED', 'CLIENT_REFUSED', 'PROVIDER_REFUSED', 'DUPLICATE', 'DEAL_CREATED', 'SUCCESS'] as const;
+export type AdLeadStatus = (typeof AD_LEAD_STATUSES)[number];
+/** Agent qo'lda qo'yadigan holatlar */
+export const AD_LEAD_MANUAL_STATUSES: AdLeadStatus[] = ['NEW', 'NO_ANSWER', 'QUALIFIED', 'CLIENT_REFUSED', 'DUPLICATE'];
+/** Sabab majburiy holatlar */
+export const AD_LEAD_REASON_STATUSES: AdLeadStatus[] = ['CLIENT_REFUSED', 'PROVIDER_REFUSED'];
+export const AD_CLIENT_SOURCES = ['META', 'OWN', 'REFERRAL', 'OTHER'] as const;
+export const META_SPLIT_MODES = ['NONE', 'LEADS', 'EQUAL', 'MANUAL'] as const;
+
+export const META_DEFAULTS = {
+  agencyName: 'Jahongir',
+  linkWindowDays: 30,
+  duplicateDays: 30,
+  cplThresholdUzs: 0,
+  graphVersion: 'v21.0',
+};
+
+/** Lid telefoni: "998XXXXXXXXX" (TZ). Noto'g'ri bo'lsa null */
+export function normalizeLeadPhone(value: unknown): string | null {
+  const digits = String(value ?? '').replace(/\D/g, '');
+  if (digits.length === 12 && digits.startsWith('998')) return digits;
+  if (digits.length === 9) return `998${digits}`;
+  if (digits.length === 10 && digits.startsWith('8')) return `998${digits.slice(1)}`;
+  return null;
+}
+
+/** Lahzaning Toshkentdagi kuni "YYYY-MM-DD" */
+export function tashkentYmd(date: Date | string): string {
+  return tashkentClock(new Date(date)).ymd;
+}
+
+/** "YYYY-MM-DD" ga n kun qo'shadi */
+export function addDaysYmd(ymd: string, days: number): string {
+  const d = new Date(`${ymd}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+/**
+ * Reklama nomidan agentni topish (TZ: ad → adset → kampaniya nomi; "JAH_Iroda_iPhone17_1412").
+ * Nom so'zlarga bo'linadi (_ - . bo'shliq), har so'z personNameKey bilan agent ismining birinchi so'ziga yoki to'liq ismiga solishtiriladi.
+ * synonyms: { "Ирода": "Iroda" } — qo'shimcha (kalit va qiymat personNameKey bilan solishtiriladi).
+ * Bir nomda ikki xil agent topilsa — bu nom bo'yicha aniqlanmaydi (keyingi nomga o'tiladi).
+ */
+export function matchAgentByName(
+  names: (string | null | undefined)[],
+  agents: { id: string; name: string; priority?: number }[],
+  synonyms: Record<string, string> = {}
+): string | null {
+  // Bir agentlikda bir odam ikki yozuv bo'lishi mumkin ("Gulnur" va "Гулнур") — ustunligi (priority) katta yozuv tanlanadi;
+  // teng bo'lsa — aniqlanmaydi
+  const keyToAgent = new Map<string, string>();
+  const keyPrio = new Map<string, number>();
+  const ambiguous = new Set<string>();
+  const prioOf = new Map(agents.map((a) => [a.id, a.priority ?? 0]));
+  const put = (k: string, id: string) => {
+    if (!k) return;
+    const pr = prioOf.get(id) ?? 0;
+    if (!keyToAgent.has(k)) {
+      keyToAgent.set(k, id);
+      keyPrio.set(k, pr);
+    } else if (keyToAgent.get(k) !== id) {
+      const cur = keyPrio.get(k) ?? 0;
+      if (pr > cur) {
+        keyToAgent.set(k, id);
+        keyPrio.set(k, pr);
+        ambiguous.delete(k);
+      } else if (pr === cur) ambiguous.add(k);
+    }
+  };
+  for (const a of agents) {
+    const full = personNameKey(a.name);
+    put(full.replace(/\s/g, ''), a.id);
+    put(full.split(' ')[0] || '', a.id);
+  }
+  for (const [alias, target] of Object.entries(synonyms)) {
+    const tk = personNameKey(target).replace(/\s/g, '');
+    const id = keyToAgent.get(tk) || keyToAgent.get(personNameKey(target).split(' ')[0] || '');
+    if (id) put(personNameKey(alias).replace(/\s/g, ''), id);
+  }
+  for (const n of names) {
+    if (!n) continue;
+    const tokens = String(n).split(/[_\-.\s|/,]+/).map((t) => personNameKey(t).replace(/\s/g, '')).filter(Boolean);
+    const found = new Set<string>();
+    for (const t of tokens) if (keyToAgent.has(t) && !ambiguous.has(t)) found.add(keyToAgent.get(t)!);
+    if (found.size === 1) return [...found][0];
+  }
+  return null;
+}
+
+/**
+ * Umumiy reklama xarajatini agentlarga bo'lish (TZ): LEADS — shu kungi lidlar soniga mutanosib (lid bo'lmasa — teng),
+ * EQUAL — teng, MANUAL — foizlar (yig'indisi 100 ga normallashtiriladi). Oxirgi agent yaxlitlash qoldig'ini oladi —
+ * jami har doim xarajatga teng (hech narsa yo'qolmaydi, ikki marta sanalmaydi).
+ */
+export function splitSpend(
+  amount: number,
+  mode: string,
+  agentIds: string[],
+  opts: { leads?: Record<string, number>; shares?: Record<string, number> } = {}
+): { agentId: string; amount: number }[] {
+  const ids = [...new Set(agentIds.filter(Boolean))];
+  if (!ids.length) return [];
+  let weights = ids.map(() => 1);
+  if (mode === 'LEADS') {
+    const w = ids.map((id) => Math.max(0, Number(opts.leads?.[id]) || 0));
+    if (w.some((x) => x > 0)) weights = w;
+  } else if (mode === 'MANUAL') {
+    const w = ids.map((id) => Math.max(0, Number(opts.shares?.[id]) || 0));
+    if (w.some((x) => x > 0)) weights = w;
+  }
+  const sum = weights.reduce((s, x) => s + x, 0);
+  let left = round2(amount);
+  const out: { agentId: string; amount: number }[] = [];
+  ids.forEach((id, i) => {
+    const a = i === ids.length - 1 ? left : round2((amount * weights[i]) / sum);
+    left = round2(left - a);
+    out.push({ agentId: id, amount: a });
+  });
+  return out;
+}
+
+/** Meta insights "actions" ichidan lidlar soni: lead → leadgen_grouped → onsite lead → xabar boshlangan suhbatlar */
+export function metaLeadCount(actions: { action_type?: string; value?: string | number }[] | null | undefined): number {
+  if (!Array.isArray(actions)) return 0;
+  const get = (t: string) => {
+    const a = actions.find((x) => x.action_type === t);
+    return a ? Math.round(Number(a.value) || 0) : null;
+  };
+  for (const t of ['lead', 'leadgen_grouped', 'onsite_conversion.lead_grouped', 'onsite_conversion.messaging_conversation_started_7d']) {
+    const v = get(t);
+    if (v != null) return v;
+  }
+  return 0;
+}
+
+/**
+ * Chek uchun lid tanlash (TZ): telefon mos (chekning 1/2-telefoni = lid telefoni), chek sanasi lid kunidan oldin emas va
+ * `windowDays` kundan keyin emas; bir nechta mos lid bo'lsa — chekdan oldingi ENG OXIRGI lid.
+ */
+export function pickLeadForDeal(
+  leads: { id: string; phone: string | null; leadAt: Date | string }[],
+  deal: { phones: (string | null | undefined)[]; date: Date | string },
+  windowDays: number = META_DEFAULTS.linkWindowDays
+): string | null {
+  const phones = new Set(deal.phones.map((p) => normalizeLeadPhone(p)).filter(Boolean) as string[]);
+  if (!phones.size) return null;
+  const dealYmd = tashkentYmd(deal.date);
+  let best: { id: string; at: number } | null = null;
+  for (const l of leads) {
+    if (!l.phone || !phones.has(l.phone)) continue;
+    const leadYmd = tashkentYmd(l.leadAt);
+    if (dealYmd < leadYmd || dealYmd > addDaysYmd(leadYmd, windowDays)) continue;
+    const at = new Date(l.leadAt).getTime();
+    if (!best || at > best.at) best = { id: l.id, at };
+  }
+  return best ? best.id : null;
+}
+
+/**
+ * "Muvaffaqiyatli mijoz" (TZ voronka 7-qadam): tasdiqlangan chek va tovar sotilgan / pul tushgan (SOLD, MONEY_RECEIVED);
+ * Rebus / Iman cheklari — tasdiqlangan bo'lsa yetarli.
+ */
+export function isAdSuccessDeal(d: { approvalStatus?: string | null; status?: string | null; providerName?: string | null; storeName?: string | null }): boolean {
+  if (d.approvalStatus !== 'APPROVED') return false;
+  if (d.status === 'SOLD' || d.status === 'MONEY_RECEIVED') return true;
+  const names = `${d.providerName || ''} ${d.storeName || ''}`.toLowerCase();
+  return /rebus|iman/.test(names);
+}
+
+/** Chek bo'yicha lidning avtomatik holati (chek yo'q — null: qo'lda qo'yilgan holat qoladi) */
+export function autoLeadStatus(deal: { approvalStatus?: string | null; status?: string | null; providerName?: string | null; storeName?: string | null } | null): AdLeadStatus | null {
+  if (!deal) return null;
+  if (deal.approvalStatus === 'REJECTED') return 'PROVIDER_REFUSED';
+  if (isAdSuccessDeal(deal)) return 'SUCCESS';
+  return 'DEAL_CREATED';
+}
+
+/** Lid holatini qo'lda o'zgartirish qoidasi: xato matni yoki null */
+export function adLeadStatusProblem(next: string, reason: string | null | undefined, hasDeal: boolean): string | null {
+  if (!(AD_LEAD_STATUSES as readonly string[]).includes(next)) return "Noma'lum holat";
+  if (hasDeal) return "Lid chekka bog'langan — holati chek bo'yicha avtomatik o'zgaradi";
+  if (!AD_LEAD_MANUAL_STATUSES.includes(next as AdLeadStatus) && next !== 'PROVIDER_REFUSED') return 'Bu holat avtomatik qo\'yiladi';
+  if (AD_LEAD_REASON_STATUSES.includes(next as AdLeadStatus) && String(reason || '').trim().length < 3) return 'Rad etish sababi majburiy';
+  return null;
+}
+
+export interface AdFunnelCounts {
+  spend: number; // so'mda (Р)
+  impressions: number;
+  reach: number;
+  clicks: number;
+  leads: number;
+  qualified: number;
+  applications: number;
+  approved: number;
+  success: number;
+  profitReceived: number;
+  withdrawn: number; // muvaffaqiyatli cheklar yechilgan limiti
+  profit: number; // П — muvaffaqiyatli cheklar foydasi (agent ulushi ayrilgan)
+  agentShare: number;
+}
+
+/** TZ "Формулы": nolga bo'linish → null (ekranda "—") */
+export function adMetrics(c: AdFunnelCounts) {
+  const div = (a: number, b: number) => (b > 0 ? round2(a / b) : null);
+  const pct = (a: number, b: number) => (b > 0 ? Math.round((a / b) * 10000) / 100 : null);
+  const R = round2(c.spend);
+  const P = round2(c.profit);
+  return {
+    ctr: pct(c.clicks, c.impressions),
+    cpc: div(R, c.clicks),
+    cpm: c.impressions > 0 ? round2((R / c.impressions) * 1000) : null,
+    cpl: div(R, c.leads),
+    costPerApplication: div(R, c.applications),
+    costPerApproved: div(R, c.approved),
+    cac: div(R, c.success),
+    convClickLead: pct(c.leads, c.clicks),
+    convLeadApplication: pct(c.applications, c.leads),
+    approvalRate: pct(c.approved, c.applications),
+    convLeadClient: pct(c.success, c.leads),
+    avgLimit: div(c.withdrawn, c.success),
+    profitAfterAds: round2(P - R),
+    romi: R > 0 ? Math.round(((P - R) / R) * 10000) / 100 : null,
+    profitPerSum: div(P, R),
+    maxCac: div(P, c.success),
+  };
+}
+
+/** Bo'sh voronka hisoblagichi */
+export function emptyAdCounts(): AdFunnelCounts {
+  return { spend: 0, impressions: 0, reach: 0, clicks: 0, leads: 0, qualified: 0, applications: 0, approved: 0, success: 0, profitReceived: 0, withdrawn: 0, profit: 0, agentShare: 0 };
+}
+
+/** Kunlik qiymatlar ketma-ketligida oxirgi `days` kun hammasi `threshold` dan yuqorimi (CPL ogohlantirishi) */
+export function lastDaysAbove(values: (number | null)[], threshold: number, days: number): boolean {
+  if (!(threshold > 0) || values.length < days) return false;
+  return values.slice(-days).every((v) => v != null && v > threshold);
+}

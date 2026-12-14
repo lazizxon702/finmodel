@@ -115,6 +115,10 @@ export interface DealItem {
 }
 
 export interface Deal {
+  /** TZ Meta Ads: mijoz manbai va bog'langan reklama lidi */
+  clientSource?: string | null;
+  leadId?: string | null;
+  lead?: { id: string; leadNumber: number; agentId: string | null; source: string; status: string; agent?: { name: string } | null } | null;
   id: string;
   dealNumber: number;
   date: string;

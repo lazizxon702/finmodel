@@ -53,6 +53,20 @@ import {
 } from '../services/sale.service';
 import { pushDealToGoogleSheets } from '../services/sheetsSync.service';
 import { notifyAdmins } from '../services/notification.service';
+import { leadLinkProblem, linkDealToLead } from '../services/meta.service';
+import { AD_CLIENT_SOURCES } from '../services/calculation.service';
+
+/** TZ Meta Ads: chek formasidagi "Mijoz manbai" va lid. Xato bo'lsa matn qaytaradi */
+async function clientSourceProblem(body: any, dealId?: string | null): Promise<string | null> {
+  if (body.clientSource !== undefined && body.clientSource !== null && body.clientSource !== '' && !(AD_CLIENT_SOURCES as readonly string[]).includes(String(body.clientSource))) {
+    return "Mijoz manbai noto'g'ri";
+  }
+  if (body.leadId) {
+    if (body.clientSource && body.clientSource !== 'META') return "Lid faqat 'Meta reklama' manbasida tanlanadi";
+    return leadLinkProblem(String(body.leadId), dealId);
+  }
+  return null;
+}
 
 const router = Router();
 
@@ -575,6 +589,8 @@ const DEAL_INCLUDE = {
   registrator: { select: { id: true, fullName: true, username: true } },
   approvedBy: { select: { id: true, fullName: true, role: true } },
   _count: { select: { attachments: true } },
+  // TZ Meta Ads: bog'langan reklama lidi (kartochkada 'lid agent X, chek agent Y')
+  lead: { select: { id: true, leadNumber: true, agentId: true, source: true, status: true, agent: { select: { name: true } } } },
   ddsTransactions: {
     where: { source: DdsSource.DEAL_CHECK },
     select: { id: true, txNumber: true, amount: true, account: true, dateTime: true },
@@ -1637,6 +1653,8 @@ router.post('/', authenticateToken, denyViewer, async (req: AuthRequest, res: Re
     const body = req.body || {};
     const user = req.user!;
     const scoped = isScopedRole(user.role);
+    const sourceProblem = await clientSourceProblem(body);
+    if (sourceProblem) return res.status(400).json({ error: sourceProblem, code: 'CLIENT_SOURCE' });
 
     if (!body.storeId || !body.providerId) {
       return res.status(400).json({ error: "Do'kon yoki provayder tanlanmagan" });
@@ -1961,6 +1979,10 @@ router.post('/', authenticateToken, denyViewer, async (req: AuthRequest, res: Re
       return { id: created.id, trustDebt, storeDebt, check };
     });
 
+    // TZ Meta Ads: mijoz manbai va lid (berilmasa — telefon bo'yicha avtomatik)
+    if (body.clientSource) await prisma.deal.update({ where: { id: result.id }, data: { clientSource: String(body.clientSource) } });
+    await linkDealToLead(result.id, body.leadId ? String(body.leadId) : null);
+
     const newDeal = await prisma.deal.findUnique({ where: { id: result.id }, include: DEAL_INCLUDE });
     const view = serializeDeal(newDeal);
 
@@ -1997,6 +2019,8 @@ router.put('/:id', authenticateToken, denyViewer, async (req: AuthRequest, res: 
 
     const denial = dealWriteDenial('edit', user.role, existing.approvalStatus);
     if (denial) return res.status(403).json({ error: denial });
+    const sourceProblem = await clientSourceProblem(body, id);
+    if (sourceProblem) return res.status(400).json({ error: sourceProblem, code: 'CLIENT_SOURCE' });
 
     const storeId = body.storeId ? String(body.storeId) : existing.storeId;
     const providerId = body.providerId ? String(body.providerId) : existing.providerId;
@@ -2351,6 +2375,19 @@ router.put('/:id', authenticateToken, denyViewer, async (req: AuthRequest, res: 
       return { trustDebt, storeDebt };
     }, TX_OPTIONS);
 
+    // TZ Meta Ads: manba/lid o'zgarishi. Boshqa manba tanlansa — lid ajratiladi
+    if (body.clientSource !== undefined || body.leadId !== undefined) {
+      const src = body.clientSource ? String(body.clientSource) : null;
+      const prev = await prisma.deal.findUnique({ where: { id }, select: { leadId: true } });
+      const nextLead = body.leadId ? String(body.leadId) : src && src !== 'META' ? null : body.leadId === null ? null : prev?.leadId || null;
+      await prisma.deal.update({ where: { id }, data: { clientSource: src, leadId: nextLead } });
+      if (prev?.leadId && prev.leadId !== nextLead) {
+        const { refreshLeadStatusById } = await import('../services/meta.service');
+        await refreshLeadStatusById(prev.leadId);
+      }
+    }
+    await linkDealToLead(id);
+
     const updated = await prisma.deal.findUnique({ where: { id }, include: DEAL_INCLUDE });
     const view = serializeDeal(updated);
 
@@ -2442,6 +2479,7 @@ router.post('/:id/approve', authenticateToken, requireRoles([Role.ADMIN, Role.CA
       getAccountBalances(),
     ]);
     await writeAudit(user.id, id, 'APPROVE', undefined, { approvalStatus: 'APPROVED', account, actualPaidAmount, rounding: result.rounding });
+    await linkDealToLead(id);
     for (const o of overrides) await writeAudit(user.id, id, 'OVERRIDE', undefined, o);
     pushToSheetsIfApproved(deal);
 
@@ -2468,6 +2506,7 @@ router.post('/:id/reject', authenticateToken, requireRoles([Role.ADMIN]), async 
 
     const deal = await prisma.deal.findUnique({ where: { id }, include: DEAL_INCLUDE });
     await writeAudit(user.id, id, 'REJECT', undefined, { approvalStatus: 'REJECTED', rejectReason: reason || null });
+    await linkDealToLead(id);
 
     return res.json({ success: true, deal: serializeDeal(deal) });
   } catch (error: any) {

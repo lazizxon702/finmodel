@@ -196,7 +196,18 @@ export const DealsPage: React.FC = () => {
   }, []);
 
   // Lead sahifasidan "bitim ochish" bilan kelinganda forma tayyor qiymatlar bilan ochiladi
-  const leadPrefill: DealPrefill | undefined = (location.state as any)?.newDealFromLead;
+  // TZ Meta Ads: Target → Lidlar → "Chek yaratish" — /deals?newDealFromLead=<id>&name=&phone=
+  const fromAdLead = new URLSearchParams(location.search).get('newDealFromLead');
+  const adLeadPrefill = React.useMemo<DealPrefill | undefined>(() => {
+    if (!fromAdLead) return undefined;
+    const q = new URLSearchParams(location.search);
+    const d = String(q.get('phone') || '').replace(/\D/g, '');
+    const local = d.length === 12 && d.startsWith('998') ? d.slice(3) : d.length === 9 ? d : '';
+    const phone = local ? `+998 ${local.slice(0, 2)} ${local.slice(2, 5)} ${local.slice(5, 7)} ${local.slice(7, 9)}` : '';
+    return { leadId: fromAdLead, customerName: q.get('name') || '', customerPhone1: phone };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fromAdLead]);
+  const leadPrefill: DealPrefill | undefined = (location.state as any)?.newDealFromLead || adLeadPrefill;
   useEffect(() => {
     if (leadPrefill && refsLoaded) setForm({ deal: null, prefill: leadPrefill });
   }, [leadPrefill, refsLoaded]);

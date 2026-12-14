@@ -93,35 +93,35 @@ enum ExpenseCategoryType {
 }
 
 model User {
-  id               String           @id @default(uuid())
-  username         String           @unique
+  id               String                @id @default(uuid())
+  username         String                @unique
   fullName         String
   passwordHash     String
   initialPassword  String?
-  role             Role             @default(OPERATOR)
-  telegramId       BigInt?          @unique
-  isActive         Boolean          @default(true)
-  createdAt        DateTime         @default(now())
-  updatedAt        DateTime         @updatedAt
-  dealsCreated     Deal[]           @relation("DealCreator")
+  role             Role                  @default(OPERATOR)
+  telegramId       BigInt?               @unique
+  isActive         Boolean               @default(true)
+  createdAt        DateTime              @default(now())
+  updatedAt        DateTime              @updatedAt
+  dealsCreated     Deal[]                @relation("DealCreator")
   transactions     DdsTransaction[]
   botDeals         BotDeal[]
   auditLogs        AuditLog[]
   leadsCreated     Lead[]
   // AGENT roli: qaysi agentlikka tegishli; OPERATOR: qaysi agent jamoasida
   agencyId         String?
-  agency           Agency?          @relation(fields: [agencyId], references: [id])
+  agency           Agency?               @relation(fields: [agencyId], references: [id])
   parentAgentId    String?
-  parentAgent      User?            @relation("AgentTeam", fields: [parentAgentId], references: [id])
-  operators        User[]           @relation("AgentTeam")
-  telegramLinkCode String?          @unique
-  dealsApproved    Deal[]           @relation("DealApprover")
-  dealsRegistered  Deal[]           @relation("DealRegistrator")
-  assignedTasks    Task[]           @relation("TaskAssignee")
+  parentAgent      User?                 @relation("AgentTeam", fields: [parentAgentId], references: [id])
+  operators        User[]                @relation("AgentTeam")
+  telegramLinkCode String?               @unique
+  dealsApproved    Deal[]                @relation("DealApprover")
+  dealsRegistered  Deal[]                @relation("DealRegistrator")
+  assignedTasks    Task[]                @relation("TaskAssignee")
   deviceTokens     DeviceToken[]
   // OPERATOR: spravochnikdagi qaysi agent (Agency ichidagi Agent yozuvi) — shu yozuvga bog'langan bitimlarni ko'radi
-  agentId          String?          @unique
-  agentRecord      Agent?           @relation(fields: [agentId], references: [id])
+  agentId          String?               @unique
+  agentRecord      Agent?                @relation(fields: [agentId], references: [id])
   webPushSubs      WebPushSubscription[]
 }
 
@@ -141,11 +141,11 @@ model WebPushSubscription {
 }
 
 model Store {
-  id              String           @id @default(uuid())
-  name            String           @unique
+  id              String              @id @default(uuid())
+  name            String              @unique
   contactPhone    String?
   address         String?
-  isActive        Boolean          @default(true)
+  isActive        Boolean             @default(true)
   deals           Deal[]
   commissionRules CommissionRule[]
   ledgerEntries   StoreLedgerEntry[]
@@ -155,11 +155,11 @@ model Store {
 }
 
 model Provider {
-  id              String           @id @default(uuid())
-  name            String           @unique
-  defaultDiscount Decimal          @default(0)
-  isDaftarDefault Boolean          @default(false)
-  isActive        Boolean          @default(true)
+  id              String              @id @default(uuid())
+  name            String              @unique
+  defaultDiscount Decimal             @default(0)
+  isDaftarDefault Boolean             @default(false)
+  isActive        Boolean             @default(true)
   deals           Deal[]
   commissionRules CommissionRule[]
   storePairs      StoreProviderPair[]
@@ -169,58 +169,60 @@ model Provider {
 }
 
 model CommissionRule {
-  id          String    @id @default(uuid())
-  name        String
-  storeId     String?
-  store       Store?    @relation(fields: [storeId], references: [id])
-  providerId  String?
-  provider    Provider? @relation(fields: [providerId], references: [id])
+  id            String    @id @default(uuid())
+  name          String
+  storeId       String?
+  store         Store?    @relation(fields: [storeId], references: [id])
+  providerId    String?
+  provider      Provider? @relation(fields: [providerId], references: [id])
   // Faqat shu agentlik cheklari uchun (egasi, 26.11.2026: Shaxzod — Variant 20%, Alif Online 26% ...). Bo'sh — hamma agentlik
-  agencyId    String?
-  agency      Agency?   @relation(fields: [agencyId], references: [id])
+  agencyId      String?
+  agency        Agency?   @relation(fields: [agencyId], references: [id])
   // ratePercent — kompaniya ulushi (ulush, 0.22 = 22%): diskontning shundan ortig'i agent foydasiga o'tadi
-  ratePercent Decimal
+  ratePercent   Decimal
   // Bizning foydamiz (ulush). Bo'sh bo'lsa = ratePercent. Qodir aka: ulush 0.22, foyda 0.06 (16% uniki)
   profitPercent Decimal?
   // Qoida amal qiladigan davr (Asia/Tashkent kuni boshidan). Bo'sh — cheklanmagan
-  validFrom   DateTime?
-  validTo     DateTime?
-  priority    Int       @default(1)
-  isActive    Boolean   @default(true)
+  validFrom     DateTime?
+  validTo       DateTime?
+  priority      Int       @default(1)
+  isActive      Boolean   @default(true)
 }
 
 model Agency {
-  id     String  @id @default(uuid())
-  name   String  @unique
-  phone  String?
-  agents Agent[]
-  deals  Deal[]
-  users  User[]
+  id              String           @id @default(uuid())
+  name            String           @unique
+  phone           String?
+  agents          Agent[]
+  deals           Deal[]
+  users           User[]
   commissionRules CommissionRule[]
   agentRates      AgentRate[]
 }
 
 model Agent {
-  id       String  @id @default(uuid())
+  id       String   @id @default(uuid())
   agencyId String
-  agency   Agency  @relation(fields: [agencyId], references: [id])
+  agency   Agency   @relation(fields: [agencyId], references: [id])
   name     String
   phone    String?
-  isActive Boolean @default(true)
+  isActive Boolean  @default(true)
   deals    Deal[]
   user     User?
+  metaAds  MetaAd[]
+  adLeads  AdLead[]
 }
 
 model Buyer {
-  id          String  @id @default(uuid())
-  name        String  @unique
+  id          String   @id @default(uuid())
+  name        String   @unique
   phone       String?
-  isWholesale Boolean @default(true)
+  isWholesale Boolean  @default(true)
   // TZ 13.12.2026: tur (PHONES | TECH | RETAIL), qarz limiti, to'lov muddati (kun), faol
   type        String?
   debtLimit   Decimal?
   payDays     Int?
-  isActive    Boolean @default(true)
+  isActive    Boolean  @default(true)
   deals       Deal[]
   sales       Sale[]
 }
@@ -234,123 +236,127 @@ model Partner {
 
 model Deal {
   // Davrlar (01.12.2026): chek sanasi kiritilgan oydan oldingi oyda — "Kechikib kiritilgan" (+ sabab)
-  isLate              Boolean       @default(false)
-  lateReason          String?
-  id                  String            @id @default(uuid())
-  dealNumber          Int               @unique
-  date                DateTime          @default(now())
-  createdById         String?
-  createdBy           User?             @relation("DealCreator", fields: [createdById], references: [id])
-  sellerName          String
-  providerId          String
-  provider            Provider          @relation(fields: [providerId], references: [id])
-  isDaftar            Boolean           @default(false)
-  customerName        String?
-  customerPhone1      String?
-  customerPhone2      String?
-  contractUrl         String?
-  passportPhotoUrl    String?
-  storeId             String
-  store               Store             @relation(fields: [storeId], references: [id])
-  customerLimit       Decimal           @default(0)
-  withdrawnLimit      Decimal           @default(0)
-  agentAmount         Decimal           @default(0)
-  totalPurchaseCost   Decimal           @default(0)
-  purchaseDiscountPct Decimal           @default(0)
-  agentPct            Decimal           @default(0)
-  calculatedAmount    Decimal           @default(0)
-  remainingLimit      Decimal           @default(0)
-  differenceAmount    Decimal           @default(0)
-  isActualDeviceSale  Boolean           @default(false)
-  productName         String?
-  quantity            Int               @default(1)
-  imeiBarcode         String?
-  imei2               String?
-  color               String?
-  storageGb           String?
-  deviceItems         Json?
-  statusChangeReason  String?
-  debtDueDate         DateTime?
-  debtPayments        DebtPayment[]
-  status              DealStatus        @default(NEED_TO_BUY)
-  agencyId            String?
-  agency              Agency?           @relation(fields: [agencyId], references: [id])
-  agentId             String?
-  agent               Agent?            @relation(fields: [agentId], references: [id])
-  extraDaftar         Decimal           @default(0)
-  qodirDebt           Decimal           @default(0)
-  qodirBalance        Decimal           @default(0)
-  greenBazarBalance   Decimal           @default(0)
-  trustBalance        Decimal           @default(0)
-  totalExtraBalance   Decimal           @default(0)
-  buyerId             String?
-  buyer               Buyer?            @relation(fields: [buyerId], references: [id])
-  saleDate            DateTime?
-  salePrice           Decimal           @default(0)
-  paidTransfer        Decimal           @default(0)
-  paidCashUzs         Decimal           @default(0)
-  paidCashUsd         Decimal           @default(0)
-  paidBank            Decimal           @default(0)
-  exchangeRate        Decimal           @default(1)
-  profit              Decimal           @default(0)
-  marginPct           Decimal           @default(0)
-  receivedFromBuyer   Decimal           @default(0)
-  debtRemainder       Decimal           @default(0)
-  paymentStatus       PaymentStatus     @default(PARTIAL)
-  note                String?
-  botDealId           String?           @unique
-  botDeal             BotDeal?          @relation(fields: [botDealId], references: [id])
-  createdAt           DateTime          @default(now())
-  updatedAt           DateTime          @updatedAt
+  isLate               Boolean           @default(false)
+  lateReason           String?
+  id                   String            @id @default(uuid())
+  dealNumber           Int               @unique
+  date                 DateTime          @default(now())
+  createdById          String?
+  createdBy            User?             @relation("DealCreator", fields: [createdById], references: [id])
+  sellerName           String
+  providerId           String
+  provider             Provider          @relation(fields: [providerId], references: [id])
+  isDaftar             Boolean           @default(false)
+  customerName         String?
+  customerPhone1       String?
+  customerPhone2       String?
+  contractUrl          String?
+  passportPhotoUrl     String?
+  storeId              String
+  store                Store             @relation(fields: [storeId], references: [id])
+  customerLimit        Decimal           @default(0)
+  withdrawnLimit       Decimal           @default(0)
+  agentAmount          Decimal           @default(0)
+  totalPurchaseCost    Decimal           @default(0)
+  purchaseDiscountPct  Decimal           @default(0)
+  agentPct             Decimal           @default(0)
+  calculatedAmount     Decimal           @default(0)
+  remainingLimit       Decimal           @default(0)
+  differenceAmount     Decimal           @default(0)
+  isActualDeviceSale   Boolean           @default(false)
+  productName          String?
+  quantity             Int               @default(1)
+  imeiBarcode          String?
+  imei2                String?
+  color                String?
+  storageGb            String?
+  deviceItems          Json?
+  statusChangeReason   String?
+  debtDueDate          DateTime?
+  debtPayments         DebtPayment[]
+  status               DealStatus        @default(NEED_TO_BUY)
+  agencyId             String?
+  agency               Agency?           @relation(fields: [agencyId], references: [id])
+  agentId              String?
+  agent                Agent?            @relation(fields: [agentId], references: [id])
+  extraDaftar          Decimal           @default(0)
+  qodirDebt            Decimal           @default(0)
+  qodirBalance         Decimal           @default(0)
+  greenBazarBalance    Decimal           @default(0)
+  trustBalance         Decimal           @default(0)
+  totalExtraBalance    Decimal           @default(0)
+  buyerId              String?
+  buyer                Buyer?            @relation(fields: [buyerId], references: [id])
+  saleDate             DateTime?
+  salePrice            Decimal           @default(0)
+  paidTransfer         Decimal           @default(0)
+  paidCashUzs          Decimal           @default(0)
+  paidCashUsd          Decimal           @default(0)
+  paidBank             Decimal           @default(0)
+  exchangeRate         Decimal           @default(1)
+  profit               Decimal           @default(0)
+  marginPct            Decimal           @default(0)
+  receivedFromBuyer    Decimal           @default(0)
+  debtRemainder        Decimal           @default(0)
+  paymentStatus        PaymentStatus     @default(PARTIAL)
+  note                 String?
+  botDealId            String?           @unique
+  botDeal              BotDeal?          @relation(fields: [botDealId], references: [id])
+  createdAt            DateTime          @default(now())
+  updatedAt            DateTime          @updatedAt
   // Tasdiqlash: OPERATOR/AGENT kiritgan bitim ADMIN tasdiqlamaguncha hisob-kitobga kirmaydi
-  approvalStatus      ApprovalStatus    @default(APPROVED)
-  approvedById        String?
-  approvedBy          User?             @relation("DealApprover", fields: [approvedById], references: [id])
+  approvalStatus       ApprovalStatus    @default(APPROVED)
+  approvedById         String?
+  approvedBy           User?             @relation("DealApprover", fields: [approvedById], references: [id])
   // Chekni rasmiylashtirgan registrator (REGISTRATURA foydalanuvchisi) — eski "sotuvchi" maydonining o'rniga
-  registratorId       String?
-  registrator         User?             @relation("DealRegistrator", fields: [registratorId], references: [id])
-  approvedAt          DateTime?
-  rejectReason        String?
+  registratorId        String?
+  registrator          User?             @relation("DealRegistrator", fields: [registratorId], references: [id])
+  approvedAt           DateTime?
+  rejectReason         String?
   // Trust / Trust 1 bitimlari: Trust bizga qarzdor bo'lgan summa (yechilgan limit x 16%)
-  trustDebtAmount     Decimal           @default(0)
+  trustDebtAmount      Decimal           @default(0)
   // Daftar (Imanium + Denov/Jizzax): 2-bosqich — ilovada pul tushgani tekshirilgan vaqt; 3-bosqich — olingan qurilma narxi (qo'lda) va vaqti
-  daftarMoneyAt       DateTime?
+  daftarMoneyAt        DateTime?
   devicePurchaseAmount Decimal?
-  devicePurchasedAt   DateTime?
+  devicePurchasedAt    DateTime?
   // Provayderdagi shartnoma raqami (23.11.2026: yangi chekda majburiy, takrorlanmaydi; normallashtirilgan — katta harf, bo'shliqsiz)
-  contractNumber      String?           @unique
+  contractNumber       String?           @unique
+  // TZ Meta Ads (15.12.2026): chek qaysi reklama lidiga bog'langan va mijoz manbai (META | OWN | REFERRAL | OTHER)
+  leadId               String?           @unique
+  lead                 AdLead?           @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  clientSource         String?
   // Mijozga FAKTIK berilgan summa (kassir yoki tasdiqlovchi kiritadi); farq DDS'ga "Yaxlitlash farqi" bo'lib yoziladi
-  actualPaidAmount    Decimal?
-  actualPaidAt        DateTime?
-  actualPaidById      String?
+  actualPaidAmount     Decimal?
+  actualPaidAt         DateTime?
+  actualPaidById       String?
   // "Kutilmoqda"/"Sotib olish kerak" 3 kundan oshganda egasiga xabar yuborilgan vaqt (takror yubormaslik uchun)
-  staleNotifiedAt     DateTime?
-  attachments         DealAttachment[]
-  tasks               Task[]
-  items               DealItem[]
-  ddsTransactions     DdsTransaction[]
-  trustEntry          TrustLedgerEntry?
-  storeEntry          StoreLedgerEntry?
+  staleNotifiedAt      DateTime?
+  attachments          DealAttachment[]
+  tasks                Task[]
+  items                DealItem[]
+  ddsTransactions      DdsTransaction[]
+  trustEntry           TrustLedgerEntry?
+  storeEntry           StoreLedgerEntry?
   // Ko'p tovarli sotuv: shu bitim (ombor qatori) qaysi sotuvga kiradi. Bitimdagi sotuv maydonlari
   // (salePrice, receivedFromBuyer, debtRemainder, profit ...) sotuvdan ulush bo'yicha hisoblab yoziladi.
-  saleId              String?
-  sale                Sale?             @relation(fields: [saleId], references: [id], onDelete: SetNull)
+  saleId               String?
+  sale                 Sale?             @relation(fields: [saleId], references: [id], onDelete: SetNull)
 
   // TZ «прибыль по чекам» (13.12.2026): chek ulushi D — provayder sxemasi bo'yicha bizga qaytadigan summa (chek tasdiqlanganda yoziladi;
   // sxema o'zgarsa eski chek qayta hisoblanmaydi — shu maydonlar surati). PERCENT | MINUS | GOODS | DAFTAR
-  shareScheme         String?
-  shareValue          Decimal?
-  shareAmount         Decimal           @default(0)
-  shareEstimated      Boolean           @default(false)
-  shareCounterparty   String?
-  sharePayDays        Int?
+  shareScheme       String?
+  shareValue        Decimal?
+  shareAmount       Decimal   @default(0)
+  shareEstimated    Boolean   @default(false)
+  shareCounterparty String?
+  sharePayDays      Int?
   // Daftar sxemasi: daftar ro'yxati summasidan shu chekka taqsimlangan qism (limitga mutanosib). Bo'sh — baho (= limit)
-  daftarShareAmount   Decimal?
+  daftarShareAmount Decimal?
   // Moliyachi agent foizini chekda o'zgartirgan bo'lsa (ulush, 0.10 = 10%) — A = limit × shu foiz
-  agentPctOverride    Decimal?
+  agentPctOverride  Decimal?
   // Pul holati: moliyachi "farq bilan yopish" bosgan vaqt va izohi (ulush to'liq kelmagan bo'lsa ham chek yopiladi)
-  moneyClosedAt       DateTime?
-  moneyCloseNote      String?
+  moneyClosedAt     DateTime?
+  moneyCloseNote    String?
 
   @@index([saleId])
   @@index([approvalStatus])
@@ -424,11 +430,11 @@ model DdsTransaction {
   incomeType     String?
   incomeSubtype  String?
   counterpartyId String?
-  counterparty   Counterparty? @relation(fields: [counterpartyId], references: [id], onDelete: SetNull)
-  currency       String        @default("UZS")
+  counterparty   Counterparty?   @relation(fields: [counterpartyId], references: [id], onDelete: SetNull)
+  currency       String          @default("UZS")
   amountCurrency Decimal?
   rate           Decimal?
-  stornoOfId     String?       @unique // bu yozuv qaysi yozuvning stornosi
+  stornoOfId     String?         @unique // bu yozuv qaysi yozuvning stornosi
   stornoReason   String?
   stornedAt      DateTime? // asl yozuvda: storno qilingan vaqt
   // Ichki o'tkazma: bitta amal — ikki bog'liq yozuv (bir hisobdan chiqim + ikkinchisiga kirim), ikkalasida bir xil qiymat
@@ -758,35 +764,35 @@ model CallCenterTeam {
 }
 
 model Employee {
-  id          String          @id @default(uuid())
-  fullName    String
-  phone       String?
-  position    String
-  department  String          @default("Asosiy")
-  managerName String?
-  hireDate    DateTime        @default(now())
-  salaryType  String          @default("MONTHLY")
-  baseSalary  Decimal         @default(0)
-  kpiBonus    Decimal         @default(0)
-  schedule    String?         @default("09:00 - 18:00")
-  isActive    Boolean         @default(true)
+  id            String          @id @default(uuid())
+  fullName      String
+  phone         String?
+  position      String
+  department    String          @default("Asosiy")
+  managerName   String?
+  hireDate      DateTime        @default(now())
+  salaryType    String          @default("MONTHLY")
+  baseSalary    Decimal         @default(0)
+  kpiBonus      Decimal         @default(0)
+  schedule      String?         @default("09:00 - 18:00")
+  isActive      Boolean         @default(true)
   // Tuzilma (TZ 1-bosqich, 1-bo'lim; 01.12.2026)
-  userId      String?         @unique // ERP logini — davomat belgisi va vazifalar shu orqali bog'lanadi
-  telegram    String?
-  managerId   String? // rahbar (boshqa xodim)
-  manager     Employee?       @relation("EmployeeManager", fields: [managerId], references: [id], onDelete: SetNull)
-  reports     Employee[]      @relation("EmployeeManager")
-  weeklyDayOff Int? // haftalik dam olish kuni: 1 = dushanba … 7 = yakshanba (6/1 jadval)
-  workStart   String? // shaxsiy ish boshlanishi "13:00" (bo'sh — Sozlamalardagi umumiy vaqt); 14.12.2026
-  workEnd     String? // shaxsiy ish tugashi "20:00" (bo'sh — umumiy "Ketdim" vaqti)
-  status      String          @default("ISHLAYDI") // SINOVDA | ISHLAYDI | BOSHAGAN
-  level       String? // STAJYOR | ASOSIY | KUCHLI (keyingi bosqich; oklad bilan birga faqat admin ko'radi)
-  workDays    WorkDay[]
+  userId        String?         @unique // ERP logini — davomat belgisi va vazifalar shu orqali bog'lanadi
+  telegram      String?
+  managerId     String? // rahbar (boshqa xodim)
+  manager       Employee?       @relation("EmployeeManager", fields: [managerId], references: [id], onDelete: SetNull)
+  reports       Employee[]      @relation("EmployeeManager")
+  weeklyDayOff  Int? // haftalik dam olish kuni: 1 = dushanba … 7 = yakshanba (6/1 jadval)
+  workStart     String? // shaxsiy ish boshlanishi "13:00" (bo'sh — Sozlamalardagi umumiy vaqt); 14.12.2026
+  workEnd       String? // shaxsiy ish tugashi "20:00" (bo'sh — umumiy "Ketdim" vaqti)
+  status        String          @default("ISHLAYDI") // SINOVDA | ISHLAYDI | BOSHAGAN
+  level         String? // STAJYOR | ASOSIY | KUCHLI (keyingi bosqich; oklad bilan birga faqat admin ko'radi)
+  workDays      WorkDay[]
   leaveRequests LeaveRequest[]
-  attendances Attendance[]
-  advances    SalaryAdvance[]
-  createdAt   DateTime        @default(now())
-  updatedAt   DateTime        @updatedAt
+  attendances   Attendance[]
+  advances      SalaryAdvance[]
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
 }
 
 model Attendance {
@@ -820,55 +826,55 @@ model SalaryAdvance {
 // Vazifa (Kaizen uslubida, egasi 29.11.2026). Holatlar: YANGI → JARAYONDA → TEKSHIRUVDA → BAJARILDI (vazifa bergan odam tasdiqlaydi) | BEKOR.
 // Eski HR vazifalari shu jadvalda qoladi (assigneeName — eski matnli "kimga").
 model Task {
-  id           String    @id @default(uuid())
-  title        String
-  description  String?
-  assigneeName String?
-  assigneeId   String?
-  assignee     User?     @relation("TaskAssignee", fields: [assigneeId], references: [id])
-  priority     String    @default("ORTA") // PAST | ORTA | YUQORI
-  dueDate      DateTime?
-  status       String    @default("YANGI")
-  resultNote   String?
-  createdById  String?
+  id                String        @id @default(uuid())
+  title             String
+  description       String?
+  assigneeName      String?
+  assigneeId        String?
+  assignee          User?         @relation("TaskAssignee", fields: [assigneeId], references: [id])
+  priority          String        @default("ORTA") // PAST | ORTA | YUQORI
+  dueDate           DateTime?
+  status            String        @default("YANGI")
+  resultNote        String?
+  createdById       String?
   // Chekka bog'langan vazifa ("#8204 tovarini olib kel")
-  dealId       String?
-  deal         Deal?     @relation(fields: [dealId], references: [id], onDelete: SetNull)
+  dealId            String?
+  deal              Deal?         @relation(fields: [dealId], references: [id], onDelete: SetNull)
   // Kaizen taklifidan yaratilgan vazifa
-  ideaId       String?
-  idea         KaizenIdea? @relation(fields: [ideaId], references: [id], onDelete: SetNull)
+  ideaId            String?
+  idea              KaizenIdea?   @relation(fields: [ideaId], references: [id], onDelete: SetNull)
   // Takrorlanuvchi: NONE | DAILY | WEEKLY | MONTHLY — bajarilgach keyingisi avtomatik yaratiladi
-  recurrence   String    @default("NONE")
-  startedAt    DateTime?
-  submittedAt  DateTime?
-  completedAt  DateTime?
-  approvedById String?
-  returnNote   String?
+  recurrence        String        @default("NONE")
+  startedAt         DateTime?
+  submittedAt       DateTime?
+  completedAt       DateTime?
+  approvedById      String?
+  returnNote        String?
   dueNotifiedAt     DateTime?
   overdueNotifiedAt DateTime?
   // TZ 1-bosqich, 3-bo'lim (01.12.2026)
-  kind         String    @default("TASK") // TASK — yuqoridan pastga; REQUEST — "So'rov" (gorizontal / pastdan yuqoriga)
-  criterion    String? // natija mezoni: nima bajarilgan hisoblanadi
-  watcherIds   String[]  @default([]) // kuzatuvchilar (User.id) — ko'radi va bildirishnoma oladi
-  storeId      String? // bog'liq hamkor (do'kon)
-  employeeId   String? // bog'liq xodim
-  acceptedAt   DateTime?
-  proposedDueDate DateTime? // ijrochi taklif qilgan yangi muddat (beruvchi rozi bo'lishi kerak)
-  proposedDueNote String?
-  checkerId    String? // beruvchi 24 soatda tekshirmasa — tekshiruv shu odamga (ops) o'tadi
-  escalatedAt  DateTime?
-  overdueAt    DateTime? // "Muddati o'tgan" belgisi qo'yilgan vaqt
-  lateHours    Float? // necha soat kechikdi (topshirilganda / yopilganda qotadi)
-  cancelReason String?
-  rejectReason String? // rad etilgan so'rov sababi
-  templateId   String? // takroriy shablondan yaratilgan
-  autoKey      String?   @unique // jarayondan avtomatik yaratilgan vazifa kaliti (takror yaratilmasin)
-  acceptNotifiedAt DateTime?
-  hourNotifiedAt   DateTime?
-  events       TaskEvent[]
-  comments     TaskComment[]
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  kind              String        @default("TASK") // TASK — yuqoridan pastga; REQUEST — "So'rov" (gorizontal / pastdan yuqoriga)
+  criterion         String? // natija mezoni: nima bajarilgan hisoblanadi
+  watcherIds        String[]      @default([]) // kuzatuvchilar (User.id) — ko'radi va bildirishnoma oladi
+  storeId           String? // bog'liq hamkor (do'kon)
+  employeeId        String? // bog'liq xodim
+  acceptedAt        DateTime?
+  proposedDueDate   DateTime? // ijrochi taklif qilgan yangi muddat (beruvchi rozi bo'lishi kerak)
+  proposedDueNote   String?
+  checkerId         String? // beruvchi 24 soatda tekshirmasa — tekshiruv shu odamga (ops) o'tadi
+  escalatedAt       DateTime?
+  overdueAt         DateTime? // "Muddati o'tgan" belgisi qo'yilgan vaqt
+  lateHours         Float? // necha soat kechikdi (topshirilganda / yopilganda qotadi)
+  cancelReason      String?
+  rejectReason      String? // rad etilgan so'rov sababi
+  templateId        String? // takroriy shablondan yaratilgan
+  autoKey           String?       @unique // jarayondan avtomatik yaratilgan vazifa kaliti (takror yaratilmasin)
+  acceptNotifiedAt  DateTime?
+  hourNotifiedAt    DateTime?
+  events            TaskEvent[]
+  comments          TaskComment[]
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
 
   @@index([assigneeId, status])
 }
@@ -1029,9 +1035,9 @@ model TaskTemplate {
 
 // Davomat (TZ 1-bosqich, 4-bo'lim): xodimning bir ish kuni — "Keldim" / "Ketdim" belgilari va kun holati
 model WorkDay {
-  id            String    @id @default(uuid())
+  id            String       @id @default(uuid())
   employeeId    String
-  employee      Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  employee      Employee     @relation(fields: [employeeId], references: [id], onDelete: Cascade)
   ymd           String // "2026-12-01" (Toshkent kuni)
   checkInAt     DateTime?
   checkOutAt    DateTime?
@@ -1050,8 +1056,8 @@ model WorkDay {
   correctedAt   DateTime?
   correctReason String?
   selfies       WorkSelfie[]
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
 
   @@unique([employeeId, ymd])
   @@index([ymd])
@@ -1092,15 +1098,15 @@ model LeaveRequest {
 
 // Kirim TZ (11.12.2026): kontragentlar spravochnigi (bir shaxs — bitta kartochka). Yangi yozuvni faqat moliyachi/admin qo'shadi.
 model Counterparty {
-  id        String           @id @default(uuid())
-  name      String           @unique
+  id         String           @id @default(uuid())
+  name       String           @unique
   // BUYER (xaridor) | PROVIDER (provayder/do'kon) | DAFTAR | LENDER (qarz beruvchi/investor) | DEBTOR (bizga qarzdor) | OTHER
-  group     String
-  phone     String?
-  note      String?
-  isActive  Boolean          @default(true)
-  createdAt DateTime         @default(now())
-  dds       DdsTransaction[]
+  group      String
+  phone      String?
+  note       String?
+  isActive   Boolean          @default(true)
+  createdAt  DateTime         @default(now())
+  dds        DdsTransaction[]
   // Provayder kartochkasi: qaytarish foizi (limitdan, 0.87 = 87%) va qaysi do'kon/provayder nomlari shu kontragentga tegishli (vergul bilan)
   returnPct  Decimal?
   matchNames String?
@@ -1209,4 +1215,136 @@ model AgentRate {
   validTo    DateTime?
   isActive   Boolean   @default(true)
   createdAt  DateTime  @default(now())
+}
+
+// ───────────── TZ Meta Ads (15.12.2026): reklama → lid → chek → sotuv, agentlar bo'yicha ─────────────
+// Reklama kabineti (act_<ID>) va sahifa. Token BAZADA EMAS — faqat Vercel env META_ACCESS_TOKEN.
+model MetaAccount {
+  id            String    @id @default(uuid())
+  adAccountId   String    @unique
+  pageId        String?
+  name          String
+  currency      String    @default("USD")
+  isActive      Boolean   @default(true)
+  lastSyncAt    DateTime?
+  lastSyncOkAt  DateTime?
+  lastSyncError String?
+  createdAt     DateTime  @default(now())
+}
+
+// Kampaniya: nomi, holati, byudjeti va umumiy reklama xarajatini agentlarga bo'lish usuli
+// splitMode: NONE (har reklama o'z agentiga) | LEADS (lidlar soniga mutanosib) | EQUAL (teng) | MANUAL (splitShares foizi)
+model MetaCampaign {
+  campaignId  String   @id
+  accountId   String
+  name        String
+  status      String?
+  dailyBudget Decimal?
+  splitMode   String   @default("NONE")
+  splitAgents Json?
+  splitShares Json?
+  updatedAt   DateTime @updatedAt
+  createdAt   DateTime @default(now())
+}
+
+// Reklama (ad). agentId — kimniki; bindMode: MANUAL (admin) | NAME (nomidan topildi) | NONE
+model MetaAd {
+  adId         String    @id
+  accountId    String
+  campaignId   String
+  campaignName String?
+  adsetId      String?
+  adsetName    String?
+  name         String
+  status       String?
+  dailyBudget  Decimal?
+  agentId      String?
+  agent        Agent?    @relation(fields: [agentId], references: [id])
+  bindMode     String    @default("NONE")
+  alertedAt    DateTime?
+  updatedAt    DateTime  @updatedAt
+  createdAt    DateTime  @default(now())
+
+  @@index([campaignId])
+  @@index([agentId])
+}
+
+// Kunlik statistika (Meta Insights, level=ad). (ymd, adId) — qayta yuklash qatorni ustidan yozadi
+model MetaInsightDaily {
+  ymd         String
+  adId        String
+  accountId   String
+  campaignId  String?
+  currency    String   @default("USD")
+  spend       Decimal  @default(0)
+  impressions Int      @default(0)
+  reach       Int      @default(0)
+  frequency   Decimal  @default(0)
+  clicks      Int      @default(0)
+  linkClicks  Int      @default(0)
+  metaLeads   Int      @default(0)
+  updatedAt   DateTime @updatedAt
+
+  @@id([ymd, adId])
+  @@index([ymd])
+}
+
+// Valyuta kursi (so'mga): MB (cbu.uz) yoki admin qo'lda
+model FxRate {
+  ymd       String
+  currency  String
+  rate      Decimal
+  source    String   @default("CBU")
+  updatedAt DateTime @updatedAt
+
+  @@id([ymd, currency])
+}
+
+// Reklama lidi. source: FORM (Meta formasi) | MESSAGE (xabar, agent qo'lda) | MANUAL
+// status: NEW | NO_ANSWER | QUALIFIED | CLIENT_REFUSED | PROVIDER_REFUSED | DUPLICATE | DEAL_CREATED | SUCCESS
+model AdLead {
+  id             String            @id @default(uuid())
+  leadNumber     Int               @default(autoincrement())
+  source         String            @default("FORM")
+  channel        String?
+  metaLeadId     String?           @unique
+  formId         String?
+  adId           String?
+  campaignId     String?
+  agentId        String?
+  agent          Agent?            @relation(fields: [agentId], references: [id])
+  fullName       String?
+  phone          String?
+  phoneRaw       String?
+  leadAt         DateTime          @default(now())
+  status         String            @default("NEW")
+  rejectReason   String?
+  note           String?
+  duplicateOfId  String?
+  firstActionAt  DateTime?
+  capiLeadAt     DateTime?
+  capiApprovedAt DateTime?
+  capiSoldAt     DateTime?
+  createdById    String?
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+  deal           Deal?
+  statusLog      AdLeadStatusLog[]
+
+  @@index([phone])
+  @@index([leadAt])
+  @@index([agentId])
+}
+
+model AdLeadStatusLog {
+  id         String   @id @default(uuid())
+  leadId     String
+  lead       AdLead   @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  fromStatus String?
+  toStatus   String
+  reason     String?
+  byId       String?
+  at         DateTime @default(now())
+
+  @@index([leadId])
 }

@@ -47,11 +47,13 @@ import incomeReportsRoutes from './routes/incomeReports.routes';
 import shareSchemesRoutes from './routes/shareSchemes.routes';
 import staffRoutes from './routes/staff.routes';
 import attendanceRoutes from './routes/attendance.routes';
+import metaRoutes from './routes/meta.routes';
 
 const app = express();
 
 app.use(cors());
-app.use(express.json({ limit: '50mb' }));
+// Meta webhook imzosi xom tana (raw body) bilan tekshiriladi — faqat shu yo'l uchun saqlanadi
+app.use(express.json({ limit: '50mb', verify: (req: any, _res, buf) => { if (String(req.originalUrl || '').startsWith('/api/meta/webhook')) req.rawBody = buf; } }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
 // Ensure upload folder exists
@@ -98,6 +100,7 @@ app.use('/api/income-reports', incomeReportsRoutes);
 app.use('/api/share-schemes', shareSchemesRoutes);
 app.use('/api/staff', staffRoutes);
 app.use('/api/attendance', attendanceRoutes);
+app.use('/api/meta', metaRoutes);
 
 // Health check
 app.get('/api/health', (req, res) => {

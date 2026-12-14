@@ -40,6 +40,7 @@ import {
   CalendarCheck2,
   Network,
   SlidersHorizontal,
+  Target,
   type LucideIcon,
 } from 'lucide-react';
 import { useRealtime, useSocket } from '../context/SocketContext';
@@ -126,6 +127,8 @@ for (const list of Object.values(ROLE_PERMISSIONS)) if (!list.includes('/attenda
 // Xodimlar (tuzilma): rahbarlar; Sozlamalar ma'lumotnomasi: admin (tahrir) va ops (ko'rish)
 for (const role of ['ADMIN', 'COO', 'CFO', 'HR_MANAGER', 'MANAGER', 'CALL_CENTER_HEAD']) ROLE_PERMISSIONS[role].push('/staff');
 for (const role of ['ADMIN', 'COO']) ROLE_PERMISSIONS[role].push('/settings');
+// Target (Meta Ads) — kim nimani ko'rishini server belgilaydi (Jahongir agentligidan tashqaridagilarga 403)
+for (const role of ['ADMIN', 'COO', 'CFO', 'MANAGER', 'VIEWER', 'AGENT', 'OPERATOR']) ROLE_PERMISSIONS[role].push('/target');
 
 /** Berilgan yo'l rol uchun ochiqmi. `/agents` ruxsati `/agents-swot` ni OCHMAYDI (aniq yoki ichki yo'l). */
 export function isPathAllowed(role: string | undefined, pathname: string): boolean {
@@ -158,6 +161,7 @@ export const MENU: MenuItem[] = [
 
   { to: '/leads', key: 'leads', icon: PhoneCall, group: 'sales' },
   { to: '/deals', key: 'deals', icon: Layers, group: 'sales' },
+  { to: '/target', key: 'target', icon: Target, group: 'sales' },
   { to: '/bot-deals', key: 'bot_deals', icon: Bot, group: 'sales' },
   { to: '/sales', key: 'sales', icon: BadgeDollarSign, group: 'sales' },
   { to: '/warehouse', key: 'warehouse', icon: Warehouse, group: 'sales' },

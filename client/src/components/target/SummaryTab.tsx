@@ -1,0 +1,166 @@
+import React, { useMemo, useState } from 'react';
+import { ArrowDown, ArrowUp } from 'lucide-react';
+import { Card, CardHeader, LoadingBlock, Table, TableContainer, TableEmpty, Tbody, Td, Th, Thead, Tr, cn } from '../ui';
+import { formatDateTime } from '../../utils/format';
+import { DailyChart } from './DailyChart';
+import {
+  AgentRow,
+  DailyPoint,
+  ErrorLine,
+  ExcelButton,
+  Notice,
+  Params,
+  T,
+  fmtHours,
+  fmtNum,
+  fmtPct,
+  fmtUsd,
+  romiTone,
+  useMeta,
+} from './shared';
+
+interface SummaryData {
+  rows: AgentRow[];
+  noAgent: AgentRow | null;
+  total: AgentRow;
+  daily: DailyPoint[];
+  missingFx: number;
+  accounts: { name: string; adAccountId: string; lastSyncOkAt: string | null; lastSyncError: string | null; isActive: boolean }[];
+  tokenConfigured: boolean;
+}
+
+/** Jadval ustunlari: sarlavha kaliti, qiymat (saralash uchun) va ko'rinish */
+type Col = { key: string; label: string; get: (r: AgentRow) => number | null; show: (r: AgentRow) => React.ReactNode; tone?: (r: AgentRow) => string };
+
+function useCols(t: T): Col[] {
+  return useMemo(
+    () => [
+      { key: 'spendUsd', label: t('target.col_spend_usd'), get: (r) => r.spendCur.USD ?? null, show: (r) => fmtUsd(r.spendCur) },
+      { key: 'spend', label: t('target.col_spend_uzs'), get: (r) => r.counts.spend, show: (r) => fmtNum(r.counts.spend) },
+      { key: 'impressions', label: t('target.col_impressions'), get: (r) => r.counts.impressions, show: (r) => fmtNum(r.counts.impressions) },
+      { key: 'clicks', label: t('target.col_clicks'), get: (r) => r.counts.clicks, show: (r) => fmtNum(r.counts.clicks) },
+      { key: 'ctr', label: 'CTR', get: (r) => r.metrics.ctr, show: (r) => fmtPct(r.metrics.ctr) },
+      { key: 'leads', label: t('target.col_leads'), get: (r) => r.counts.leads, show: (r) => fmtNum(r.counts.leads) },
+      { key: 'cpl', label: t('target.col_cpl'), get: (r) => r.metrics.cpl, show: (r) => fmtNum(r.metrics.cpl) },
+      { key: 'applications', label: t('target.col_applications'), get: (r) => r.counts.applications, show: (r) => fmtNum(r.counts.applications) },
+      { key: 'approved', label: t('target.col_approved'), get: (r) => r.counts.approved, show: (r) => fmtNum(r.counts.approved) },
+      { key: 'success', label: t('target.col_success'), get: (r) => r.counts.success, show: (r) => fmtNum(r.counts.success) },
+      { key: 'conv', label: t('target.col_conv'), get: (r) => r.metrics.convLeadClient, show: (r) => fmtPct(r.metrics.convLeadClient) },
+      { key: 'cpa', label: t('target.col_cost_approved'), get: (r) => r.metrics.costPerApproved, show: (r) => fmtNum(r.metrics.costPerApproved) },
+      { key: 'cac', label: t('target.col_cac'), get: (r) => r.metrics.cac, show: (r) => fmtNum(r.metrics.cac) },
+      { key: 'profit', label: t('target.col_profit'), get: (r) => r.counts.profit, show: (r) => fmtNum(r.counts.profit) },
+      { key: 'agentShare', label: t('target.col_agent_share'), get: (r) => r.counts.agentShare, show: (r) => fmtNum(r.counts.agentShare) },
+      {
+        key: 'pal',
+        label: t('target.col_profit_after'),
+        get: (r) => r.metrics.profitAfterAds,
+        show: (r) => fmtNum(r.metrics.profitAfterAds),
+        tone: (r) => romiTone(r.metrics.profitAfterAds),
+      },
+      { key: 'romi', label: 'ROMI', get: (r) => r.metrics.romi, show: (r) => fmtPct(r.metrics.romi), tone: (r) => cn('font-semibold', romiTone(r.metrics.romi)) },
+      { key: 'speed', label: t('target.col_speed'), get: (r) => r.avgResponseHours, show: (r) => fmtHours(r.avgResponseHours) },
+    ],
+    [t]
+  );
+}
+
+export const SummaryTab: React.FC<{ params: Params; t: T; onOpenAgent: (agentId: string | null, name: string) => void }> = ({ params, t, onOpenAgent }) => {
+  const { data, loading, error } = useMeta<SummaryData>('summary', params, t);
+  const cols = useCols(t);
+  const [sort, setSort] = useState<{ key: string; dir: 1 | -1 }>({ key: 'romi', dir: -1 });
+
+  const rows = useMemo(() => {
+    if (!data) return [];
+    const col = cols.find((c) => c.key === sort.key) || cols[0];
+    // null qiymatlar har doim oxirida
+    return [...data.rows].sort((a, b) => {
+      const x = col.get(a);
+      const y = col.get(b);
+      if (x == null && y == null) return 0;
+      if (x == null) return 1;
+      if (y == null) return -1;
+      return (x - y) * sort.dir;
+    });
+  }, [data, cols, sort]);
+
+  const toggleSort = (key: string) => setSort((s) => (s.key === key ? { key, dir: s.dir === 1 ? -1 : 1 } : { key, dir: -1 }));
+
+  const renderRow = (r: AgentRow, opts: { total?: boolean; muted?: boolean } = {}) => (
+    <Tr
+      key={opts.total ? '__total' : r.agentId || '__none'}
+      clickable={!opts.total}
+      onClick={opts.total ? undefined : () => onOpenAgent(r.agentId, r.agentName)}
+      className={cn(opts.total && 'bg-surface-2 font-semibold', opts.muted && 'text-fg-secondary')}
+    >
+      <Td className="sticky left-0 z-[1] whitespace-nowrap bg-surface font-medium">
+        {opts.total ? t('common.total') : r.agentId ? r.agentName : t('target.no_agent')}
+        {!opts.total && r.crossDeals > 0 && (
+          <span className="ml-1 text-[11px] text-warning" title={t('target.cross_hint')}>
+            ({t('target.cross_count', { count: r.crossDeals })})
+          </span>
+        )}
+      </Td>
+      {cols.map((c) => (
+        <Td key={c.key} align="right" numeric className={c.tone?.(r)}>
+          {c.show(r)}
+        </Td>
+      ))}
+    </Tr>
+  );
+
+  return (
+    <>
+      <ErrorLine text={error} />
+      {loading && !data ? (
+        <LoadingBlock />
+      ) : data ? (
+        <>
+          {!data.tokenConfigured && <Notice>{t('target.no_token_banner')}</Notice>}
+          {data.missingFx > 0 && <Notice>{t('target.missing_fx', { count: data.missingFx })}</Notice>}
+          {data.accounts.length > 0 && (
+            <div className="mb-3 flex flex-wrap gap-x-6 gap-y-1 text-xs text-fg-muted">
+              {data.accounts
+                .filter((a) => a.isActive)
+                .map((a) => (
+                  <span key={a.adAccountId}>
+                    <span className="font-medium text-fg-secondary">{a.name}</span> · {t('target.last_sync')}: {a.lastSyncOkAt ? formatDateTime(a.lastSyncOkAt) : '—'}
+                    {a.lastSyncError && <span className="ml-1 text-danger">({a.lastSyncError})</span>}
+                  </span>
+                ))}
+            </div>
+          )}
+          <Card padding="none" className="mb-4">
+            <CardHeader bordered title={t('target.tab_agents')} description={t('target.agents_note')} actions={<ExcelButton path="summary" params={params} t={t} name="target-agentlar" />} />
+            <TableContainer bare maxHeightClass="max-h-[65vh]">
+              <Table>
+                <Thead>
+                  <Tr>
+                    <Th className="sticky left-0 z-[2]">{t('target.col_agent')}</Th>
+                    {cols.map((c) => (
+                      <Th key={c.key} align="right" className="cursor-pointer select-none hover:text-fg" onClick={() => toggleSort(c.key)}>
+                        <span className="inline-flex items-center gap-1">
+                          {c.label}
+                          {sort.key === c.key && (sort.dir === -1 ? <ArrowDown className="h-3 w-3" /> : <ArrowUp className="h-3 w-3" />)}
+                        </span>
+                      </Th>
+                    ))}
+                  </Tr>
+                </Thead>
+                <Tbody>
+                  {rows.length === 0 && !data.noAgent && <TableEmpty colSpan={cols.length + 1} title={t('target.empty')} />}
+                  {rows.map((r) => renderRow(r))}
+                  {data.noAgent && renderRow(data.noAgent, { muted: true })}
+                  {(rows.length > 0 || data.noAgent) && renderRow(data.total, { total: true })}
+                </Tbody>
+              </Table>
+            </TableContainer>
+          </Card>
+          <Card>
+            <CardHeader title={t('target.chart_title')} />
+            <DailyChart data={data.daily} t={t} />
+          </Card>
+        </>
+      ) : null}
+    </>
+  );
+};
