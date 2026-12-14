@@ -94,7 +94,7 @@ interface LinkOptions {
 
 interface IncomeMeta {
   /** multi — kichik turdan bir nechtasi tanlanadi ("Rebus, Novza RB") */
-  types: { code: string; label: string; subtypes: string[]; groups: string[]; needsComment?: boolean; multi?: boolean }[];
+  types: { code: string; label: string; subtypes: string[]; groups: string[]; needsComment?: boolean; multi?: boolean; multiCounterparty?: boolean }[];
   groups: { code: string; label: string }[];
   counterparties: { id: string; name: string; group: string }[];
   rate: { ymd: string; rate: number | null; exact: boolean };
@@ -158,6 +158,8 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
   // Egasi 14.12.2026: shu to'lov uchun qaytarish foizi (spravochnik o'zgarmaydi) va boshqa kontragentlar cheklari
   const [overridePct, setOverridePct] = useState('');
   const [otherDeals, setOtherDeals] = useState(false);
+  // Provayder to'lovi: asosiy kontragent (pulni yuborgan) + qo'shimcha kontragentlar (cheklari ham ro'yxatga kiradi)
+  const [extraCpIds, setExtraCpIds] = useState<string[]>([]);
   // Chiqim: "Agent ulushini to'lash" rejimi
   const [agentMode, setAgentMode] = useState(false);
   const [agentPay, setAgentPay] = useState<AgentPayoutState>(emptyAgentPayout);
@@ -205,6 +207,7 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
     setLinkError(null);
     setOverridePct('');
     setOtherDeals(false);
+    setExtraCpIds([]);
     setAgentMode(false);
     setAgentPay(emptyAgentPayout());
     setAgentDeals([]);
@@ -235,6 +238,7 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
           incomeType: form.incomeType,
           // Kichik turda tanlangan "... RB" do'konlari cheklari ham ro'yxatga kiradi
           ...(form.incomeSubtype ? { subtype: form.incomeSubtype } : {}),
+          ...(extraCpIds.length ? { extraCp: extraCpIds.join(',') } : {}),
           ...(otherDeals ? { others: '1' } : {}),
         },
       })
@@ -249,7 +253,7 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
     return () => {
       cancelled = true;
     };
-  }, [open, form.counterpartyId, form.incomeType, form.incomeSubtype, linkReload, otherDeals]);
+  }, [open, form.counterpartyId, form.incomeType, form.incomeSubtype, linkReload, otherDeals, extraCpIds]);
 
   const pickProof = (file: File | null) => {
     setProofError(null);
@@ -562,6 +566,7 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
         ...(dealIds.length ? { dealIds } : {}),
         ...(providerLink && pctValue !== null ? { returnPct: pctValue } : {}),
         ...(providerLink && otherDeals ? { otherDeals: true } : {}),
+        ...(providerLink && extraCpIds.length ? { extraCounterpartyIds: extraCpIds } : {}),
         ...(providerLink && manualLink && dealIds.length
           ? { dealAmounts: Object.fromEntries(dealIds.map((id) => [id, Number(dealAmounts[id]) || 0])) }
           : {}),
@@ -712,6 +717,7 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
                   disabled={saving}
                   onChange={(e) => {
                     patch({ incomeType: e.target.value, incomeSubtype: '', counterpartyId: '', storeId: '' });
+                    setExtraCpIds([]);
                     setErrors({});
                   }}
                 >
@@ -773,7 +779,46 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
                 </Field>
               )}
             </div>
-            {incomeDef && incomeDef.groups.length > 0 && (
+            {incomeDef && incomeDef.groups.length > 0 && incomeDef.multiCounterparty && (
+              // Egasi 14.12.2026: bir nechta kontragent. Birinchi tanlangan — pulni yuborgan (asosiy), qolganlarining cheklari ham ro'yxatga kiradi
+              <Field label={t('ddsPage.inc_counterparty_multi')} required error={errors.counterparty} hint={t('ddsPage.inc_counterparty_multi_hint')}>
+                <div className="flex flex-wrap gap-1.5" role="group" aria-label={t('ddsPage.inc_counterparty')}>
+                  {cpOptions.map((c) => {
+                    const isMain = form.counterpartyId === c.id;
+                    const chosen = isMain || extraCpIds.includes(c.id);
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        aria-pressed={chosen}
+                        disabled={saving}
+                        onClick={() => {
+                          setErrors((e) => ({ ...e, counterparty: undefined }));
+                          if (!chosen) {
+                            if (!form.counterpartyId) patch({ counterpartyId: c.id });
+                            else setExtraCpIds((x) => [...x, c.id]);
+                          } else if (isMain) {
+                            const [next, ...rest] = extraCpIds;
+                            patch({ counterpartyId: next || '' });
+                            setExtraCpIds(rest);
+                          } else {
+                            setExtraCpIds((x) => x.filter((id) => id !== c.id));
+                          }
+                        }}
+                        className={cn(
+                          'rounded-full border px-3 py-1 text-xs font-medium transition-colors',
+                          isMain ? 'border-brand bg-brand text-white' : chosen ? 'border-brand bg-brand/15 text-brand' : 'border-line bg-surface text-fg-secondary hover:border-brand/60'
+                        )}
+                      >
+                        {c.name}
+                        {isMain && extraCpIds.length > 0 ? ` · ${t('ddsPage.inc_cp_main')}` : ''}
+                      </button>
+                    );
+                  })}
+                </div>
+              </Field>
+            )}
+            {incomeDef && incomeDef.groups.length > 0 && !incomeDef.multiCounterparty && (
               <Field label={t('ddsPage.inc_counterparty')} required htmlFor="dds-inc-cp" error={errors.counterparty} hint={t('ddsPage.inc_counterparty_hint')}>
                 <Select
                   id="dds-inc-cp"

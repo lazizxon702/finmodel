@@ -331,6 +331,43 @@ describe.skipIf(!LOCAL)('Kirim TZ — yo\'llar (faqat lokal baza)', () => {
     }
   });
 
+  it("bir nechta kontragent: asosiysi pulni yuborgan, qo'shimchasining cheklari ham yopiladi; kichik turdagi kontragent nomi ham", async () => {
+    const store = await prisma.store.create({ data: { name: `${TAG}_ist` } });
+    const provider = await prisma.provider.create({ data: { name: `${TAG}_prv3` } });
+    const deal = await prisma.deal.create({
+      data: {
+        dealNumber: 992_000_000 + (Date.now() % 1_000_000), date: new Date('2001-06-24T07:00:00Z'), createdById: userId, sellerName: TAG,
+        providerId: provider.id, storeId: store.id, customerName: `${TAG}_m10`, withdrawnLimit: 5_000_000, calculatedAmount: 4_000_000, approvalStatus: 'APPROVED',
+      },
+    });
+    const main = await prisma.counterparty.create({ data: { name: `${TAG}_main`, group: 'PROVIDER' } });
+    const iman = await prisma.counterparty.create({ data: { name: `${TAG}_ist`, group: 'PROVIDER' } });
+    try {
+      const meta = await call('GET', '/api/dds/income-meta', 'CASHIER');
+      expect(meta.json.types.find((x: any) => x.code === 'PROVIDER_RETURN').multiCounterparty).toBe(true);
+      expect(meta.json.types.find((x: any) => x.code === 'SALE')).toMatchObject({ multi: true, multiCounterparty: false });
+      const base0 = `/api/dds/link-options?counterpartyId=${main.id}&incomeType=PROVIDER_RETURN`;
+      expect((await call('GET', base0, 'CASHIER')).json.deals.find((d: any) => d.dealId === deal.id)).toBeUndefined();
+      expect((await call('GET', `${base0}&extraCp=${iman.id}`, 'CASHIER')).json.deals.find((d: any) => d.dealId === deal.id)).toMatchObject({ left: 4_000_000 });
+      // kichik turda kontragent nomi ("Iman" kabi) — uning cheklari ham
+      expect((await call('GET', `${base0}&subtype=${encodeURIComponent(`Rebus, ${TAG}_ist`)}`, 'CASHIER')).json.deals.find((d: any) => d.dealId === deal.id)).toBeTruthy();
+      const ok = await call('POST', '/api/dds', 'CASHIER', {
+        type: 'INCOME', account: 'CASH', dateTime: '2001-06-25', amount: 4_000_000, incomeType: 'PROVIDER_RETURN', incomeSubtype: 'Rebus, Iman',
+        counterpartyId: main.id, extraCounterpartyIds: [iman.id], dealIds: [deal.id],
+      });
+      expect(ok.status).toBe(201);
+      expect(ok.json).toMatchObject({ counterpartyId: main.id, sourcePerson: `${TAG}_main + ${TAG}_ist`, needsReview: false });
+      expect(await prisma.ddsLink.count({ where: { ddsTransactionId: ok.json.id, dealId: deal.id } })).toBe(1);
+    } finally {
+      const mine = await prisma.ddsTransaction.findMany({ where: { counterpartyId: main.id }, select: { id: true } });
+      for (const r of mine) await deleteDds(r.id).catch(() => undefined);
+      await prisma.deal.delete({ where: { id: deal.id } });
+      await prisma.counterparty.deleteMany({ where: { id: { in: [main.id, iman.id] } } });
+      await prisma.provider.delete({ where: { id: provider.id } });
+      await prisma.store.delete({ where: { id: store.id } });
+    }
+  });
+
   it("qarz kartochkalari: bizga qarz qaytarilishi qoldiqdan oshmaydi; olingan qarz kartochka ochadi; storno orqaga qaytaradi", async () => {
     const debtor = await prisma.counterparty.create({ data: { name: `${TAG}_qarzdor`, group: 'DEBTOR' } });
     expect((await call('POST', '/api/dds/debt-cards', 'CASHIER', { counterpartyId: debtor.id, amount: 5_000_000 })).status).toBe(403);

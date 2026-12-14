@@ -51,8 +51,41 @@ export async function rbStoreNames(db: Db = prisma): Promise<string[]> {
 export function withSubtypeStores<T extends { name: string; matchNames?: string | null }>(cp: T, subtype: string | null | undefined, rbStores: string[]): T {
   const rb = new Set(rbStores.map(norm));
   const extra = splitSubtypes(subtype).filter((s) => rb.has(norm(s)));
+  return withExtraNames(cp, extra);
+}
+
+/** Kontragent mos nomlariga qo'shimcha nomlar (do'kon / boshqa kontragent) — shu to'lov ro'yxati uchun, spravochnik o'zgarmaydi */
+export function withExtraNames<T extends { name: string; matchNames?: string | null }>(cp: T, names: string[]): T {
+  const extra = names.map((s) => String(s || '').trim()).filter(Boolean);
   if (!extra.length) return cp;
   return { ...cp, matchNames: [cp.matchNames || '', ...extra].filter(Boolean).join(',') };
+}
+
+/**
+ * Egasi 14.12.2026: provayder to'lovi bir nechta kontragent / kichik tur cheklarini yopadi.
+ * Qo'shiladigan nomlar: kichik turdagi "... RB" do'konlari; kichik turdagi provayder-kontragent nomlari (masalan "Iman");
+ * qo'shimcha tanlangan kontragentlar (nomi + mos nomlari). Asosiy kontragent (pulni yuborgan) o'zgarmaydi.
+ */
+export async function linkPoolFor<T extends { id: string; name: string; matchNames?: string | null }>(
+  cp: T,
+  input: { subtype?: string | null; extraCounterpartyIds?: string[] },
+  db: Db = prisma
+): Promise<{ cp: T; extraCounterparties: { id: string; name: string }[] }> {
+  const parts = splitSubtypes(input.subtype);
+  const rb = new Set((await rbStoreNames(db)).map(norm));
+  const providers = await db.counterparty.findMany({ where: { group: 'PROVIDER' }, select: { id: true, name: true, matchNames: true } });
+  const byName = new Map(providers.map((p) => [norm(p.name), p]));
+  const ids = [...new Set((input.extraCounterpartyIds || []).filter((x) => x && x !== cp.id))];
+  const extraCps = providers.filter((p) => ids.includes(p.id));
+  if (extraCps.length !== ids.length) throw new LedgerError("Qo'shimcha kontragent topilmadi (faqat provayderlar tanlanadi)");
+  const names: string[] = [];
+  for (const p of parts) {
+    if (rb.has(norm(p))) names.push(p);
+    const c = byName.get(norm(p));
+    if (c && c.id !== cp.id) names.push(...counterpartyNames(c));
+  }
+  for (const c of extraCps) names.push(...counterpartyNames(c));
+  return { cp: withExtraNames(cp, names), extraCounterparties: extraCps.map((c) => ({ id: c.id, name: c.name })) };
 }
 
 /** Bitta chek uchun provayder qaytarishi kutilgan summa */
