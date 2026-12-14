@@ -406,9 +406,12 @@ export async function allocateAdvanceInTx(
   return { links: created, allocated: r2(adv.total - plan.rest), left: plan.rest };
 }
 
-/** "Bizga qarz qaytarildi": kartochka shu kontragentniki, ochiq, summa qoldiqdan oshmaydi */
+/**
+ * "Bizga qarz qaytarildi": kartochka shu kontragentniki, ochiq, summa qoldiqdan oshmaydi.
+ * Egasi (14.12.2026): kartochka tanlanmasa ham saqlanadi — bog'lanmaydi, moliyachi tasdig'iga tushadi.
+ */
 export async function planDebtRepayment(db: Db, input: { cpId: string; debtCardId: string | null; amount: number }): Promise<LinkPlan> {
-  if (!input.debtCardId) throw new LedgerError('Qaysi qarz qaytarilayotganini (qarz kartochkasini) tanlang');
+  if (!input.debtCardId) return { links: [], reviewReason: 'Qarz kartochkasiz qaytarish — moliyachi tasdiqlaydi' };
   const card = await db.debtCard.findUnique({ where: { id: input.debtCardId } });
   if (!card || card.counterpartyId !== input.cpId || card.kind !== 'THEY_OWE') throw new LedgerError('Qarz kartochkasi shu kontragentniki emas');
   const left = r2(Number(card.amount) - Number(card.paid));

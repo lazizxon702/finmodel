@@ -1008,7 +1008,7 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
 
             {/* Bizga qarz qaytarildi: qaysi qarz */}
             {linkOpts && form.incomeType === 'DEBT_REPAYMENT' && (
-              <Field label={t('ddsPage.link_debt_card')} required htmlFor="dds-inc-debt" hint={linkOpts.debtCards.length ? undefined : t('ddsPage.link_debt_empty')}>
+              <Field label={t('ddsPage.link_debt_card')} htmlFor="dds-inc-debt" hint={linkOpts.debtCards.length ? undefined : t('ddsPage.link_debt_empty')}>
                 <Select id="dds-inc-debt" value={debtCardId} onChange={(e) => setDebtCardId(e.target.value)} disabled={saving || !linkOpts.debtCards.length}>
                   <option value="">{t('ddsPage.inc_choose')}</option>
                   {linkOpts.debtCards.map((c) => (

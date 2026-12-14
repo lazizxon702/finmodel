@@ -376,7 +376,11 @@ describe.skipIf(!LOCAL)('Kirim TZ — yo\'llar (faqat lokal baza)', () => {
     const pay = (extra: Record<string, unknown>) => ({
       type: 'INCOME', account: 'CASH', dateTime: '2001-06-22', incomeType: 'DEBT_REPAYMENT', incomeSubtype: 'Biz bergan qarz', counterpartyId: debtor.id, ...extra,
     });
-    expect((await call('POST', '/api/dds', 'CASHIER', pay({ amount: 1_000_000 }))).status).toBe(400); // kartochka tanlanmagan
+    const noCard = await call('POST', '/api/dds', 'CASHIER', pay({ amount: 1_000_000 })); // kartochkasiz — saqlanadi, tasdiq kutadi (14.12)
+    expect(noCard.status).toBe(201);
+    const noCardRow = (await prisma.ddsTransaction.findUnique({ where: { id: noCard.json.id }, include: { links: true } }))!;
+    expect([noCardRow.needsReview, noCardRow.links.length]).toEqual([true, 0]);
+    await deleteDds(noCard.json.id).catch(() => undefined);
     expect((await call('POST', '/api/dds', 'CASHIER', pay({ amount: 6_000_000, debtCardId: card.json.id }))).status).toBe(400); // qoldiqdan ko'p
     const p1 = await call('POST', '/api/dds', 'CASHIER', pay({ amount: 5_000_000, debtCardId: card.json.id }));
     expect(p1.status).toBe(201);
