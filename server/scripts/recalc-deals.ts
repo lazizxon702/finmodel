@@ -65,6 +65,7 @@ async function main() {
   const onlyProvider = argOf('provider');
   const onlyAgency = argOf('agency');
   const fromYmd = argOf('from');
+  const onlyDeal = Number(argOf('deal')) || 0; // --deal=8649 — faqat bitta chek
   if (fromYmd && !/^\d{4}-\d{2}-\d{2}$/.test(fromYmd)) throw new Error('--from=YYYY-MM-DD');
   if (onlyProvider || fromYmd) out(`>>> CHEKLANGAN: ${onlyProvider ? 'provayder "' + onlyProvider + '"' : ''} ${fromYmd ? 'sana ' + fromYmd + ' dan' : ''}`);
   const deals = await prisma.deal.findMany({
@@ -72,6 +73,7 @@ async function main() {
       ...(onlyProvider ? { provider: { name: { equals: onlyProvider, mode: 'insensitive' as const } } } : {}),
       ...(onlyAgency ? { agency: { name: { equals: onlyAgency, mode: 'insensitive' as const } } } : {}),
       ...(fromYmd ? { date: { gte: new Date(`${fromYmd}T00:00:00+05:00`) } } : {}),
+      ...(onlyDeal ? { dealNumber: onlyDeal } : {}),
     },
     orderBy: [{ date: 'asc' }, { dealNumber: 'asc' }],
     select: {
