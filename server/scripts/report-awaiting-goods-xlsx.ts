@@ -8,14 +8,24 @@ import { prisma } from '../src/lib/prisma';
 
 const LABEL: Record<string, string> = { PENDING: 'Kutilmoqda', NEED_TO_BUY: 'Sotib olish kerak', IN_TRANSIT: "Yo'lda" };
 const out = process.argv[2] || '../backups/tovar-kelishi-kerak.xlsx';
+const fromArg = process.argv.find((a) => a.startsWith('--from='))?.slice(7); // YYYY-MM-DD
 
 (async () => {
   const deals = await prisma.deal.findMany({
-    where: { approvalStatus: { in: ['APPROVED', 'PENDING_APPROVAL'] }, status: { in: ['PENDING', 'NEED_TO_BUY', 'IN_TRANSIT'] }, saleId: null },
+    where: { approvalStatus: { in: ['APPROVED', 'PENDING_APPROVAL'] }, status: { in: ['PENDING', 'NEED_TO_BUY', 'IN_TRANSIT'] }, saleId: null, ...(fromArg ? { date: { gte: new Date(fromArg + 'T00:00:00+05:00') } } : {}) },
     orderBy: [{ date: 'asc' }, { dealNumber: 'asc' }],
     include: { store: true, provider: true, agency: true, agent: true, items: { orderBy: { position: 'asc' } } },
   });
   const now = Date.now();
+  const itemRows = deals.flatMap((d) => {
+    const its = d.items.length ? d.items : [{ productName: d.productName, storageGb: null, color: null, quantity: 1, imei1: d.imeiBarcode } as any];
+    return its.map((i: any) => ({
+      store: d.store?.name || "Do'kon yo'q", no: d.dealNumber, date: d.date, days: Math.max(0, Math.floor((Date.now() - d.date.getTime()) / 86_400_000)),
+      status: LABEL[d.status] || d.status, provider: d.provider?.name || '', customer: d.customerName || '',
+      product: (i.productName || '').trim() || "NOMI YOZILMAGAN", memory: i.storageGb ? (/^\d+$/.test(String(i.storageGb).trim()) ? i.storageGb + ' GB' : String(i.storageGb)) : '', color: i.color || '', qty: i.quantity || 1, imei: i.imei1 || '',
+      limit: Number(d.withdrawnLimit) || 0,
+    }));
+  });
   const rows = deals.map((d) => ({
     store: d.store?.name || "Do'kon yo'q",
     no: d.dealNumber,
@@ -57,6 +67,24 @@ const out = process.argv[2] || '../backups/tovar-kelishi-kerak.xlsx';
   tot.font = { bold: true };
   head(ws1);
 
+  const dS = (x: Date) => x.toISOString().slice(0, 10).split('-').reverse().join('.');
+  const itemCols = [
+    { header: "Do'kon", key: 'store', width: 24 }, { header: 'Tovar nomi', key: 'product', width: 40 }, { header: 'Xotira', key: 'memory', width: 9 }, { header: 'Rang', key: 'color', width: 14 },
+    { header: 'Dona', key: 'qty', width: 7 }, { header: 'Chek №', key: 'no', width: 9 }, { header: 'Sana', key: 'dateS', width: 11 }, { header: 'Kutmoqda (kun)', key: 'days', width: 13 },
+    { header: 'Holat', key: 'status', width: 16 }, { header: 'Provayder', key: 'provider', width: 16 }, { header: 'Mijoz', key: 'customer', width: 24 }, { header: 'IMEI', key: 'imei', width: 17 },
+    { header: 'Chek limiti', key: 'limit', width: 15, style: { numFmt: money } },
+  ];
+  const wsT = wb.addWorksheet('Tovarlar');
+  wsT.columns = itemCols as any;
+  for (const r of [...itemRows].sort((a, b) => a.store.localeCompare(b.store) || a.product.localeCompare(b.product) || a.date.getTime() - b.date.getTime())) wsT.addRow({ ...r, dateS: dS(r.date) });
+  head(wsT); wsT.autoFilter = { from: 'A1', to: 'M1' };
+  const wsP = wb.addWorksheet("Tovar bo'yicha");
+  wsP.columns = [{ header: "Do'kon", key: 'store', width: 24 }, { header: 'Tovar nomi', key: 'product', width: 40 }, { header: 'Xotira', key: 'memory', width: 9 }, { header: 'Rang', key: 'color', width: 14 }, { header: 'Dona', key: 'qty', width: 7 }, { header: 'Cheklar', key: 'nos', width: 40 }] as any;
+  const agg = new Map<string, any>();
+  for (const r of itemRows) { const k = [r.store, r.product.toLowerCase(), r.memory, r.color.toLowerCase()].join('|'); const g = agg.get(k) || { store: r.store, product: r.product, memory: r.memory, color: r.color, qty: 0, nos: [] as number[] }; g.qty += r.qty; g.nos.push(r.no); agg.set(k, g); }
+  for (const g of [...agg.values()].sort((a, b) => a.store.localeCompare(b.store) || b.qty - a.qty)) wsP.addRow({ ...g, nos: g.nos.map((n: number) => '#' + n).join(', ') });
+  head(wsP); wsP.autoFilter = { from: 'A1', to: 'F1' };
+
   const cols = [
     { header: "Do'kon", key: 'store', width: 24 }, { header: 'Chek №', key: 'no', width: 9 }, { header: 'Sana', key: 'dateS', width: 11 },
     { header: 'Kutmoqda (kun)', key: 'days', width: 13 }, { header: 'Holat', key: 'status', width: 16 }, { header: 'Tasdiq', key: 'approval', width: 16 },
@@ -75,8 +103,8 @@ const out = process.argv[2] || '../backups/tovar-kelishi-kerak.xlsx';
   for (const g of groups) {
     const name = g.store.replace(/[\\/?*[\]:]/g, ' ').slice(0, 31);
     const ws = wb.addWorksheet(name);
-    ws.columns = cols as any;
-    for (const r of rows.filter((r) => r.store === g.store)) ws.addRow(fmt(r));
+    ws.columns = itemCols as any;
+    for (const r of itemRows.filter((r) => r.store === g.store)) ws.addRow({ ...r, dateS: dS(r.date) });
     head(ws);
   }
   await wb.xlsx.writeFile(out);
