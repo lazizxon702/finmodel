@@ -75,7 +75,7 @@ export const DealChecklist: React.FC<Props> = ({ items, selected, onSelect, sing
       {visible.length === 0 ? (
         <p className="mt-2 text-xs text-fg-muted">{t('ddsPage.chk_nothing')}</p>
       ) : (
-        <div className="mt-2 max-h-64 space-y-1 overflow-y-auto pr-1">
+        <div className="mt-2 space-y-1">
           {visible.map((d) => {
             const on = selected.includes(d.id);
             return (
