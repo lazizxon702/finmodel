@@ -22,6 +22,8 @@ Jonlida login qilib ICHIDAN KO'RILMAGAN (parol kiritish taqiqlangan) — faqat t
 - Egasi javob bermagan savollar: Jahongir fiksa 3 000 000 (kimga, qanday); #8492 (28.11, agent 460 000, foyda 0); 07.12 dagi "real chiqim 739 839 900" manbasi; 26.11 ro'yxatidagi savollar (Samsung, 10.11 sverka va h.k. — pastda).
 - Repo PUBLIC (CLAUDE.md dagi biznes yozuvlari bilan) — egasiga Private qilish yana aytildi.
 
+**14.12 kech — SOTUVDA CHEKNI BO'LISH XATOSI TUZATILDI (egasi "Ha, chiqar"; JONLIDA — server deploy, commit 900fcb3):** egasi tovarlarning bir qismini sotmoqchi bo'lganda "Sotuvni qayd qilishda xatolik" (Vercel log: P2002 `contractNumber` — `dealSplit.service.ts` yangi chekka asl shartnoma raqamini ko'chirardi, u 23.11 dan noyob). Endi ajratilgan chekka `"<raqam> (№<yangi chek>)"`. Test `tests/deal.split.integration.test.ts`; 529/529. Jonli loglar: `npx vercel logs -n 300 --json` (server papkasidan, faqat oxirgi 30 daqiqa saqlanadi).
+
 **14.12 kech — PROVAYDER TO'LOVI FORMASI (egasi "Да, выложи"; JONLIDA — server+klient deploy, commit 5fdd29a; bazaga sxema o'zgarishi YO'Q; jonlida login qilib ko'rilmagan; push qilinmagan):**
 egasi: Rebus ro'yxatida Novza RB / Imanum cheklari yo'q edi (spravochnikda Novza RB → "Iman" kontragenti, umumiy Imanum qoidasi); Rebus foizi spravochnikda 87%, egasi jadvalida 84%. Egasi: "faqat shu safar, spravochnikni o'zgartirma, foizni formada yozay".
 - `incomeLink.service.ts`: `parseOverridePct` (84 / 0,84), `withOverridePct`; `planDealLinks({ overridePct, otherDeals })` — foiz berilsa yopilgan cheklarga `shareScheme PERCENT, shareValue, shareAmount = limit × foiz, shareCounterparty = kontragent` yoziladi (`LinkPlan.shareLock`, `applyLinksInTx`); Deal.profit QAYTA HISOBLANMAYDI; storno bu yozuvni qaytarmaydi.
