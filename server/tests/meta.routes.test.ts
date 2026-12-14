@@ -20,6 +20,7 @@ vi.mock('../src/middleware/auth.middleware', () => ({
 
 import { prisma } from '../src/lib/prisma';
 import metaRoutes from '../src/routes/meta.routes';
+import { decryptSecret, encryptSecret, loadMetaSecrets, metaToken, setMetaFetch } from '../src/services/metaApi';
 
 const LOCAL = [process.env.DATABASE_URL].every((u) => {
   try {
@@ -89,5 +90,55 @@ describe.skipIf(!LOCAL)("Meta yo'llari", () => {
     expect((await fetch(`${base}/api/meta/settings`, { headers: h('VIEWER') })).status).toBe(403);
     const x = await fetch(`${base}/api/meta/summary?from=2001-01-01&to=2001-01-02&format=xlsx`, { headers: h('ADMIN') });
     expect(x.headers.get('content-type')).toContain('spreadsheetml');
+  });
+
+  it("kalitlar saytdan: shifrlangan saqlanadi, faqat oxirgi 4 belgi, env ustun", async () => {
+    const enc = encryptSecret('abc12345xyz');
+    expect(enc).not.toContain('abc12345xyz');
+    expect(decryptSecret(enc)).toBe('abc12345xyz');
+    expect(decryptSecret(enc.slice(0, -4) + 'AAAA')).toBeNull();
+
+    const h = (role: string) => ({ 'x-test-role': role, 'x-test-user-id': adminId, 'Content-Type': 'application/json' });
+    const put = (role: string, body: any) => fetch(`${base}/api/meta/secrets`, { method: 'PUT', headers: h(role), body: JSON.stringify(body) });
+    expect((await put('MANAGER', { kind: 'verify_token', value: 'site_verify_1' })).status).toBe(403);
+    expect((await put('ADMIN', { kind: 'nimadir', value: 'xxxxxxxxxx' })).status).toBe(400);
+    expect((await put('ADMIN', { kind: 'verify_token', value: 'bo sh joy bor' })).status).toBe(400);
+
+    const savedEnv = process.env.META_VERIFY_TOKEN;
+    delete process.env.META_VERIFY_TOKEN;
+    setMetaFetch(async () => ({ ok: true, status: 200, json: async () => ({ data: { is_valid: true, expires_at: 0 } }) }));
+    try {
+      const r: any = await (await put('ADMIN', { kind: 'verify_token', value: 'site_verify_1' })).json();
+      expect(r).toEqual({ kind: 'verify_token', source: 'SITE', masked: '••••fy_1', check: null });
+      const row = await prisma.appSetting.findUnique({ where: { key: 'meta_secret.verify_token' } });
+      expect(row!.value).not.toContain('site_verify_1');
+      const ok = await fetch(`${base}/api/meta/webhook?hub.mode=subscribe&hub.verify_token=site_verify_1&hub.challenge=7`);
+      expect(ok.status).toBe(200);
+      // env bo'lsa — env ustun
+      process.env.META_VERIFY_TOKEN = 'verify_me';
+      expect((await fetch(`${base}/api/meta/webhook?hub.mode=subscribe&hub.verify_token=site_verify_1&hub.challenge=7`)).status).toBe(403);
+      delete process.env.META_VERIFY_TOKEN;
+
+      const t: any = await (await put('ADMIN', { kind: 'access_token', value: 'EAATESTTOKEN_9876' })).json();
+      expect(t.masked).toBe('••••9876');
+      expect(t.check).toEqual({ isValid: true, expiresAt: null });
+      expect(JSON.stringify(t)).not.toContain('EAATESTTOKEN');
+      const st: any = await (await fetch(`${base}/api/meta/settings`, { headers: h('ADMIN') })).json();
+      expect(st.token.configured).toBe(true);
+      expect(st.token.source).toBe('SITE');
+      expect(JSON.stringify(st)).not.toContain('EAATESTTOKEN');
+      expect(metaToken()).toBe('EAATESTTOKEN_9876');
+      // o'chirish
+      await put('ADMIN', { kind: 'access_token', value: '' });
+      await put('ADMIN', { kind: 'verify_token', value: '' });
+      await loadMetaSecrets(true);
+      expect(metaToken()).toBeNull();
+    } finally {
+      setMetaFetch(null);
+      await prisma.appSetting.deleteMany({ where: { key: { in: ['meta_secret.access_token', 'meta_secret.verify_token', 'meta.token_valid', 'meta.token_expires_at'] } } });
+      await prisma.auditLog.deleteMany({ where: { entity: 'MetaSecret' } });
+      await loadMetaSecrets(true);
+      process.env.META_VERIFY_TOKEN = savedEnv;
+    }
   });
 });

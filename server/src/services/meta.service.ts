@@ -32,6 +32,7 @@ import {
   metaToken,
   parseLeadFields,
   sendConversionEvent,
+  loadMetaSecrets,
 } from './metaApi';
 import { notifyAdmins, notifyUser } from './notification.service';
 
@@ -511,6 +512,7 @@ async function syncAccount(acc: { id: string; adAccountId: string; pageId: strin
 
 /** To'liq sinxronlash. full: 30 kun + formalar solishtiruvi; aks holda 3 kun */
 export async function runMetaSync(opts: { full?: boolean } = {}): Promise<SyncResult> {
+  await loadMetaSecrets();
   if (!metaToken()) return { ok: false, error: 'NO_TOKEN', accounts: [] };
   const accounts = await prisma.metaAccount.findMany({ where: { isActive: true } });
   const result: SyncResult = { ok: true, accounts: [] };
@@ -556,6 +558,7 @@ export async function maybeRunMetaSync(): Promise<void> {
     const clock = tashkentClock(now);
     const last = Number(await getFlag('meta.last_sync_ms')) || 0;
     const fullYmd = await getFlag('meta.last_full_ymd');
+    await loadMetaSecrets();
     if (metaToken()) {
       const needFull = fullYmd !== clock.ymd;
       if (needFull || now.getTime() - last > 60 * 60_000) {
@@ -604,6 +607,7 @@ export async function checkTokenExpiry() {
 /** Bog'langan lidlar bo'yicha "approved" va "sold" hodisalarini Meta'ga yuboradi (har biri bir marta) */
 export async function sendConversions(): Promise<{ sent: number }> {
   const settings = await getMetaSettings();
+  await loadMetaSecrets();
   if (!settings.pixelId || !metaToken()) return { sent: 0 };
   const since = new Date(Date.now() - 60 * 86400_000);
   const leads = await prisma.adLead.findMany({

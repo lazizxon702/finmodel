@@ -14,6 +14,7 @@ import {
   tashkentDayRange,
   tashkentYmd,
 } from './calculation.service';
+import { loadMetaSecrets, metaToken } from './metaApi';
 import { MetaScope, getMetaSettings, loadFxResolver, loadMetaAgents, maybeRunMetaSync } from './meta.service';
 import { moneyViewsFor } from './profitRules.service';
 
@@ -63,6 +64,7 @@ type DealRow = Prisma.DealGetPayload<{ select: typeof dealSelect }>;
 const isSuccess = (d: DealRow) => isAdSuccessDeal({ approvalStatus: d.approvalStatus, status: d.status, providerName: d.provider?.name, storeName: d.store?.name });
 
 export async function buildAdReport(filters: AdReportFilters, scope: MetaScope, opts: { skipSync?: boolean } = {}) {
+  await loadMetaSecrets();
   if (!opts.skipSync) await maybeRunMetaSync();
   const mode = filters.mode === 'deal' ? 'deal' : 'lead';
   const settings = await getMetaSettings();
@@ -332,7 +334,7 @@ export async function buildAdReport(filters: AdReportFilters, scope: MetaScope, 
     },
     missingFx,
     accounts: accounts.map((a) => ({ ...a, lastSyncError: scope.manage ? a.lastSyncError : a.lastSyncError ? 'Xato' : null })),
-    tokenConfigured: !!process.env.META_ACCESS_TOKEN,
+    tokenConfigured: !!metaToken(),
   };
 }
 

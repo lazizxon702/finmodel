@@ -27,24 +27,26 @@ import {
   sendDailyAlerts,
   setManualFxRate,
 } from '../services/meta.service';
-import { MetaApiError, maskedToken, metaToken, verifyWebhookSignature } from '../services/metaApi';
+import { META_SECRET_KINDS, MetaApiError, MetaSecretKind, debugToken, loadMetaSecrets, maskedToken, metaSecret, metaSecretSource, metaToken, saveMetaSecret, verifyWebhookSignature } from '../services/metaApi';
 import { AdReportFilters, buildAdReport, funnelSteps } from '../services/metaReport.service';
 
 const router = Router();
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
 
 // ─────────────────────────── Ochiq yo'llar (Meta va cron) ───────────────────────────
-router.get('/webhook', (req: Request, res: Response) => {
+router.get('/webhook', async (req: Request, res: Response) => {
   const mode = req.query['hub.mode'];
   const token = req.query['hub.verify_token'];
   const challenge = req.query['hub.challenge'];
-  const expected = process.env.META_VERIFY_TOKEN;
+  await loadMetaSecrets();
+  const expected = metaSecret('verify_token');
   if (mode === 'subscribe' && expected && token === expected) return res.status(200).send(String(challenge ?? ''));
   return res.sendStatus(403);
 });
 
 router.post('/webhook', async (req: Request, res: Response) => {
-  const ok = verifyWebhookSignature((req as any).rawBody, req.get('x-hub-signature-256') || undefined, process.env.META_APP_SECRET);
+  await loadMetaSecrets();
+  const ok = verifyWebhookSignature((req as any).rawBody, req.get('x-hub-signature-256') || undefined, metaSecret('app_secret') || undefined);
   if (!ok) return res.sendStatus(401);
   const entries = Array.isArray(req.body?.entry) ? req.body.entry : [];
   let created = 0;
@@ -439,6 +441,7 @@ router.get('/options', async (req: AuthRequest, res: Response) => {
 router.get('/settings', async (req: AuthRequest, res: Response) => {
   if (!adminOnly(req, res)) return;
   try {
+    await loadMetaSecrets();
     const [settings, accounts, flags] = await Promise.all([
       getMetaSettings(),
       prisma.metaAccount.findMany({ orderBy: { createdAt: 'asc' } }),
@@ -453,10 +456,19 @@ router.get('/settings', async (req: AuthRequest, res: Response) => {
       token: {
         configured: !!metaToken(),
         masked: maskedToken(),
+        source: metaSecretSource('access_token'),
         expiresAt: f.get('meta.token_expires_at') || null,
         valid: f.has('meta.token_valid') ? f.get('meta.token_valid') === '1' : null,
       },
-      webhook: { appSecret: !!process.env.META_APP_SECRET, verifyToken: !!process.env.META_VERIFY_TOKEN, cronSecret: !!process.env.CRON_SECRET, path: '/api/meta/webhook' },
+      webhook: {
+        appSecret: !!metaSecret('app_secret'),
+        verifyToken: !!metaSecret('verify_token'),
+        cronSecret: !!process.env.CRON_SECRET,
+        path: '/api/meta/webhook',
+        appSecretSource: metaSecretSource('app_secret'),
+        verifyTokenSource: metaSecretSource('verify_token'),
+      },
+      secrets: Object.fromEntries(META_SECRET_KINDS.map((k) => [k, { source: metaSecretSource(k), masked: maskedToken(k) }])),
       lastSyncAt: f.get('meta.last_sync_ms') ? new Date(Number(f.get('meta.last_sync_ms'))).toISOString() : null,
     });
   } catch (e) {
@@ -472,6 +484,43 @@ router.put('/settings', async (req: AuthRequest, res: Response) => {
     return res.json(s);
   } catch (e) {
     return sendErr(res, e, 'Sozlamalarni saqlashda xatolik');
+  }
+});
+
+/**
+ * Admin sirlarni saytdan kiritadi (Vercel'siz): { kind: access_token|app_secret|verify_token, value } — bo'sh value o'chiradi.
+ * Bazaga SHIFRLANGAN holda yoziladi; javobda va jurnalda qiymat YO'Q (faqat oxirgi 4 belgi).
+ * Env (Vercel) qiymati bo'lsa — u ustun, saytdagi qiymat ishlatilmaydi.
+ */
+router.put('/secrets', async (req: AuthRequest, res: Response) => {
+  if (!adminOnly(req, res)) return;
+  try {
+    const kind = String(req.body?.kind || '') as MetaSecretKind;
+    if (!META_SECRET_KINDS.includes(kind)) return res.status(400).json({ error: "Noto'g'ri tur" });
+    const value = String(req.body?.value ?? '').trim();
+    if (value && (value.length < 8 || value.length > 1000 || /\s/.test(value))) {
+      return res.status(400).json({ error: "Qiymat noto'g'ri ko'rinadi (bo'sh joysiz, kamida 8 belgi)" });
+    }
+    await saveMetaSecret(kind, value || null);
+    await prisma.auditLog.create({
+      data: { userId: req.user!.id, action: value ? 'UPDATE' : 'DELETE', entity: 'MetaSecret', entityId: kind, newValues: { kind, set: !!value, last4: value ? value.slice(-4) : null } as any },
+    }).catch(() => undefined);
+    let check: { isValid: boolean; expiresAt: string | null; error?: string } | null = null;
+    if (kind === 'access_token' && value) {
+      try {
+        const r = await debugToken();
+        check = { isValid: r.isValid, expiresAt: r.expiresAt ? r.expiresAt.toISOString() : null };
+        await prisma.appSetting.upsert({ where: { key: 'meta.token_valid' }, create: { key: 'meta.token_valid', value: r.isValid ? '1' : '0' }, update: { value: r.isValid ? '1' : '0' } });
+        const exp = r.expiresAt ? r.expiresAt.toISOString() : '';
+        await prisma.appSetting.upsert({ where: { key: 'meta.token_expires_at' }, create: { key: 'meta.token_expires_at', value: exp }, update: { value: exp } });
+      } catch (e: any) {
+        check = { isValid: false, expiresAt: null, error: e instanceof MetaApiError ? e.code : 'API_ERROR' };
+        await prisma.appSetting.upsert({ where: { key: 'meta.token_valid' }, create: { key: 'meta.token_valid', value: '0' }, update: { value: '0' } });
+      }
+    }
+    return res.json({ kind, source: metaSecretSource(kind), masked: maskedToken(kind), check });
+  } catch (e) {
+    return sendErr(res, e, 'Saqlashda xatolik');
   }
 });
 

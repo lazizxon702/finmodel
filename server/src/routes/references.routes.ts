@@ -661,7 +661,7 @@ router.delete('/rules/:id', authenticateToken, requireRoles([Role.ADMIN, Role.MA
 
 // Settings
 router.get('/settings', authenticateToken, async (req, res: Response) => {
-  const settings = await prisma.appSetting.findMany({ orderBy: { key: 'asc' } });
+  const settings = await prisma.appSetting.findMany({ where: { NOT: { key: { startsWith: 'meta_secret.' } } }, orderBy: { key: 'asc' } }); // shifrlangan Meta sirlari ro'yxatga chiqmaydi
   return res.json(settings);
 });
 

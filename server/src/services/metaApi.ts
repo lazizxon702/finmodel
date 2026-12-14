@@ -1,11 +1,13 @@
 /**
  * Meta Graph API mijozi (TZ Meta Ads, 15.12.2026). Faqat serverda ishlaydi.
- * Token: env META_ACCESS_TOKEN (Business Manager system user, ads_read + leads_retrieval) — kodda, bazada, logda YO'Q.
+ * Token: env META_ACCESS_TOKEN YOKI admin Target → Sozlamalarda kiritgan qiymat (bazada AES-256-GCM bilan SHIFRLANGAN,
+ * kalit JWT_SECRET dan; ekranga faqat oxirgi 4 belgi chiqadi). Env bo'lsa — env ustun. Kodda va logda YO'Q.
  * Graph API versiyasi: AppSetting "meta.graph_version" (kodni o'zgartirmasdan yangilanadi).
  */
 import crypto from 'crypto';
 import { prisma } from '../lib/prisma';
 import { META_DEFAULTS } from './calculation.service';
+import { getJwtSecret } from '../lib/security';
 
 export class MetaApiError extends Error {
   constructor(message: string, public code: string, public status?: number) {
@@ -13,14 +15,74 @@ export class MetaApiError extends Error {
   }
 }
 
-export function metaToken(): string | null {
-  const t = process.env.META_ACCESS_TOKEN;
-  return t && t.trim() ? t.trim() : null;
+// ── Shifrlangan sirlar (admin saytdan kiritadi) ──
+export const META_SECRET_KINDS = ['access_token', 'app_secret', 'verify_token'] as const;
+export type MetaSecretKind = (typeof META_SECRET_KINDS)[number];
+const SECRET_PREFIX = 'meta_secret.';
+const ENV_OF: Record<MetaSecretKind, string> = { access_token: 'META_ACCESS_TOKEN', app_secret: 'META_APP_SECRET', verify_token: 'META_VERIFY_TOKEN' };
+
+function secretKey(): Buffer {
+  return crypto.createHash('sha256').update('meta-secrets:' + getJwtSecret()).digest();
+}
+export function encryptSecret(plain: string): string {
+  const iv = crypto.randomBytes(12);
+  const c = crypto.createCipheriv('aes-256-gcm', secretKey(), iv);
+  const enc = Buffer.concat([c.update(plain, 'utf8'), c.final()]);
+  return ['v1', iv.toString('base64'), c.getAuthTag().toString('base64'), enc.toString('base64')].join(':');
+}
+export function decryptSecret(stored: string): string | null {
+  try {
+    const [v, iv, tag, data] = stored.split(':');
+    if (v !== 'v1') return null;
+    const d = crypto.createDecipheriv('aes-256-gcm', secretKey(), Buffer.from(iv, 'base64'));
+    d.setAuthTag(Buffer.from(tag, 'base64'));
+    return Buffer.concat([d.update(Buffer.from(data, 'base64')), d.final()]).toString('utf8');
+  } catch {
+    return null;
+  }
 }
 
-/** Admin ekrani uchun: tokenning faqat oxirgi 4 belgisi */
-export function maskedToken(): string | null {
-  const t = metaToken();
+let secretCache: { at: number; values: Partial<Record<MetaSecretKind, string>> } | null = null;
+/** Bazadagi shifrlangan sirlarni xotiraga yuklaydi (60 s kesh). Sinxron o'quvchilardan oldin chaqiriladi. */
+export async function loadMetaSecrets(force = false): Promise<void> {
+  if (!force && secretCache && Date.now() - secretCache.at < 60_000) return;
+  const rows = await prisma.appSetting.findMany({ where: { key: { startsWith: SECRET_PREFIX } } }).catch(() => []);
+  const values: Partial<Record<MetaSecretKind, string>> = {};
+  for (const r of rows) {
+    const kind = r.key.slice(SECRET_PREFIX.length) as MetaSecretKind;
+    if (!META_SECRET_KINDS.includes(kind)) continue;
+    const v = decryptSecret(r.value);
+    if (v) values[kind] = v;
+  }
+  secretCache = { at: Date.now(), values };
+}
+/** Admin saqlaydi (bo'sh — o'chiradi). Qiymat jurnalga YOZILMAYDI. */
+export async function saveMetaSecret(kind: MetaSecretKind, value: string | null): Promise<void> {
+  const key = SECRET_PREFIX + kind;
+  const v = (value || '').trim();
+  if (!v) await prisma.appSetting.deleteMany({ where: { key } });
+  else await prisma.appSetting.upsert({ where: { key }, create: { key, value: encryptSecret(v) }, update: { value: encryptSecret(v) } });
+  await loadMetaSecrets(true);
+}
+/** Qiymat qayerdan: env (Vercel), saytdan kiritilgan yoki yo'q */
+export function metaSecretSource(kind: MetaSecretKind): 'ENV' | 'SITE' | null {
+  const e = process.env[ENV_OF[kind]];
+  if (e && e.trim()) return 'ENV';
+  return secretCache?.values[kind] ? 'SITE' : null;
+}
+export function metaSecret(kind: MetaSecretKind): string | null {
+  const e = process.env[ENV_OF[kind]];
+  if (e && e.trim()) return e.trim();
+  return secretCache?.values[kind] || null;
+}
+
+export function metaToken(): string | null {
+  return metaSecret('access_token');
+}
+
+/** Admin ekrani uchun: faqat oxirgi 4 belgi */
+export function maskedToken(kind: MetaSecretKind = 'access_token'): string | null {
+  const t = metaSecret(kind);
   return t ? `••••${t.slice(-4)}` : null;
 }
 
@@ -52,6 +114,7 @@ export function setMetaFetch(f: FetchLike | null) {
 }
 
 async function call(pathOrUrl: string, params: Record<string, string> = {}, init?: { method?: string; body?: any; token?: string }) {
+  await loadMetaSecrets();
   const token = init?.token || metaToken();
   if (!token) throw new MetaApiError('META_ACCESS_TOKEN sozlanmagan', 'NO_TOKEN');
   let url: string;

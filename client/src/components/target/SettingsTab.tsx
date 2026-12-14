@@ -31,8 +31,10 @@ interface SettingsData {
   agents: Agent[];
   token: { configured: boolean; masked: string | null; expiresAt: string | null; valid: boolean | null };
   webhook: { appSecret: boolean; verifyToken: boolean; cronSecret: boolean; path: string };
+  secrets?: Record<SecretKind, { source: 'ENV' | 'SITE' | null; masked: string | null }>;
   lastSyncAt: string | null;
 }
+type SecretKind = 'access_token' | 'app_secret' | 'verify_token';
 interface BindAd {
   adId: string;
   name: string;
@@ -71,6 +73,7 @@ export const SettingsTab: React.FC<{ t: T; onChanged: () => void }> = ({ t, onCh
         <LoadingBlock />
       ) : data ? (
         <div className="space-y-4">
+          <SecretsCard data={data} t={t} onSaved={() => { reload(); onChanged(); }} />
           <StatusCard data={data} t={t} onSynced={() => { reload(); onChanged(); }} />
           <AccountsCard accounts={data.accounts} t={t} onChanged={reload} />
           <GeneralCard settings={data.settings} agents={data.agents} t={t} onSaved={() => { reload(); onChanged(); }} />
@@ -79,6 +82,77 @@ export const SettingsTab: React.FC<{ t: T; onChanged: () => void }> = ({ t, onCh
         </div>
       ) : null}
     </>
+  );
+};
+
+// ── 0. Meta kalitlarini saytdan kiritish (bazada shifrlangan; faqat oxirgi 4 belgi ko'rinadi) ──
+const SECRET_KINDS: SecretKind[] = ['access_token', 'app_secret', 'verify_token'];
+const SecretsCard: React.FC<{ data: SettingsData; t: T; onSaved: () => void }> = ({ data, t, onSaved }) => {
+  const [vals, setVals] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState('');
+  const [msg, setMsg] = useState<{ tone: 'info' | 'danger'; text: string } | null>(null);
+  const save = async (kind: SecretKind, value: string) => {
+    setBusy(kind);
+    setMsg(null);
+    try {
+      const r = await axios.put('/api/meta/secrets', { kind, value });
+      setVals((v) => ({ ...v, [kind]: '' }));
+      const c = r.data?.check;
+      if (c) setMsg(c.isValid ? { tone: 'info', text: t('target.secret_ok') } : { tone: 'danger', text: t('target.secret_bad') + (c.error ? ` (${c.error})` : '') });
+      else setMsg({ tone: 'info', text: value ? t('target.secret_saved') : t('target.secret_removed') });
+      onSaved();
+    } catch (e) {
+      setMsg({ tone: 'danger', text: apiErr(e, t('target.save_error')) });
+    } finally {
+      setBusy('');
+    }
+  };
+  return (
+    <Card>
+      <CardHeader title={t('target.secrets_title')} description={t('target.secrets_hint')} />
+      {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
+      <div className="space-y-3">
+        {SECRET_KINDS.map((k) => {
+          const info = data.secrets?.[k];
+          const fromEnv = info?.source === 'ENV';
+          return (
+            <div key={k} className="grid items-end gap-2 sm:grid-cols-[14rem_1fr_auto]">
+              <div className="text-sm">
+                <div className="font-medium">{t(`target.secret_${k}`)}</div>
+                <div className="text-xs text-fg-muted">
+                  {info?.source ? (
+                    <>
+                      <span className="font-mono">{info.masked || '••••'}</span> · {fromEnv ? t('target.secret_src_env') : t('target.secret_src_site')}
+                    </>
+                  ) : (
+                    <Badge tone="danger">{t('target.not_set')}</Badge>
+                  )}
+                </div>
+              </div>
+              <Input
+                type="password"
+                autoComplete="new-password"
+                value={vals[k] || ''}
+                disabled={fromEnv || !!busy}
+                placeholder={fromEnv ? t('target.secret_env_locked') : t('target.secret_placeholder')}
+                onChange={(e) => setVals((v) => ({ ...v, [k]: e.target.value }))}
+                className="font-mono"
+              />
+              <div className="flex gap-2">
+                <Button size="sm" loading={busy === k} disabled={fromEnv || !!busy || !(vals[k] || '').trim()} onClick={() => save(k, (vals[k] || '').trim())}>
+                  {t('target.secret_save')}
+                </Button>
+                {info?.source === 'SITE' && (
+                  <Button size="sm" variant="secondary" leftIcon={<Trash2 className="h-4 w-4" />} disabled={!!busy} onClick={() => window.confirm(t('target.secret_remove_confirm')) && save(k, '')}>
+                    {t('target.secret_remove')}
+                  </Button>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </Card>
   );
 };
 
