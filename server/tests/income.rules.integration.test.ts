@@ -22,7 +22,8 @@ vi.mock('../src/middleware/auth.middleware', () => ({
 
 import { prisma } from '../src/lib/prisma';
 import { deleteDds } from '../src/services/ledger.service';
-import { INCOME_TYPES, incomeAmountUzs, incomeProblem } from '../src/services/calculation.service';
+import { INCOME_TYPES, incomeAmountUzs, incomeProblem, isRbStoreName, splitSubtypes } from '../src/services/calculation.service';
+import { parseOverridePct } from '../src/services/incomeLink.service';
 import ddsRoutes from '../src/routes/dds.routes';
 
 function isLocalDatabase(): boolean {
@@ -67,6 +68,23 @@ describe('kirim qoidalari (sof funksiyalar)', () => {
     expect(incomeProblem({ ...ok, currency: 'USD', rate: 11950 })).toBeNull();
     expect(incomeAmountUzs('USD', 1750, 11950)).toBe(20_912_500);
     expect(incomeAmountUzs('UZS', 1_000_000)).toBe(1_000_000);
+  });
+
+  it("bir nechta kichik tur; shu to'lov foizi 84 / 0,84 / noto'g'ri", () => {
+    const pr = { incomeType: 'PROVIDER_RETURN', counterpartyGroup: 'PROVIDER', hasCounterparty: true };
+    expect(incomeProblem({ ...pr, incomeSubtype: 'Rebus, Iman' })).toBeNull();
+    expect(incomeProblem({ ...pr, incomeSubtype: 'Rebus, Novza RB' })).toMatch(/kichik tur/);
+    expect(incomeProblem({ ...pr, incomeSubtype: 'Rebus, Novza RB', extraSubtypes: ['Novza RB'] })).toBeNull();
+    expect(incomeProblem({ ...ok, incomeSubtype: 'Telefonlar, Novza RB', extraSubtypes: ['Novza RB'] })).toMatch(/kichik tur/); // faqat provayder to'lovida
+    expect(splitSubtypes(' Rebus , Novza RB,Rebus,')).toEqual(['Rebus', 'Novza RB']);
+    expect(isRbStoreName('Novza RB')).toBe(true);
+    expect(isRbStoreName('Rebus')).toBe(false);
+    expect(parseOverridePct(84)).toBe(0.84);
+    expect(parseOverridePct('84,5%')).toBe(0.845);
+    expect(parseOverridePct('0.84')).toBe(0.84);
+    expect(parseOverridePct('')).toBeNull();
+    expect(parseOverridePct('abc')).toMatchObject({ error: expect.any(String) });
+    expect(parseOverridePct(0)).toMatchObject({ error: expect.any(String) });
   });
 
   it('ichki o\'tkazmada kontragent kerak emas; "Boshqa kirim"da izoh majburiy', () => {
@@ -256,6 +274,57 @@ describe.skipIf(!LOCAL)('Kirim TZ — yo\'llar (faqat lokal baza)', () => {
       for (const r of mine.filter((x) => x.stornoOfId)) await deleteDds(r.id).catch(() => undefined);
       for (const r of mine.filter((x) => !x.stornoOfId)) await deleteDds(r.id).catch(() => undefined);
       await prisma.deal.deleteMany({ where: { id: { in: [d1.id, d2.id] } } });
+      await prisma.counterparty.delete({ where: { id: cp.id } });
+      await prisma.provider.delete({ where: { id: provider.id } });
+      await prisma.store.delete({ where: { id: store.id } });
+    }
+  });
+
+  it("shu to'lov foizi (84%), bir nechta kichik tur ('... RB' do'koni cheklari) va boshqa kontragent cheklari", async () => {
+    const store = await prisma.store.create({ data: { name: `${TAG} RB` } });
+    const provider = await prisma.provider.create({ data: { name: `${TAG}_prv2` } });
+    const deal = await prisma.deal.create({
+      data: {
+        dealNumber: 991_000_000 + (Date.now() % 1_000_000), date: new Date('2001-06-22T07:00:00Z'), createdById: userId, sellerName: TAG,
+        providerId: provider.id, storeId: store.id, customerName: `${TAG}_m9`, withdrawnLimit: 10_000_000, calculatedAmount: 7_000_000, approvalStatus: 'APPROVED',
+      },
+    });
+    const cp = await prisma.counterparty.create({ data: { name: `${TAG}_rebus`, group: 'PROVIDER' } });
+    try {
+      // "... RB" do'koni kichik turlar ro'yxatida, bir nechtasi tanlanadi
+      const meta = await call('GET', '/api/dds/income-meta', 'CASHIER');
+      const pr = meta.json.types.find((x: any) => x.code === 'PROVIDER_RETURN');
+      expect(pr.multi).toBe(true);
+      expect(pr.subtypes).toContain(`${TAG} RB`);
+      // kontragentning o'z cheki yo'q; kichik turda do'kon tanlansa — uning cheki chiqadi
+      const base0 = `/api/dds/link-options?counterpartyId=${cp.id}&incomeType=PROVIDER_RETURN`;
+      expect((await call('GET', base0, 'CASHIER')).json.deals.find((d: any) => d.dealId === deal.id)).toBeUndefined();
+      const bySub = await call('GET', `${base0}&subtype=${encodeURIComponent(`Rebus, ${TAG} RB`)}`, 'CASHIER');
+      expect(bySub.json.deals.find((d: any) => d.dealId === deal.id)).toMatchObject({ left: 7_000_000 });
+      // "boshqa kontragentlar cheklari" — belgisi bilan
+      const others = await call('GET', `${base0}&others=1`, 'CASHIER');
+      expect(others.json.deals.find((d: any) => d.dealId === deal.id)).toMatchObject({ foreign: true });
+      const body = (extra: Record<string, unknown>) => ({
+        type: 'INCOME', account: 'CASH', dateTime: '2001-06-23', incomeType: 'PROVIDER_RETURN', incomeSubtype: `Rebus, ${TAG} RB`, counterpartyId: cp.id, dealIds: [deal.id], ...extra,
+      });
+      expect((await call('POST', '/api/dds', 'CASHIER', body({ amount: 8_400_000, returnPct: 'abc' }))).status).toBe(400);
+      expect((await call('POST', '/api/dds', 'CASHIER', body({ amount: 8_400_000, incomeSubtype: 'Rebus, Yoq RB' }))).json.code).toBe('INCOME_RULE');
+      // 84% — chek to'liq yopiladi (10 000 000 × 84% = 8 400 000), ulush chekka yoziladi
+      const ok = await call('POST', '/api/dds', 'CASHIER', body({ amount: 8_400_000, returnPct: 84 }));
+      expect(ok.status).toBe(201);
+      expect(ok.json.needsReview).toBe(false);
+      expect(ok.json.incomeSubtype).toBe(`Rebus, ${TAG} RB`);
+      const d = await prisma.deal.findUnique({ where: { id: deal.id } });
+      expect(Number(d?.shareValue)).toBe(0.84);
+      expect(Number(d?.shareAmount)).toBe(8_400_000);
+      expect(d?.shareCounterparty).toBe(cp.name);
+      const after = await call('GET', `${base0}&subtype=${encodeURIComponent(`${TAG} RB`)}`, 'CASHIER');
+      expect(after.json.deals.find((x: any) => x.dealId === deal.id)).toBeUndefined();
+    } finally {
+      const mine = await prisma.ddsTransaction.findMany({ where: { counterpartyId: cp.id }, select: { id: true, stornoOfId: true } });
+      for (const r of mine.filter((x) => x.stornoOfId)) await deleteDds(r.id).catch(() => undefined);
+      for (const r of mine.filter((x) => !x.stornoOfId)) await deleteDds(r.id).catch(() => undefined);
+      await prisma.deal.delete({ where: { id: deal.id } });
       await prisma.counterparty.delete({ where: { id: cp.id } });
       await prisma.provider.delete({ where: { id: provider.id } });
       await prisma.store.delete({ where: { id: store.id } });

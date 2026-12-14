@@ -13,7 +13,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { LedgerError } from './ledgerError';
-import { allocateOldestFirst, calcShareAmount, isQodirStore, resolveShareScheme } from './calculation.service';
+import { allocateOldestFirst, calcShareAmount, isQodirStore, isRbStoreName, resolveShareScheme, splitSubtypes } from './calculation.service';
 import { loadShareSchemes } from './profitRules.service';
 
 type Db = Prisma.TransactionClient | typeof prisma;
@@ -38,11 +38,48 @@ export function counterpartyNames(cp: { name: string; matchNames?: string | null
   return [...new Set(list)];
 }
 
+/** Faol "... RB" do'konlari nomlari (provayder to'lovida kichik tur sifatida tanlanadi) */
+export async function rbStoreNames(db: Db = prisma): Promise<string[]> {
+  const stores = await db.store.findMany({ where: { isActive: true }, select: { name: true }, orderBy: { name: 'asc' } });
+  return stores.map((s) => s.name).filter(isRbStoreName);
+}
+
+/**
+ * Kichik turda tanlangan "... RB" do'konlari cheklari ham shu to'lov ro'yxatiga kiradi (egasi, 14.12.2026):
+ * kontragentning mos nomlariga shu do'kon nomlari qo'shiladi (spravochnik o'zgarmaydi).
+ */
+export function withSubtypeStores<T extends { name: string; matchNames?: string | null }>(cp: T, subtype: string | null | undefined, rbStores: string[]): T {
+  const rb = new Set(rbStores.map(norm));
+  const extra = splitSubtypes(subtype).filter((s) => rb.has(norm(s)));
+  if (!extra.length) return cp;
+  return { ...cp, matchNames: [cp.matchNames || '', ...extra].filter(Boolean).join(',') };
+}
+
 /** Bitta chek uchun provayder qaytarishi kutilgan summa */
 export function expectedReturn(deal: { withdrawnLimit: unknown; calculatedAmount: unknown }, returnPct?: number | null): number {
   const pct = Number(returnPct) || 0;
   if (pct > 0) return Math.round((Number(deal.withdrawnLimit) || 0) * pct);
   return r2(Number(deal.calculatedAmount) || 0);
+}
+
+/**
+ * "Shu to'lov uchun qaytarish foizi" (egasi, 14.12.2026): 84 yoki 0.84 → 0.84. Bo'sh — null (spravochnik bo'yicha).
+ * Noto'g'ri qiymat — xato matni.
+ */
+export function parseOverridePct(raw: unknown): number | null | { error: string } {
+  if (raw === null || raw === undefined || String(raw).trim() === '') return null;
+  let v = Number(String(raw).replace(',', '.').replace('%', '').trim());
+  if (!Number.isFinite(v)) return { error: "Qaytarish foizi raqam bo'lishi kerak" };
+  if (v > 1) v = v / 100;
+  if (!(v > 0) || v > 1.5) return { error: "Qaytarish foizi 0 dan katta va 150% dan kichik bo'lishi kerak" };
+  return Math.round(v * 10000) / 10000;
+}
+
+/** Chek qatoriga shu to'lov foizini qo'llaydi: kutilgan = yechilgan limit × foiz */
+export function withOverridePct<T extends { withdrawnLimit: number; paid: number; expected: number; left: number }>(row: T, pct: number | null): T {
+  if (pct === null) return row;
+  const expected = Math.round(row.withdrawnLimit * pct);
+  return { ...row, expected, left: r2(expected - row.paid) };
 }
 
 /** Summani cheklarga qoldiq ("left") ulushiga mutanosib taqsimlaydi; yig'indi aynan `amount` (oxirgi qatorga qoldiq tiyin) */
@@ -108,6 +145,8 @@ export interface ProviderDealRow {
   /** Kutish muddati o'tganmi (chek sanasi + sxema kuni) */
   overdue: boolean;
   daysWaiting: number;
+  /** Chek kimdan kutiladi (sxema kontragenti) — boshqa kontragent cheki belgilanishi uchun */
+  payer: string | null;
 }
 
 /** Cheklarga tushgan pul: dealId → so'm (storno qilingan kirimlar hisobga olinmaydi) */
@@ -126,11 +165,11 @@ export async function paidByDeals(dealIds: string[], db: Db = prisma): Promise<M
 /** Kontragent (provayder) cheklari: kutilgan, tushgan, qoldiq. `onlyUnpaid` — qoldig'i borlar. */
 export async function providerDeals(
   cp: { name: string; matchNames?: string | null; returnPct?: unknown },
-  opts: { onlyUnpaid?: boolean; from?: Date; to?: Date } = {},
+  opts: { onlyUnpaid?: boolean; from?: Date; to?: Date; anyCounterparty?: boolean } = {},
   db: Db = prisma
 ): Promise<ProviderDealRow[]> {
   const names = counterpartyNames(cp);
-  if (!names.length) return [];
+  if (!names.length && !opts.anyCounterparty) return [];
   // TZ 13.12.2026: chekdagi "kim to'laydi" (sxema kontragenti) — asosiy; eski usul (do'kon/provayder nomi) ham qoladi
   const nameFilter = names.flatMap((n) => [
     { shareCounterparty: { equals: n, mode: 'insensitive' as const } },
@@ -146,7 +185,8 @@ export async function providerDeals(
   const byName = await db.deal.findMany({
     where: {
       approvalStatus: 'APPROVED',
-      OR: nameFilter,
+      // "Boshqa kontragentlar cheklari ham" (egasi, 14.12.2026) — nom filtrisiz, hamma tasdiqlangan cheklar
+      ...(opts.anyCounterparty ? {} : { OR: nameFilter }),
       ...(opts.from || opts.to ? { date: { ...(opts.from ? { gte: opts.from } : {}), ...(opts.to ? { lte: opts.to } : {}) } } : {}),
     },
     orderBy: [{ date: 'asc' }, { dealNumber: 'asc' }],
@@ -155,23 +195,23 @@ export async function providerDeals(
   // Sxemasi hali yozilmagan (qayta hisob yetib bormagan) cheklar: kim to'lashi spravochnikdan shu yerda aniqlanadi (bazaga yozilmaydi)
   const lowerNames = new Set(names.map((n) => n.trim().toLowerCase()));
   const schemes = await loadShareSchemes(db);
-  const virtual = new Map<string, { amount: number; scheme: string; payDays: number | null }>();
+  const virtual = new Map<string, { amount: number; scheme: string; payDays: number | null; counterparty: string | null }>();
   let extra: typeof byName = [];
-  if (schemes.some((sc) => sc.counterparty && lowerNames.has(sc.counterparty.trim().toLowerCase()))) {
+  if (!opts.anyCounterparty && schemes.some((sc) => sc.counterparty && lowerNames.has(sc.counterparty.trim().toLowerCase()))) {
     const known = new Set(byName.map((d) => d.id));
     const cand = await db.deal.findMany({ where: { approvalStatus: 'APPROVED', shareScheme: null, ...dateWhere }, select: dealSelect });
     extra = cand.filter((d) => {
       if (known.has(d.id)) return false;
       const sc = resolveShareScheme(d.store?.name, d.provider?.name, schemes, d.date);
       if (!sc?.counterparty || !lowerNames.has(sc.counterparty.trim().toLowerCase())) return false;
-      virtual.set(d.id, { amount: calcShareAmount(sc, Number(d.withdrawnLimit) || 0).amount, scheme: sc.kind, payDays: sc.payDays ?? null });
+      virtual.set(d.id, { amount: calcShareAmount(sc, Number(d.withdrawnLimit) || 0).amount, scheme: sc.kind, payDays: sc.payDays ?? null, counterparty: sc.counterparty || null });
       return true;
     });
   }
   for (const d of byName) {
     if (d.shareScheme || isQodirStore(d.store?.name)) continue;
     const sc = resolveShareScheme(d.store?.name, d.provider?.name, schemes, d.date);
-    if (sc) virtual.set(d.id, { amount: calcShareAmount(sc, Number(d.withdrawnLimit) || 0).amount, scheme: sc.kind, payDays: sc.payDays ?? null });
+    if (sc) virtual.set(d.id, { amount: calcShareAmount(sc, Number(d.withdrawnLimit) || 0).amount, scheme: sc.kind, payDays: sc.payDays ?? null, counterparty: sc.counterparty || null });
   }
   const deals = [...byName, ...extra].sort((a, b) => a.date.getTime() - b.date.getTime() || a.dealNumber - b.dealNumber);
   const paid = await paidByDeals(deals.map((d) => d.id), db);
@@ -187,6 +227,7 @@ export async function providerDeals(
       dealId: d.id, dealNumber: d.dealNumber, date: d.date, storeName: d.store?.name || '', providerName: d.provider?.name || '',
       customerName: d.customerName, withdrawnLimit: Number(d.withdrawnLimit) || 0, expected, paid: p, left: r2(expected - p), sold: !!d.saleId,
       scheme: d.shareScheme || v?.scheme || null, daysWaiting, overdue: payDays !== null && daysWaiting > payDays && expected - p > 0.5,
+      payer: d.shareCounterparty || v?.counterparty || null,
     };
   });
   return opts.onlyUnpaid ? rows.filter((r) => r.left > 0.5) : rows;
@@ -204,6 +245,8 @@ export interface LinkPlan {
   diff?: number;
   /** Cheklarga bog'lanmay qolgan qism (kontragent avansi) */
   advance?: number;
+  /** Shu to'lov foizi berilgan bo'lsa: bog'langan cheklarga yoziladigan ulush (D = limit × foiz) va kontragent */
+  shareLock?: { pct: number; counterparty: string; deals: { dealId: string; amount: number }[] } | null;
 }
 
 /**
@@ -224,9 +267,14 @@ export async function planDealLinks(
     /** Qo'lda taqsimot: dealId → summa */
     dealAmounts?: Record<string, number> | null;
     description?: string | null;
+    /** Shu to'lov uchun qaytarish foizi (0.84) — spravochnik o'zgarmaydi, faqat shu to'lov yopgan cheklarga yoziladi */
+    overridePct?: number | null;
+    /** Boshqa kontragent cheklarini ham yopish mumkin (egasi, 14.12.2026) */
+    otherDeals?: boolean;
   }
 ): Promise<LinkPlan> {
   const ids = [...new Set(input.dealIds.filter(Boolean))];
+  const pct = input.overridePct ?? null;
   if (!ids.length) {
     if (String(input.description || '').trim().length < 3) {
       throw new LedgerError("Chek tanlanmagan — bu kontragent avansi bo'ladi: izohga sababini yozing", 400, 'ADVANCE_NOTE');
@@ -234,12 +282,16 @@ export async function planDealLinks(
     return { links: [], reviewReason: 'Kontragent avansi (chekka bog\'lanmagan)', advance: r2(input.amount), expected: 0, diff: r2(input.amount) };
   }
   if (input.typeCode === 'CASH_FOR_GOODS' && ids.length !== 1) throw new LedgerError("\"Tovar o'rniga pul\" faqat BITTA chekka bog'lanadi");
-  const all = await providerDeals(input.cp, { from: linkStartDate() }, db);
-  const byId = new Map(all.map((r) => [r.dealId, r]));
+  const all = await providerDeals(input.cp, { from: linkStartDate(), anyCounterparty: !!input.otherDeals }, db);
+  const byId = new Map(all.map((r) => [r.dealId, withOverridePct(r, pct)]));
   const chosen: ProviderDealRow[] = [];
   for (const id of ids) {
     const row = byId.get(id);
-    if (!row) throw new LedgerError(`Tanlangan chek ${input.cp.name} cheklari orasida yo'q`);
+    if (!row) {
+      throw new LedgerError(
+        input.otherDeals ? "Tanlangan chek topilmadi (tasdiqlanmagan yoki juda eski)" : `Tanlangan chek ${input.cp.name} cheklari orasida yo'q — "Boshqa kontragentlar cheklari"ni yoqing`
+      );
+    }
     if (row.left <= 0.5) throw new LedgerError(`#${row.dealNumber} cheki boshqa kirim bilan allaqachon to'langan`, 409, 'DEAL_PAID');
     if (row.sold) throw new LedgerError(`#${row.dealNumber} cheki xaridorga sotilgan — provayder to'lovi bilan yopilmaydi`, 409, 'DEAL_SOLD');
     chosen.push(row);
@@ -274,6 +326,7 @@ export async function planDealLinks(
     expected,
     diff,
     advance: rest > 0.5 ? rest : 0,
+    shareLock: pct === null ? null : { pct, counterparty: input.cp.name, deals: chosen.map((c) => ({ dealId: c.dealId, amount: c.expected })) },
   };
 }
 
@@ -357,6 +410,17 @@ export async function applyLinksInTx(
       : await tx.debtCard.create({ data: { counterpartyId: input.cpId, kind: 'CAPITAL', title: 'Kapitalga investitsiya', amount, createdById: dds.createdById || null } });
     links.push({ kind: 'DEBT', debtCardId: card.id, amount });
   }
+  // Shu to'lov foizi: chekka ulush (D) va kontragent yoziladi — chek shu foiz bo'yicha yopiladi.
+  // Foyda (Deal.profit) qayta hisoblanmaydi; spravochnik sxemasi o'zgarmaydi.
+  if (input.plan?.shareLock) {
+    const lock = input.plan.shareLock;
+    for (const d of lock.deals) {
+      await tx.deal.update({
+        where: { id: d.dealId },
+        data: { shareScheme: 'PERCENT', shareValue: lock.pct, shareAmount: d.amount, shareEstimated: false, shareCounterparty: lock.counterparty },
+      });
+    }
+  }
   for (const l of links) {
     await tx.ddsLink.create({ data: { ddsTransactionId: dds.id, kind: l.kind, dealId: l.dealId || null, debtCardId: l.debtCardId || null, amount: l.amount } });
     if (l.kind === 'DEBT' && l.debtCardId && input.typeCode === 'DEBT_REPAYMENT') {
@@ -411,10 +475,30 @@ export async function buyerOfCounterparty(cp: { name: string; buyerId?: string |
 }
 
 /** Kirim formasi uchun: shu kontragent + tur bo'yicha nimaga bog'lash mumkin */
-export async function linkOptions(cp: { id: string; name: string; matchNames?: string | null; returnPct?: unknown; buyerId?: string | null }, typeCode: string) {
-  const out: { deals: ProviderDealRow[]; debtCards: ReturnType<typeof serializeDebtCard>[]; buyer: Awaited<ReturnType<typeof buyerOfCounterparty>> } = { deals: [], debtCards: [], buyer: null };
+export async function linkOptions(
+  cp: { id: string; name: string; matchNames?: string | null; returnPct?: unknown; buyerId?: string | null },
+  typeCode: string,
+  opts: { otherDeals?: boolean } = {}
+) {
+  const out: {
+    deals: (ProviderDealRow & { foreign?: boolean })[];
+    debtCards: ReturnType<typeof serializeDebtCard>[];
+    buyer: Awaited<ReturnType<typeof buyerOfCounterparty>>;
+  } = { deals: [], debtCards: [], buyer: null };
   if (typeCode === 'PROVIDER_RETURN' || typeCode === 'CASH_FOR_GOODS') {
-    out.deals = (await providerDeals(cp, { onlyUnpaid: true, from: linkStartDate() })).filter((d) => !d.sold);
+    const own = (await providerDeals(cp, { onlyUnpaid: true, from: linkStartDate() })).filter((d) => !d.sold);
+    if (opts.otherDeals) {
+      // O'z cheklari tepada, boshqa kontragentlarniki — pastda ("foreign" belgisi bilan)
+      const ownIds = new Set(own.map((d) => d.dealId));
+      const others = (await providerDeals(cp, { onlyUnpaid: true, from: linkStartDate(), anyCounterparty: true }))
+        .filter((d) => !d.sold && !ownIds.has(d.dealId))
+        .map((d) => ({ ...d, foreign: true }));
+      out.deals = [...own, ...others];
+    } else {
+      out.deals = own;
+    }
+    // Spravochnik bo'yicha boshqa kontragentdan kutilayotgan chek (masalan Novza RB → Iman) ham belgilanadi
+    out.deals = out.deals.map((d) => (d.foreign || (d.payer && norm(d.payer) !== norm(cp.name)) ? { ...d, foreign: true } : d));
   } else if (typeCode === 'DEBT_REPAYMENT') {
     const cards = await prisma.debtCard.findMany({ where: { counterpartyId: cp.id, kind: 'THEY_OWE', closedAt: null }, orderBy: { createdAt: 'asc' } });
     out.debtCards = cards.map((c) => serializeDebtCard(c));

@@ -1877,11 +1877,16 @@ export function incomeProblem(input: {
   currency?: string | null;
   rate?: number | null;
   description?: string | null;
+  /** Ro'yxatga qo'shimcha ruxsat etilgan kichik turlar (provayder to'lovida "... RB" do'konlari) */
+  extraSubtypes?: string[];
 }): string | null {
   const def = incomeTypeOf(input.incomeType);
   if (!def) return "Kirim turi tanlanmagan (\"Tushum\" yoki \"noma'lum\" deb saqlanmaydi)";
   if (def.subtypes.length) {
-    if (!input.incomeSubtype || !def.subtypes.includes(String(input.incomeSubtype))) return `"${def.label}" uchun kichik tur tanlanishi shart`;
+    // Egasi 14.12.2026: kichik tur bir nechta bo'lishi mumkin ("Rebus, Novza RB")
+    const parts = splitSubtypes(input.incomeSubtype);
+    const allowed = [...def.subtypes, ...(def.code === 'PROVIDER_RETURN' ? input.extraSubtypes || [] : [])];
+    if (!parts.length || parts.some((p) => !allowed.includes(p))) return `"${def.label}" uchun kichik tur tanlanishi shart`;
   }
   if (def.groups.length) {
     if (!input.hasCounterparty) return 'Kontragent spravochnikdan tanlanishi shart (matn bilan yozilmaydi)';
@@ -1904,11 +1909,23 @@ export const COUNTERPARTY_GROUP_LABELS: Record<string, string> = {
 
 /** Kirim turi bo'yicha DDS kategoriyasi (eski daftar bog'lanishlari ishlashi uchun: Trust → Trust daftari, do'kon → do'kon daftari) */
 export function incomeCategoryFor(def: IncomeTypeDef, subtype: string | null | undefined, hasStore: boolean): string {
+  const parts = splitSubtypes(subtype);
   if (def.code === 'PROVIDER_RETURN') {
-    if (subtype === 'Trust') return TRUST_INCOME_CATEGORY;
+    if (parts.length === 1 && parts[0] === 'Trust') return TRUST_INCOME_CATEGORY;
     if (hasStore) return STORE_INCOME_CATEGORY;
   }
-  return subtype ? `${def.label}: ${subtype}` : def.label;
+  // Bir nechta kichik tur tanlansa — kategoriya birinchisi bo'yicha (kategoriyalar ko'payib ketmasin)
+  return parts.length ? `${def.label}: ${parts[0]}` : def.label;
+}
+
+/** "Rebus, Novza RB" → ['Rebus', 'Novza RB'] (bo'sh va takrorlar olib tashlanadi) */
+export function splitSubtypes(s: string | null | undefined): string[] {
+  return [...new Set(String(s || '').split(',').map((x) => x.trim()).filter(Boolean))];
+}
+
+/** "... RB" do'koni (Alif RB, Novza RB, Split RB ...) — provayder to'lovida kichik tur sifatida tanlanadi */
+export function isRbStoreName(name: string | null | undefined): boolean {
+  return /\bRB$/i.test(String(name || '').trim());
 }
 
 /** TZ "Справочники": boshlang'ich kontragentlar (jadval bo'sh bo'lsa bir marta yoziladi) */

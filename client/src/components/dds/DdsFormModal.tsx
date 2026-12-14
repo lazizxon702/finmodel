@@ -82,6 +82,10 @@ interface LinkOptions {
     scheme?: string | null;
     overdue?: boolean;
     daysWaiting?: number;
+    /** Chek kimdan kutiladi (sxema kontragenti) */
+    payer?: string | null;
+    /** Boshqa kontragent cheki ("Boshqa kontragentlar cheklari" yoqilganda) */
+    foreign?: boolean;
   }[];
   debtCards: { id: string; title: string | null; amount: number; paid: number; left: number; dueDate: string | null }[];
   buyer: { id: string; name: string; debt: number; salesCount: number } | null;
@@ -89,7 +93,8 @@ interface LinkOptions {
 }
 
 interface IncomeMeta {
-  types: { code: string; label: string; subtypes: string[]; groups: string[]; needsComment?: boolean }[];
+  /** multi — kichik turdan bir nechtasi tanlanadi ("Rebus, Novza RB") */
+  types: { code: string; label: string; subtypes: string[]; groups: string[]; needsComment?: boolean; multi?: boolean }[];
   groups: { code: string; label: string }[];
   counterparties: { id: string; name: string; group: string }[];
   rate: { ymd: string; rate: number | null; exact: boolean };
@@ -150,6 +155,9 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
   const [dealAmounts, setDealAmounts] = useState<Record<string, number>>({});
   const [linkReload, setLinkReload] = useState(0);
   const [linkError, setLinkError] = useState<string | null>(null);
+  // Egasi 14.12.2026: shu to'lov uchun qaytarish foizi (spravochnik o'zgarmaydi) va boshqa kontragentlar cheklari
+  const [overridePct, setOverridePct] = useState('');
+  const [otherDeals, setOtherDeals] = useState(false);
   // Chiqim: "Agent ulushini to'lash" rejimi
   const [agentMode, setAgentMode] = useState(false);
   const [agentPay, setAgentPay] = useState<AgentPayoutState>(emptyAgentPayout);
@@ -195,6 +203,8 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
     setManualLink(false);
     setDealAmounts({});
     setLinkError(null);
+    setOverridePct('');
+    setOtherDeals(false);
     setAgentMode(false);
     setAgentPay(emptyAgentPayout());
     setAgentDeals([]);
@@ -205,24 +215,41 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
 
   // Kontragent yoki tur o'zgarsa — bog'lash variantlari qayta olinadi
   useEffect(() => {
-    setLinkOpts(null);
     setDealIds([]);
     setDebtCardId('');
     setDealAmounts({});
     setLinkError(null);
     confirms.current = { dup: false };
-    if (!open || !form.counterpartyId || !form.incomeType) return;
+  }, [open, form.counterpartyId, form.incomeType]);
+  // "Boshqa kontragentlar cheklari" yoqilsa/o'chirilsa — ro'yxat qayta olinadi, belgilangan cheklar saqlanadi
+  useEffect(() => {
+    if (!open || !form.counterpartyId || !form.incomeType) {
+      setLinkOpts(null);
+      return;
+    }
     let cancelled = false;
     axios
-      .get('/api/dds/link-options', { params: { counterpartyId: form.counterpartyId, incomeType: form.incomeType } })
+      .get('/api/dds/link-options', {
+        params: {
+          counterpartyId: form.counterpartyId,
+          incomeType: form.incomeType,
+          // Kichik turda tanlangan "... RB" do'konlari cheklari ham ro'yxatga kiradi
+          ...(form.incomeSubtype ? { subtype: form.incomeSubtype } : {}),
+          ...(otherDeals ? { others: '1' } : {}),
+        },
+      })
       .then((res) => {
-        if (!cancelled) setLinkOpts(res.data);
+        if (cancelled) return;
+        setLinkOpts(res.data);
+        // Ro'yxatdan chiqib ketgan cheklar belgisi olinadi
+        const ids = new Set<string>((res.data?.deals || []).map((d: { dealId: string }) => d.dealId));
+        setDealIds((prev) => prev.filter((id) => ids.has(id)));
       })
       .catch(() => undefined);
     return () => {
       cancelled = true;
     };
-  }, [open, form.counterpartyId, form.incomeType, linkReload]);
+  }, [open, form.counterpartyId, form.incomeType, form.incomeSubtype, linkReload, otherDeals]);
 
   const pickProof = (file: File | null) => {
     setProofError(null);
@@ -264,8 +291,12 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
   const isStoreIncome = isStoreIncomeCategory(effectiveCategory);
   const isQodirPayment = isQodirPaymentCategory(effectiveCategory);
   // Do'kon tanlash: eski formada «Do'kondan tushum»da majburiy; yangi kirimda — provayder qaytarganda ixtiyoriy (do'kon qarzini kamaytirish uchun)
+  const subtypeList = form.incomeSubtype
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
   const needsStore =
-    form.type === 'INCOME' && (typedIncome ? form.incomeType === 'PROVIDER_RETURN' && !!form.incomeSubtype && form.incomeSubtype !== 'Trust' : isStoreIncome);
+    form.type === 'INCOME' && (typedIncome ? form.incomeType === 'PROVIDER_RETURN' && subtypeList.length > 0 && !(subtypeList.length === 1 && subtypeList[0] === 'Trust') : isStoreIncome);
 
   // Do'konlar ro'yxati birinchi marta kerak bo'lganda yuklanadi
   useEffect(() => {
@@ -430,18 +461,39 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
 
   // Provayder to'lovi: tanlangan cheklar, qo'lda summalar
   const providerLink = form.incomeType === 'PROVIDER_RETURN' || form.incomeType === 'CASH_FOR_GOODS';
-  const linkDeals = linkOpts?.deals || [];
+  // Shu to'lov foizi: 84 yoki 0,84 → 0.84; bo'sh yoki noto'g'ri — spravochnik bo'yicha (null)
+  const pctValue = (() => {
+    const raw = overridePct.trim().replace(',', '.').replace('%', '');
+    if (!raw) return null;
+    let v = Number(raw);
+    if (!Number.isFinite(v)) return null;
+    if (v > 1) v = v / 100;
+    return v > 0 && v <= 1.5 ? Math.round(v * 10000) / 10000 : null;
+  })();
+  const pctInvalid = overridePct.trim() !== '' && pctValue === null;
+  const linkDeals = (linkOpts?.deals || [])
+    .map((d) => {
+      if (pctValue === null) return d;
+      const expected = Math.round((Number(d.withdrawnLimit) || 0) * pctValue);
+      return { ...d, expected, left: Math.round((expected - d.paid) * 100) / 100 };
+    })
+    .filter((d) => d.left > 0.5);
   const selectedLeft = linkDeals.filter((d) => dealIds.includes(d.dealId)).reduce((s, d) => s + d.left, 0);
   const linkItems: ChecklistItem[] = linkDeals.map((d) => ({
     id: d.dealId,
     dealNumber: d.dealNumber,
     date: d.date,
-    searchText: [d.customerName, d.storeName, d.providerName].filter(Boolean).join(' '),
+    searchText: [d.customerName, d.storeName, d.providerName, d.payer].filter(Boolean).join(' '),
     subtitle: [d.storeName, d.providerName, d.customerName].filter(Boolean).join(' · '),
     left: d.left,
     badge: (
       <>
         {d.sold && <Badge size="sm" tone="neutral">{t('ddsPage.chk_sold')}</Badge>}
+        {d.foreign && (
+          <Badge size="sm" tone="warning">
+            {d.payer ? t('ddsPage.chk_foreign', { name: d.payer }) : t('ddsPage.chk_foreign_none')}
+          </Badge>
+        )}
         {d.overdue && <Badge size="sm" tone="danger">{t('ddsPage.chk_overdue')}</Badge>}
       </>
     ),
@@ -463,6 +515,7 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
     if (providerLink && form.counterpartyId && linkOpts && dealIds.length === 0 && form.description.trim().length < 3) {
       return setLinkError(t('ddsPage.chk_advance_note'));
     }
+    if (providerLink && pctInvalid) return setLinkError(t('ddsPage.chk_pct_invalid'));
     if (providerLink && manualLink && dealIds.length) {
       const over = linkDeals.find((d) => dealIds.includes(d.dealId) && (Number(dealAmounts[d.dealId]) || 0) > d.left + 0.5);
       if (over) return setLinkError(t('ddsPage.chk_over_left', { number: over.dealNumber, left: formatMoney(over.left) }));
@@ -507,6 +560,8 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
         ...(needsStore && form.storeId ? { storeId: form.storeId } : {}),
         ...(confirms.current.dup ? { confirmDuplicate: true } : {}),
         ...(dealIds.length ? { dealIds } : {}),
+        ...(providerLink && pctValue !== null ? { returnPct: pctValue } : {}),
+        ...(providerLink && otherDeals ? { otherDeals: true } : {}),
         ...(providerLink && manualLink && dealIds.length
           ? { dealAmounts: Object.fromEntries(dealIds.map((id) => [id, Number(dealAmounts[id]) || 0])) }
           : {}),
@@ -668,7 +723,38 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
                   ))}
                 </Select>
               </Field>
-              {incomeDef && incomeDef.subtypes.length > 0 && (
+              {incomeDef && incomeDef.subtypes.length > 0 && incomeDef.multi && (
+                <div className="sm:col-span-2">
+                  {/* Egasi 14.12.2026: bir nechta kichik tur; "... RB" do'konlari tanlansa — ularning cheklari ham ro'yxatga kiradi */}
+                  <Field label={t('ddsPage.inc_subtype_multi')} required error={errors.incomeSubtype}>
+                    <div className="flex flex-wrap gap-1.5" role="group" aria-label={t('ddsPage.inc_subtype')}>
+                      {incomeDef.subtypes.map((x) => {
+                        const chosen = subtypeList.includes(x);
+                        return (
+                          <button
+                            key={x}
+                            type="button"
+                            aria-pressed={chosen}
+                            disabled={saving}
+                            onClick={() => {
+                              const next = chosen ? subtypeList.filter((s) => s !== x) : [...subtypeList, x];
+                              patch({ incomeSubtype: next.join(', '), storeId: '' });
+                              setErrors((e) => ({ ...e, incomeSubtype: undefined }));
+                            }}
+                            className={cn(
+                              'rounded-full border px-3 py-1 text-xs font-medium transition-colors',
+                              chosen ? 'border-brand bg-brand text-white' : 'border-line bg-surface text-fg-secondary hover:border-brand/60'
+                            )}
+                          >
+                            {x}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </Field>
+                </div>
+              )}
+              {incomeDef && incomeDef.subtypes.length > 0 && !incomeDef.multi && (
                 <Field label={t('ddsPage.inc_subtype')} required htmlFor="dds-inc-subtype" error={errors.incomeSubtype}>
                   <Select
                     id="dds-inc-subtype"
@@ -773,11 +859,38 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
                     </label>
                   )}
                 </div>
+                {/* Egasi 14.12.2026: foiz shu to'lov uchun; boshqa kontragentlar cheklari */}
+                <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
+                  <label className="flex flex-col gap-1 text-xs text-fg-secondary" htmlFor="dds-override-pct">
+                    {t('ddsPage.chk_pct_label')}
+                    <span className="flex items-center gap-1">
+                      <input
+                        id="dds-override-pct"
+                        inputMode="decimal"
+                        value={overridePct}
+                        disabled={saving}
+                        placeholder={linkOpts.returnPct ? String(Math.round(linkOpts.returnPct * 1000) / 10) : t('ddsPage.chk_pct_placeholder')}
+                        onChange={(e) => {
+                          setOverridePct(e.target.value);
+                          setLinkError(null);
+                        }}
+                        className={cn(controlClass, 'h-8 w-24 text-xs tabular-nums', pctInvalid && 'border-danger')}
+                      />
+                      <span>%</span>
+                    </span>
+                  </label>
+                  <label className="flex items-center gap-2 pb-1.5 text-xs text-fg-secondary">
+                    <input type="checkbox" checked={otherDeals} disabled={saving} onChange={(e) => setOtherDeals(e.target.checked)} />
+                    {t('ddsPage.chk_other_deals')}
+                  </label>
+                </div>
+                {pctValue !== null && <p className="text-xs text-fg-muted">{t('ddsPage.chk_pct_hint', { pct: String(Math.round(pctValue * 1000) / 10) })}</p>}
+                {pctInvalid && <p className="text-xs font-medium text-danger">{t('ddsPage.chk_pct_invalid')}</p>}
                 {linkDeals.length === 0 ? (
                   <p className="text-xs text-fg-muted">{t('ddsPage.link_deals_empty')}</p>
                 ) : (
                   <>
-                    {!linkOpts.returnPct && <p className="text-xs text-warning">{t('ddsPage.link_no_pct')}</p>}
+                    {!linkOpts.returnPct && pctValue === null && <p className="text-xs text-warning">{t('ddsPage.link_no_pct')}</p>}
                     <DealChecklist
                       name="dds-link-deal"
                       items={linkItems}

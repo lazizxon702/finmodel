@@ -41,6 +41,7 @@ import {
   incomeAmountUzs,
   incomeCategoryFor,
   incomeProblem,
+  splitSubtypes,
   incomeTypeOf,
 } from '../services/calculation.service';
 import { createDdsInTx, createTransfer, deleteTransferPair, stornoDds } from '../services/ledger.service';
@@ -54,6 +55,9 @@ import {
   cleanProof,
   linkOptions,
   planDealLinks,
+  parseOverridePct,
+  rbStoreNames,
+  withSubtypeStores,
   planDebtRepayment,
   proofRequired,
   serializeDebtCard,
@@ -602,11 +606,15 @@ router.post('/', authenticateToken, requireRoles(WRITE_ROLES), async (req: AuthR
       const cpId = typeof body.counterpartyId === 'string' && body.counterpartyId.trim() ? body.counterpartyId.trim() : null;
       const cp = cpId ? await prisma.counterparty.findUnique({ where: { id: cpId } }) : null;
       if (cpId && !cp) throw new LedgerError('Kontragent spravochnikda topilmadi');
-      const subtype = typeof body.incomeSubtype === 'string' && body.incomeSubtype.trim() ? body.incomeSubtype.trim() : null;
+      const subtypeRaw = typeof body.incomeSubtype === 'string' && body.incomeSubtype.trim() ? body.incomeSubtype.trim() : null;
+      // Bir nechta kichik tur: "Rebus, Novza RB" ko'rinishida saqlanadi
+      const subtype = subtypeRaw ? splitSubtypes(subtypeRaw).join(', ') || null : null;
+      const rbStores = await rbStoreNames();
       const description0 = typeof body.description === 'string' ? body.description : '';
       const problem = incomeProblem({
         incomeType: String(body.incomeType || ''),
         incomeSubtype: subtype,
+        extraSubtypes: rbStores,
         counterpartyGroup: cp?.group,
         hasCounterparty: !!cp,
         currency,
@@ -625,9 +633,13 @@ router.post('/', authenticateToken, requireRoles(WRITE_ROLES), async (req: AuthR
       // ── 3–4-bosqich: bog'lash rejasi, moliyachi tasdig'i, asos fayli ──
       const amt = Math.round(amount * 100) / 100;
       if (cp && (def.code === 'PROVIDER_RETURN' || def.code === 'CASH_FOR_GOODS')) {
+        const overridePct = parseOverridePct(body.returnPct);
+        if (overridePct && typeof overridePct === 'object') return res.status(400).json({ error: overridePct.error, code: 'INCOME_RULE' });
         linkPlan = await planDealLinks(prisma, {
+          overridePct: typeof overridePct === 'number' ? overridePct : null,
+          otherDeals: body.otherDeals === true,
           typeCode: def.code,
-          cp,
+          cp: withSubtypeStores(cp, subtype, rbStores),
           dealIds: Array.isArray(body.dealIds) ? body.dealIds.map((x) => String(x)) : [],
           amount: amt,
           confirmDiff: body.confirmDiff === true,
@@ -964,9 +976,10 @@ router.delete('/all', authenticateToken, requireRoles([Role.ADMIN]), requireAdmi
 router.get('/income-meta', authenticateToken, requireRoles(WRITE_ROLES), async (req: AuthRequest, res: Response) => {
   try {
     const date = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date || '')) ? String(req.query.date) : tashkentToday();
-    const [counterparties, rate] = await Promise.all([listCounterparties(), rateFor(date)]);
+    const [counterparties, rate, rbStores] = await Promise.all([listCounterparties(), rateFor(date), rbStoreNames()]);
     return res.json({
-      types: INCOME_TYPES,
+      // Provayder to'lovi kichik turlariga "... RB" do'konlari qo'shiladi (egasi, 14.12.2026); bir nechtasi tanlanadi
+      types: INCOME_TYPES.map((x) => (x.code === 'PROVIDER_RETURN' ? { ...x, subtypes: [...x.subtypes, ...rbStores.filter((s) => !x.subtypes.includes(s))], multi: true } : x)),
       groups: COUNTERPARTY_GROUPS.map((code) => ({ code, label: COUNTERPARTY_GROUP_LABELS[code] })),
       counterparties: counterparties.map((c) => ({ id: c.id, name: c.name, group: c.group, returnPct: c.returnPct === null ? null : Number(c.returnPct), matchNames: c.matchNames })),
       rate,
@@ -1018,7 +1031,8 @@ router.get('/link-options', authenticateToken, requireRoles(WRITE_ROLES), async 
   try {
     const cp = await prisma.counterparty.findUnique({ where: { id: String(req.query.counterpartyId || '') } });
     if (!cp) return res.json({ deals: [], debtCards: [], buyer: null, returnPct: null });
-    const out = await linkOptions(cp, String(req.query.incomeType || '').toUpperCase());
+    const cpLink = withSubtypeStores(cp, String(req.query.subtype || ''), await rbStoreNames());
+    const out = await linkOptions(cpLink, String(req.query.incomeType || '').toUpperCase(), { otherDeals: req.query.others === '1' });
     return res.json({ ...out, returnPct: cp.returnPct === null ? null : Number(cp.returnPct) });
   } catch (error: any) {
     return sendError(res, error, "Bog'lash variantlarini yuklashda xatolik");
