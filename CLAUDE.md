@@ -22,6 +22,8 @@ Jonlida login qilib ICHIDAN KO'RILMAGAN (parol kiritish taqiqlangan) — faqat t
 - Egasi javob bermagan savollar: Jahongir fiksa 3 000 000 (kimga, qanday); #8492 (28.11, agent 460 000, foyda 0); 07.12 dagi "real chiqim 739 839 900" manbasi; 26.11 ro'yxatidagi savollar (Samsung, 10.11 sverka va h.k. — pastda).
 - Repo PUBLIC (CLAUDE.md dagi biznes yozuvlari bilan) — egasiga Private qilish yana aytildi.
 
+**14.12 kech — TX-1931 → SHAXZODGA AGENT TO'LOVI (egasi "Ha, yoz"; JONLI BAZAGA YOZILDI):** #8649 (Shaxzod) cheki 3 575 000 → 3 250 000 tuzatilganda sayt farqni "Yaxlitlash farqi" KIRIM qilgan edi (TX-1931); aslida 325 000 Shaxzodga agent ulushi bo'lib berilgan. `scripts/fix-tx1931-shaxzod-1412.ts --apply` (BIR MARTALIK): TX-1931 → CHIQIM 325 000 "Agentlarga to'lov" (Shaxzod, DdsLink AGENT #8649), TX-1881 (chek chiqimi) 3 575 000 → 3 250 000; naqd −325 000. Nusxa `backups/tx1931-before-2026-12-14T12-24-49-755Z.json` (to'liq zaxira olinmadi — faqat shu yozuvlar). #8649 agent ulushi 500 000: to'langan 325 000, qoldiq 175 000.
+
 **14.12 kech — SOTUVDA CHEKNI BO'LISH XATOSI TUZATILDI (egasi "Ha, chiqar"; JONLIDA — server deploy, commit 900fcb3):** egasi tovarlarning bir qismini sotmoqchi bo'lganda "Sotuvni qayd qilishda xatolik" (Vercel log: P2002 `contractNumber` — `dealSplit.service.ts` yangi chekka asl shartnoma raqamini ko'chirardi, u 23.11 dan noyob). Endi ajratilgan chekka `"<raqam> (№<yangi chek>)"`. Test `tests/deal.split.integration.test.ts`; 529/529. Jonli loglar: `npx vercel logs -n 300 --json` (server papkasidan, faqat oxirgi 30 daqiqa saqlanadi).
 
 **14.12 kech — PROVAYDER TO'LOVI FORMASI (egasi "Да, выложи"; JONLIDA — server+klient deploy, commit 5fdd29a; bazaga sxema o'zgarishi YO'Q; jonlida login qilib ko'rilmagan; push qilinmagan):**
