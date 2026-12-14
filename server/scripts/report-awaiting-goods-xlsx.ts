@@ -8,11 +8,13 @@ import { prisma } from '../src/lib/prisma';
 
 const LABEL: Record<string, string> = { PENDING: 'Kutilmoqda', NEED_TO_BUY: 'Sotib olish kerak', IN_TRANSIT: "Yo'lda" };
 const out = process.argv[2] || '../backups/tovar-kelishi-kerak.xlsx';
+// --exclude="Novza RB,Trust" — tovar kelmaydigan do'konlar (egasi 14.12: pul bilan hisob-kitob)
+const excludeArg = (process.argv.find((a) => a.startsWith('--exclude='))?.slice(10) || '').split(',').map((x) => x.trim()).filter(Boolean);
 const fromArg = process.argv.find((a) => a.startsWith('--from='))?.slice(7); // YYYY-MM-DD
 
 (async () => {
   const deals = await prisma.deal.findMany({
-    where: { approvalStatus: { in: ['APPROVED', 'PENDING_APPROVAL'] }, status: { in: ['PENDING', 'NEED_TO_BUY', 'IN_TRANSIT'] }, saleId: null, ...(fromArg ? { date: { gte: new Date(fromArg + 'T00:00:00+05:00') } } : {}) },
+    where: { approvalStatus: { in: ['APPROVED', 'PENDING_APPROVAL'] }, status: { in: ['PENDING', 'NEED_TO_BUY', 'IN_TRANSIT'] }, saleId: null, ...(excludeArg.length ? { NOT: { store: { name: { in: excludeArg, mode: 'insensitive' as const } } } } : {}), ...(fromArg ? { date: { gte: new Date(fromArg + 'T00:00:00+05:00') } } : {}) },
     orderBy: [{ date: 'asc' }, { dealNumber: 'asc' }],
     include: { store: true, provider: true, agency: true, agent: true, items: { orderBy: { position: 'asc' } } },
   });
