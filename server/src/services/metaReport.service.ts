@@ -141,6 +141,7 @@ export async function buildAdReport(filters: AdReportFilters, scope: MetaScope, 
       b.impressions += Math.round(r.impressions * share);
       b.reach += Math.round(r.reach * share);
       b.clicks += Math.round(r.linkClicks * share);
+      b.metaLeads = (b.metaLeads || 0) + Math.round(r.metaLeads * share);
       D(p.agentId, r.ymd).spend += p.amount;
     }
   }
@@ -222,7 +223,7 @@ export async function buildAdReport(filters: AdReportFilters, scope: MetaScope, 
   for (const r of [...rows, ...(noAgent ? [noAgent] : [])]) {
     const b = buckets.get(r.agentId || NO_AGENT);
     if (!b) continue;
-    for (const key of Object.keys(emptyAdCounts()) as (keyof AdFunnelCounts)[]) (totalB as any)[key] += b[key];
+    for (const key of Object.keys(emptyAdCounts()) as (keyof AdFunnelCounts)[]) (totalB as any)[key] += b[key] || 0;
     for (const [c, v] of Object.entries(b.spendCur)) totalB.spendCur[c] = (totalB.spendCur[c] || 0) + v;
     totalB.cross += b.cross;
     totalB.speedSum += b.speedSum;

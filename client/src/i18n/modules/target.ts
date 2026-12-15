@@ -58,6 +58,8 @@ const R: Record<string, [string, string, string]> = {
   'target.col_spend_uzs': ["Xarajat (so'm)", 'Расход (сум)', 'Spend (UZS)'],
   'target.col_impressions': ["Ko'rishlar", 'Показы', 'Impressions'],
   'target.col_clicks': ['Bosishlar', 'Клики', 'Clicks'],
+  'target.col_meta_leads': ["Yozishmalar (Meta)", 'Переписки (Meta)', 'Conversations (Meta)'],
+  'target.col_cost_meta_lead': ['Yozishma narxi', 'Цена переписки', 'Cost per conversation'],
   'target.col_leads': ['Lidlar', 'Лиды', 'Leads'],
   'target.col_cpl': ['Lid narxi', 'Цена лида', 'CPL'],
   'target.col_applications': ['Arizalar', 'Заявки', 'Applications'],

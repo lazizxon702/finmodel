@@ -40,6 +40,8 @@ function useCols(t: T): Col[] {
       { key: 'impressions', label: t('target.col_impressions'), get: (r) => r.counts.impressions, show: (r) => fmtNum(r.counts.impressions) },
       { key: 'clicks', label: t('target.col_clicks'), get: (r) => r.counts.clicks, show: (r) => fmtNum(r.counts.clicks) },
       { key: 'ctr', label: 'CTR', get: (r) => r.metrics.ctr, show: (r) => fmtPct(r.metrics.ctr) },
+      { key: 'metaLeads', label: t('target.col_meta_leads'), get: (r) => r.counts.metaLeads ?? null, show: (r) => fmtNum(r.counts.metaLeads ?? 0) },
+      { key: 'cpml', label: t('target.col_cost_meta_lead'), get: (r) => r.metrics.costPerMetaLead ?? null, show: (r) => fmtNum(r.metrics.costPerMetaLead ?? null) },
       { key: 'leads', label: t('target.col_leads'), get: (r) => r.counts.leads, show: (r) => fmtNum(r.counts.leads) },
       { key: 'cpl', label: t('target.col_cpl'), get: (r) => r.metrics.cpl, show: (r) => fmtNum(r.metrics.cpl) },
       { key: 'applications', label: t('target.col_applications'), get: (r) => r.counts.applications, show: (r) => fmtNum(r.counts.applications) },

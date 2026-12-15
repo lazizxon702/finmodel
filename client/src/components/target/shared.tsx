@@ -31,6 +31,7 @@ export interface AdCounts {
   impressions: number;
   reach: number;
   clicks: number;
+  metaLeads?: number;
   leads: number;
   qualified: number;
   applications: number;
@@ -46,6 +47,7 @@ export interface AdMetrics {
   cpc: number | null;
   cpm: number | null;
   cpl: number | null;
+  costPerMetaLead?: number | null;
   costPerApplication: number | null;
   costPerApproved: number | null;
   cac: number | null;

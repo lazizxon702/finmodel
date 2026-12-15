@@ -2474,6 +2474,8 @@ export interface AdFunnelCounts {
   impressions: number;
   reach: number;
   clicks: number;
+  /** Meta o'zi sanagan lid/yozishmalar (Direct: boshlangan suhbatlar) — CRM lididan alohida */
+  metaLeads?: number;
   leads: number;
   qualified: number;
   applications: number;
@@ -2496,6 +2498,7 @@ export function adMetrics(c: AdFunnelCounts) {
     cpc: div(R, c.clicks),
     cpm: c.impressions > 0 ? round2((R / c.impressions) * 1000) : null,
     cpl: div(R, c.leads),
+    costPerMetaLead: div(R, c.metaLeads || 0),
     costPerApplication: div(R, c.applications),
     costPerApproved: div(R, c.approved),
     cac: div(R, c.success),
@@ -2513,7 +2516,7 @@ export function adMetrics(c: AdFunnelCounts) {
 
 /** Bo'sh voronka hisoblagichi */
 export function emptyAdCounts(): AdFunnelCounts {
-  return { spend: 0, impressions: 0, reach: 0, clicks: 0, leads: 0, qualified: 0, applications: 0, approved: 0, success: 0, profitReceived: 0, withdrawn: 0, profit: 0, agentShare: 0 };
+  return { spend: 0, impressions: 0, reach: 0, clicks: 0, metaLeads: 0, leads: 0, qualified: 0, applications: 0, approved: 0, success: 0, profitReceived: 0, withdrawn: 0, profit: 0, agentShare: 0 };
 }
 
 /** Kunlik qiymatlar ketma-ketligida oxirgi `days` kun hammasi `threshold` dan yuqorimi (CPL ogohlantirishi) */
