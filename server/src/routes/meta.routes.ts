@@ -640,6 +640,8 @@ router.put('/campaigns/:id/split', async (req: AuthRequest, res: Response) => {
 router.post('/sync', async (req: AuthRequest, res: Response) => {
   if (!adminOnly(req, res)) return;
   try {
+    // Yangi (sovuq) server nusxasida kesh bo'sh — saytdan kiritilgan token avval bazadan o'qiladi
+    await loadMetaSecrets();
     if (!metaToken()) {
       const r = await relinkRecent();
       return res.status(400).json({ error: "Meta tokeni sozlanmagan (Vercel → META_ACCESS_TOKEN). Faqat lid ↔ chek bog'lash bajarildi.", code: 'NO_TOKEN', ...r });
