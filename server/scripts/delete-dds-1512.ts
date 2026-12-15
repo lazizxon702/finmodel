@@ -84,7 +84,7 @@ const fmt = (n: number) => Math.round(n).toLocaleString('ru-RU').replace(/,/g, '
       if (!o.stornedAt) await revertLinksInTx(tx, { id: o.id, incomeType: o.incomeType });
       await deleteDdsInTx(tx, o.id, { role: 'ADMIN', reason: "Egasi buyrug'i (15.12): mutlaq o'chirish" });
     }
-  });
+  }, { timeout: 120_000, maxWait: 30_000 });
   const admin = await prisma.user.findFirst({ where: { role: 'ADMIN', isActive: true }, orderBy: { createdAt: 'asc' }, select: { id: true } });
   await prisma.auditLog.create({
     data: {

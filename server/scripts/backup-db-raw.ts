@@ -18,6 +18,7 @@ async function main() {
   const data: Record<string, unknown[]> = {};
   const counts: Record<string, number> = {};
   for (const { table_name } of tables) {
+    process.stderr.write(`${table_name} `); // jarayon ko'rinib tursin
     // row_to_json: Decimal/BigInt/sana turlari aniq saqlanadi
     const rows: { r: unknown }[] = await prisma.$queryRawUnsafe(`SELECT row_to_json(t) AS r FROM "${table_name}" t`);
     data[table_name] = rows.map((x) => x.r);
