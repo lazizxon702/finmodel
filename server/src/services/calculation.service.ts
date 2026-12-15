@@ -2617,7 +2617,7 @@ export function cleanDdsExtras(
  *  NOTE — boshqa bog'langan yozuv (sotuv, Trust/do'kon to'lovi, cheklarga bog'langan kirim): faqat izoh va mezonlar;
  *  BLOCKED — ichki o'tkazma, storno qilingan yoki storno yozuvi.
  */
-export type DdsEditScope = 'FULL' | 'CHECK' | 'NOTE' | 'BLOCKED';
+export type DdsEditScope = 'FULL' | 'CHECK' | 'LEDGER' | 'NOTE' | 'BLOCKED';
 export function ddsEditScope(row: {
   source: string;
   transferPairId?: string | null;
@@ -2625,20 +2625,29 @@ export function ddsEditScope(row: {
   stornedAt?: Date | string | null;
   linkCount?: number;
   hasLedgerEntry?: boolean;
+  /** Faqat do'kon / Trust daftaridagi to'lov (summa ham birga o'zgaradi) */
+  hasDaftarEntry?: boolean;
+  hasSalePayment?: boolean;
   dealId?: string | null;
 }): { scope: DdsEditScope; reason?: string } {
   if (row.transferPairId) return { scope: 'BLOCKED', reason: "Ichki o'tkazma tahrirlanmaydi — o'chirib, qayta kiriting" };
   if (row.stornoOfId) return { scope: 'BLOCKED', reason: 'Storno yozuvi tahrirlanmaydi' };
   if (row.stornedAt) return { scope: 'BLOCKED', reason: 'Storno qilingan yozuv tahrirlanmaydi' };
+  // Egasi 15.12: chek yozuvida ham hamma maydon o'zgaradi (summa chekdagidan farq qilishi mumkin — admin javobgar)
   if (row.source === 'DEAL_CHECK' || row.source === 'DEAL_ROUNDING') return { scope: 'CHECK' };
-  if ((row.source === 'MANUAL' || row.source === 'SYNC') && !row.dealId && !(row.linkCount || 0) && !row.hasLedgerEntry) return { scope: 'FULL' };
+  const daftar = !!row.hasDaftarEntry;
+  const ledger = !!row.hasLedgerEntry || daftar || !!row.hasSalePayment;
+  if (!row.dealId && !(row.linkCount || 0) && !ledger) return { scope: 'FULL' };
+  // Faqat do'kon/Trust daftari to'lovi — summa ham o'zgaradi, daftar yozuvi birga yangilanadi
+  if (daftar && !row.hasSalePayment && !row.dealId && !(row.linkCount || 0)) return { scope: 'LEDGER' };
+  // Cheklar/qarz kartochkasi/sotuvga taqsimlangan — summadan boshqa hamma narsa
   return { scope: 'NOTE' };
 }
 
 /** Qaysi maydonlar shu doirada o'zgartirilishi mumkin */
 export function ddsEditableFields(scope: DdsEditScope): string[] {
-  if (scope === 'FULL') return ['dateTime', 'account', 'amount', 'categoryName', 'expenseType', 'sourcePerson', 'description', 'extra'];
-  if (scope === 'CHECK') return ['dateTime', 'account', 'description', 'extra'];
-  if (scope === 'NOTE') return ['description', 'extra'];
+  const all = ['dateTime', 'account', 'amount', 'categoryName', 'expenseType', 'sourcePerson', 'description', 'extra'];
+  if (scope === 'FULL' || scope === 'CHECK' || scope === 'LEDGER') return all;
+  if (scope === 'NOTE') return all.filter((f) => f !== 'amount');
   return [];
 }

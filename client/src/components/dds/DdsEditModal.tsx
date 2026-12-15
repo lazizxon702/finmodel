@@ -9,7 +9,7 @@ import { DDS_ACCOUNTS, type DdsBalances } from './constants';
 import { ExtraFields, useDdsCriteria, type ExtraValues } from './ExtraFields';
 
 interface EditInfo {
-  scope: 'FULL' | 'CHECK' | 'NOTE' | 'BLOCKED';
+  scope: 'FULL' | 'CHECK' | 'LEDGER' | 'NOTE' | 'BLOCKED';
   reason: string | null;
   fields: string[];
 }

@@ -446,7 +446,8 @@ export async function ddsEditScopeOf(tx: Tx, id: string) {
     stornoOfId: row.stornoOfId,
     stornedAt: row.stornedAt,
     linkCount: row._count.links,
-    hasLedgerEntry: !!(row.trustEntry || row.storeEntry || row.salePayment),
+    hasDaftarEntry: !!(row.trustEntry || row.storeEntry),
+    hasSalePayment: !!row.salePayment,
     dealId: row.dealId,
   });
   return { row, ...scope };
@@ -468,9 +469,7 @@ export async function updateDds(id: string, input: UpdateDdsInput, actor?: Perio
       if (input[k] === undefined) continue;
       if (!allowed.includes(k)) {
         throw new LedgerError(
-          scope === 'CHECK'
-            ? "Chek yozuvida faqat sana, hisob, izoh va mezonlar o'zgaradi — summa chekdan keladi (chekni tahrirlang)"
-            : "Bu yozuv boshqa hujjatga bog'langan — faqat izoh va mezonlar o'zgaradi",
+          "Bu yozuv cheklar / qarz kartochkasi / sotuvga taqsimlangan — summasi o'zgarmaydi (o'chirib, qayta kiriting)",
           400,
           'EDIT_SCOPE'
         );
@@ -539,6 +538,15 @@ export async function updateDds(id: string, input: UpdateDdsInput, actor?: Perio
       await applyBalance(tx, account as AccountType, balanceDelta(before.type, amount));
     }
     const after = await tx.ddsTransaction.update({ where: { id }, data });
+    // Bog'liq daftar yozuvlari ham shu sana/summa bilan yuradi
+    const sync: { dateTime?: Date; amount?: number } = {};
+    if (changed.includes('dateTime')) sync.dateTime = after.dateTime;
+    if (changed.includes('amount') && scope === 'LEDGER') sync.amount = amount;
+    if (sync.dateTime || sync.amount !== undefined) {
+      await tx.storeLedgerEntry.updateMany({ where: { ddsTransactionId: id }, data: sync });
+      await tx.trustLedgerEntry.updateMany({ where: { ddsTransactionId: id }, data: sync });
+    }
+    if (sync.dateTime) await tx.salePayment.updateMany({ where: { ddsTransactionId: id }, data: { date: sync.dateTime } });
     return { before, after, changed };
   });
   if (result.changed.length) emitRealtime('dds:updated', { id });

@@ -74,9 +74,17 @@ describe("qo'shimcha mezonlar va tahrir doirasi (sof funksiyalar)", () => {
     expect(ddsEditScope({ source: 'DEAL_CHECK', dealId: 'x' }).scope).toBe('CHECK');
     expect(ddsEditScope({ source: 'MANUAL', linkCount: 2 }).scope).toBe('NOTE');
     expect(ddsEditScope({ source: 'SALE_PAYMENT', hasLedgerEntry: true }).scope).toBe('NOTE');
+    expect(ddsEditScope({ source: 'SALE_PAYMENT', hasSalePayment: true }).scope).toBe('NOTE');
+    expect(ddsEditScope({ source: 'STORE_PAYMENT', hasDaftarEntry: true }).scope).toBe('LEDGER');
+    expect(ddsEditScope({ source: 'STORE_PAYMENT', hasDaftarEntry: true, linkCount: 3 }).scope).toBe('NOTE');
     expect(ddsEditScope({ source: 'MANUAL', stornedAt: new Date() }).scope).toBe('BLOCKED');
     expect(ddsEditScope({ source: 'MANUAL', transferPairId: 'p' }).scope).toBe('BLOCKED');
-    expect(ddsEditableFields('CHECK')).not.toContain('amount');
+    expect(ddsEditableFields('CHECK')).toContain('amount');
+    expect(ddsEditableFields('CHECK')).toContain('categoryName');
+    expect(ddsEditableFields('LEDGER')).toContain('amount');
+    expect(ddsEditableFields('NOTE')).not.toContain('amount');
+    expect(ddsEditableFields('NOTE')).toContain('account');
+    expect(ddsEditableFields('BLOCKED')).toEqual([]);
     expect(ddsEditableFields('FULL')).toContain('amount');
   });
 });
