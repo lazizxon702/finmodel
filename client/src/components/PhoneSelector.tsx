@@ -10,12 +10,20 @@ import { controlClass } from './ui';
 type Brand = 'apple' | 'samsung' | 'category';
 
 // Serverdagi productCatalog.looksLikePhone bilan bir xil: qo'lda yozilgan telefonda rang va xotira majburiy
-const PHONE_WORDS = ['iphone', 'айфон', 'ayfon', 'samsung', 'galaxy', 'redmi', 'xiaomi', 'honor', 'tecno', 'infinix', 'pro max', 'telefon', 'телефон', 'смартфон', 'smartfon'];
+const PHONE_WORDS = ['iphone', 'айфон', 'ayfon', 'хонор', 'самсунг', 'редми', 'samsung', 'galaxy', 'redmi', 'xiaomi', 'honor', 'tecno', 'infinix', 'pro max', 'titanium', 'telefon', 'телефон', 'смартфон', 'smartfon'];
+const NON_PHONE_WORDS = [
+  'televizor', 'телевизор', ' tv', 'muzlatgich', 'холодильник', 'xolodilnik', 'kir mashina', 'kir yuvish', 'kirmoshina', 'стиральн',
+  'konditsioner', 'кондиционер', 'pilesos', 'pilisos', 'plisos', 'пылесос', 'changyutgich', 'dazmol', 'дазмол', 'утюг', 'gladil', 'гладил',
+  'mikrovolnov', 'микроволнов', 'pech', 'генератор', 'generator', 'doska', 'доска', 'kofe', 'кофе', 'noutbuk', 'ноутбук', 'macbook', 'mocbook',
+  'макбук', 'макбул', 'planshet', 'планшет', 'ipad', 'watch', 'warch', 'ватч', 'смарт-час', 'soat', 'fitbit', 'фитбит', 'braslet', 'браслет',
+  'quloqchin', 'наушник', 'airpods', 'air pro', 'atir', 'атир', 'parfum', 'духи', 'pristavka', 'playstation',
+];
 const looksLikePhone = (name: string) => {
   const n = name.trim().toLowerCase().replace(/\s+/g, ' ');
   // "Samsung muzlatgich" — brend telefonniki, lekin tovar turi boshqa: telefon emas
   if (PRODUCT_CATEGORIES.some((c) => !c.phone && n.includes(c.label.toLowerCase()))) return false;
-  return PHONE_WORDS.some((w) => n.includes(w));
+  if (NON_PHONE_WORDS.some((w) => (' ' + n).includes(w))) return false;
+  return PHONE_WORDS.some((w) => n.includes(w)) || /(^|[\s,(])[asас]\d{2}[a-z]?(\s|$|,)/.test(n);
 };
 
 interface PhoneSelectorProps {

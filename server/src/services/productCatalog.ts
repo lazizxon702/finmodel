@@ -234,13 +234,26 @@ export function productItemProblem(it: { productName?: string | null; color?: st
   return looksLikePhone(name) ? needsSpecs() : null;
 }
 
-const PHONE_WORDS = ['iphone', 'айфон', 'ayfon', 'samsung', 'galaxy', 'redmi', 'xiaomi', 'honor', 'tecno', 'infinix', 'pro max', 'telefon', 'телефон', 'смартфон', 'smartfon'];
+const PHONE_WORDS = ['iphone', 'айфон', 'ayfon', 'хонор', 'самсунг', 'редми', 'samsung', 'galaxy', 'redmi', 'xiaomi', 'honor', 'tecno', 'infinix', 'pro max', 'titanium', 'telefon', 'телефон', 'смартфон', 'smartfon'];
+/**
+ * Maishiy texnika / telefon bo'lmagan tovar so'zlari (egasi, 15.12.2026): nomida shulardan biri bo'lsa — telefon emas,
+ * brend ("Samsung", "Xiaomi") yozilgan bo'lsa ham ("Пылесос Samsung", "Samsung televizor") IMEI so'ralmaydi.
+ */
+const NON_PHONE_WORDS = [
+  'televizor', 'телевизор', ' tv', 'muzlatgich', 'холодильник', 'xolodilnik', 'kir mashina', 'kir yuvish', 'kirmoshina', 'стиральн',
+  'konditsioner', 'кондиционер', 'pilesos', 'pilisos', 'plisos', 'пылесос', 'changyutgich', 'dazmol', 'дазмол', 'утюг', 'gladil', 'гладил',
+  'mikrovolnov', 'микроволнов', 'pech', 'генератор', 'generator', 'doska', 'доска', 'kofe', 'кофе', 'noutbuk', 'ноутбук', 'macbook', 'mocbook',
+  'макбук', 'макбул', 'planshet', 'планшет', 'ipad', 'watch', 'warch', 'ватч', 'смарт-час', 'soat', 'fitbit', 'фитбит', 'braslet', 'браслет',
+  'quloqchin', 'наушник', 'airpods', 'air pro', 'atir', 'атир', 'parfum', 'духи', 'pristavka', 'playstation',
+];
 /** Qo'lda yozilgan nom telefonmi (brend yoki "pro max" so'zi bo'yicha) */
 export function looksLikePhone(productName: string): boolean {
   const n = norm(productName);
   // "Samsung muzlatgich", "Xiaomi televizor" — brend telefonniki, lekin tovar turi boshqa: telefon emas
   if (PRODUCT_CATEGORIES.some((c) => !c.phone && n.includes(c.label.toLowerCase()))) return false;
-  return PHONE_WORDS.some((w) => n.includes(w));
+  if (NON_PHONE_WORDS.some((w) => (' ' + n).includes(w))) return false;
+  // "A07S 128GB", "S26 Ultra" — Samsung model kodi
+  return PHONE_WORDS.some((w) => n.includes(w)) || /(^|[\s,(])[asас]\d{2}[a-z]?(\s|$|,)/.test(n);
 }
 
 /**
