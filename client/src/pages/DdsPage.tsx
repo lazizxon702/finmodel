@@ -483,6 +483,41 @@ export const DdsPage: React.FC = () => {
 
       {/* Hisob qoldiqlari — AccountBalance (haqiqiy joriy qoldiq, filtrga bog'liq emas) */}
       <section aria-label={t('ddsPage.balances_title')} className="space-y-2">
+        {/* Oy boshidagi qoldiq — ko'zga tashlanadigan qator. Kassa shu sanadan hisoblanadi: hozirgi qoldiq = shu summa + keyingi yozuvlar */}
+        {summary?.cashStart && (
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-card border border-line bg-surface px-4 py-3">
+            <div className="min-w-[12rem] max-w-sm">
+              <div className="text-sm font-semibold text-fg">
+                {t('ddsPage.opening_strip_title', { date: String(summary.cashStart).split('-').reverse().join('.') })}
+              </div>
+              <div className="text-[11px] text-fg-muted">{t('ddsPage.opening_strip_hint')}</div>
+            </div>
+            {(
+              [
+                ['CASH', t('ddsPage.balance_cash')],
+                ['BANK_CARD', t('ddsPage.balance_card')],
+                ['SETTLEMENT_ACCOUNT', t('ddsPage.balance_settlement')],
+              ] as const
+            ).map(([k, label]) => (
+              <div key={k}>
+                <div className="text-[11px] text-fg-muted">{label}</div>
+                <div className="font-semibold tabular-nums text-fg">{formatMoney(summary.opening?.[k] || 0)}</div>
+              </div>
+            ))}
+            <div>
+              <div className="text-[11px] text-fg-muted">{t('ddsPage.balance_total')}</div>
+              <div className="text-lg font-bold tabular-nums text-fg">
+                {formatMoney((summary.opening?.CASH || 0) + (summary.opening?.BANK_CARD || 0) + (summary.opening?.SETTLEMENT_ACCOUNT || 0))}
+              </div>
+            </div>
+            {canSetOpening && (
+              <Button variant="secondary" size="sm" className="ml-auto" onClick={() => setOpeningOpen(true)}>
+                {t('ddsPage.opening_change')}
+              </Button>
+            )}
+          </div>
+        )}
+        {summary?.cashStart && <div className="pt-1 text-xs font-semibold uppercase tracking-wide text-fg-muted">{t('ddsPage.current_title')}</div>}
         <div className="grid grid-cols-1 gap-3 min-[400px]:grid-cols-2 sm:gap-4 lg:grid-cols-4">
           <StatCard title={t('ddsPage.balance_cash')} value={formatMoney(balances?.CASH)} icon={<Wallet />} tone="info" />
           <StatCard title={t('ddsPage.balance_card')} value={formatMoney(balances?.BANK_CARD)} icon={<CreditCard />} tone="violet" />
@@ -495,24 +530,6 @@ export const DdsPage: React.FC = () => {
             className="border-line-strong"
           />
         </div>
-        {/* Kassa yangi oydan: qoldiq = oy boshidagi qoldiq + shu sanadan keyingi yozuvlar (eski oy qo'shilmaydi) */}
-        {summary?.cashStart && (
-          <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fg-muted">
-            <span>
-              {t('ddsPage.opening_note', {
-                date: String(summary.cashStart).split('-').reverse().join('.'),
-                amount: formatMoney(
-                  (summary.opening?.CASH || 0) + (summary.opening?.BANK_CARD || 0) + (summary.opening?.SETTLEMENT_ACCOUNT || 0)
-                ),
-              })}
-            </span>
-            {canSetOpening && (
-              <button type="button" onClick={() => setOpeningOpen(true)} className="font-semibold text-accent hover:underline">
-                {t('ddsPage.opening_edit')}
-              </button>
-            )}
-          </p>
-        )}
         {summary && summary.balancesInSync === false && (
           <p className="flex items-start gap-2 rounded-control bg-warning-soft px-3 py-2 text-xs text-warning">
             <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
