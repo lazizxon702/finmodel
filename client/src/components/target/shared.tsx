@@ -41,6 +41,9 @@ export interface AdCounts {
   withdrawn: number;
   profit: number;
   agentShare: number;
+  opOrders?: number;
+  opSuccess?: number;
+  opSuccessSum?: number;
 }
 export interface AdMetrics {
   ctr: number | null;
@@ -48,6 +51,9 @@ export interface AdMetrics {
   cpm: number | null;
   cpl: number | null;
   costPerMetaLead?: number | null;
+  opConv?: number | null;
+  costPerOpOrder?: number | null;
+  costPerOpSuccess?: number | null;
   costPerApplication: number | null;
   costPerApproved: number | null;
   cac: number | null;

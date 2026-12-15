@@ -203,6 +203,30 @@ export async function buildAdReport(filters: AdReportFilters, scope: MetaScope, 
     }
   }
 
+  // ── 2b. Operator cheklari (lidga bog'lanmagan ham) — Direct reklamada lid yozilmaydi, chekni operator uradi ──
+  if (agents.length) {
+    const opDeals = await prisma.deal.findMany({
+      where: {
+        agentId: { in: agents.map((a) => a.id) },
+        date: { gte: start, lte: end },
+        approvalStatus: { not: 'REJECTED' },
+        // manbai yozilmagan (null) cheklar ham kiradi — SQL'da NOT IN null'ni tashlab yuboradi
+        OR: [{ clientSource: null }, { clientSource: { notIn: ['OWN', 'REFERRAL', 'OTHER'] } }],
+        ...(filters.providerId ? { providerId: filters.providerId } : {}),
+        ...(filters.storeId ? { storeId: filters.storeId } : {}),
+      },
+      select: dealSelect,
+    });
+    for (const d of opDeals) {
+      const b = B(d.agentId!);
+      b.opOrders = (b.opOrders || 0) + 1;
+      if (isSuccess(d)) {
+        b.opSuccess = (b.opSuccess || 0) + 1;
+        b.opSuccessSum = round2((b.opSuccessSum || 0) + (Number(d.withdrawnLimit) || 0));
+      }
+    }
+  }
+
   // ── 3. Qatorlar (kirish huquqi bo'yicha) ──
   const visible = (agentId: string) => (scope.all ? true : agentId !== NO_AGENT && scope.agentIds.includes(agentId));
   const wanted = (agentId: string) => (!filters.agentId || filters.agentId === agentId) && visible(agentId);
