@@ -235,6 +235,8 @@ export interface DdsTransaction {
   confirmedAt?: string | null;
   links?: { kind: string; dealId: string | null; dealNumber: number | null; debtCardId: string | null; amount: number }[];
   attachmentCount?: number;
+  /** Qo'shimcha mezonlar (egasi, 15.12.2026) */
+  extra?: { id: string; name: string; value: string }[];
   dateTime: string;
   type: 'INCOME' | 'EXPENSE';
   account: 'CASH' | 'BANK_CARD' | 'SETTLEMENT_ACCOUNT';

@@ -37,7 +37,7 @@ import {
   summarizeTrustLedger,
 } from './calculation.service';
 import { notifyDealDecision } from './notification.service';
-import { CASH_START_YMD, cashOpeningKey } from './calculation.service';
+import { CASH_START_YMD, cashOpeningKey, ddsEditScope, ddsEditableFields, type DdsExtraValue } from './calculation.service';
 
 /**
  * Pul harakati yadrosi. DDS yozuvi, hisob qoldig'i va Trust daftari HAR DOIM shu yerdan,
@@ -420,6 +420,129 @@ export async function deleteDds(id: string, actor?: PeriodActor) {
   if (removed.source === DdsSource.TRUST_PAYMENT) emitRealtime('trust:updated', {});
   if (DDS_STORE_SOURCES.includes(removed.source)) emitRealtime('stores:updated', {});
   return removed;
+}
+
+export interface UpdateDdsInput {
+  dateTime?: Date;
+  account?: string;
+  amount?: number;
+  categoryName?: string;
+  expenseType?: string;
+  sourcePerson?: string;
+  description?: string | null;
+  extra?: DdsExtraValue[];
+}
+
+/** Yozuvning tahrir doirasi (FULL / CHECK / NOTE / BLOCKED) — bog'lanishlarni bazadan o'qib */
+export async function ddsEditScopeOf(tx: Tx, id: string) {
+  const row = await tx.ddsTransaction.findUnique({
+    where: { id },
+    include: { _count: { select: { links: true } }, trustEntry: { select: { id: true } }, storeEntry: { select: { id: true } }, salePayment: { select: { id: true } } },
+  });
+  if (!row) throw new LedgerError('Tranzaksiya topilmadi', 404);
+  const scope = ddsEditScope({
+    source: row.source,
+    transferPairId: row.transferPairId,
+    stornoOfId: row.stornoOfId,
+    stornedAt: row.stornedAt,
+    linkCount: row._count.links,
+    hasLedgerEntry: !!(row.trustEntry || row.storeEntry || row.salePayment),
+    dealId: row.dealId,
+  });
+  return { row, ...scope };
+}
+
+/**
+ * DDS yozuvini TAHRIRLASH (egasi, 15.12.2026). Faqat doiraga kiradigan maydonlar o'zgaradi; hisob yoki summa o'zgarsa
+ * qoldiq eski hisobdan qaytarilib, yangisiga yoziladi. Eski va yangi sana davri tekshiriladi. Qaytaradi: { before, after, changed }.
+ */
+export async function updateDds(id: string, input: UpdateDdsInput, actor?: PeriodActor) {
+  const result = await prisma.$transaction(async (tx) => {
+    const { row: before, scope, reason } = await ddsEditScopeOf(tx, id);
+    if (scope === 'BLOCKED') throw new LedgerError(reason || 'Bu yozuv tahrirlanmaydi', 409);
+    const allowed = ddsEditableFields(scope);
+    const data: Prisma.DdsTransactionUpdateInput = {};
+    const changed: string[] = [];
+    const want = (k: keyof UpdateDdsInput) => input[k] !== undefined;
+    for (const k of Object.keys(input) as (keyof UpdateDdsInput)[]) {
+      if (input[k] === undefined) continue;
+      if (!allowed.includes(k)) {
+        throw new LedgerError(
+          scope === 'CHECK'
+            ? "Chek yozuvida faqat sana, hisob, izoh va mezonlar o'zgaradi — summa chekdan keladi (chekni tahrirlang)"
+            : "Bu yozuv boshqa hujjatga bog'langan — faqat izoh va mezonlar o'zgaradi",
+          400,
+          'EDIT_SCOPE'
+        );
+      }
+    }
+    let account = before.account as string;
+    let amount = Number(before.amount);
+    if (want('account') && input.account !== before.account) {
+      const a = String(input.account).toUpperCase();
+      if (!ACCOUNTS.includes(a)) throw new LedgerError("Hisob turi noto'g'ri");
+      account = a;
+      data.account = a as AccountType;
+      changed.push('account');
+    }
+    if (want('amount')) {
+      const n = Math.round(Number(input.amount) * 100) / 100;
+      if (!Number.isFinite(n) || n <= 0) throw new LedgerError("Summa 0 dan katta son bo'lishi kerak");
+      if (n !== amount) {
+        amount = n;
+        data.amount = n;
+        changed.push('amount');
+      }
+    }
+    if (want('dateTime')) {
+      const d = input.dateTime!;
+      if (isNaN(d.getTime())) throw new LedgerError("Sana noto'g'ri formatda");
+      if (d.getTime() !== before.dateTime.getTime()) {
+        await assertPeriodWritable(before.dateTime, actor, tx);
+        const period = await assertPeriodWritable(d, actor, tx);
+        data.dateTime = d;
+        data.isLate = period.isLate;
+        data.lateReason = period.lateReason;
+        changed.push('dateTime');
+      }
+    }
+    if (want('categoryName')) {
+      const c = String(input.categoryName).trim();
+      if (!c) throw new LedgerError('Kategoriya kiritilmagan');
+      if (c !== before.categoryName) { data.categoryName = c; changed.push('categoryName'); }
+    }
+    if (want('expenseType') && before.type === 'EXPENSE') {
+      const e = String(input.expenseType).toUpperCase();
+      if (!EXPENSE_TYPES.includes(e)) throw new LedgerError("Xarajat toifasi noto'g'ri");
+      if (e !== before.expenseType) { data.expenseType = e as ExpenseCategoryType; changed.push('expenseType'); }
+    }
+    if (want('sourcePerson')) {
+      const p = String(input.sourcePerson).trim();
+      if (p && p !== before.sourcePerson) { data.sourcePerson = p; changed.push('sourcePerson'); }
+    }
+    if (want('description')) {
+      const d = input.description ? String(input.description).trim() || null : null;
+      if (d !== before.description) { data.description = d; changed.push('description'); }
+    }
+    if (want('extra')) {
+      const next = input.extra && input.extra.length ? input.extra : null;
+      if (JSON.stringify(next) !== JSON.stringify(before.extra ?? null)) {
+        data.extra = next === null ? Prisma.DbNull : (next as unknown as Prisma.InputJsonValue);
+        changed.push('extra');
+      }
+    }
+    if (!changed.length) return { before, after: before, changed };
+    // Sana o'zgarmasa ham — tahrir o'sha oyda yoziladi
+    if (!changed.includes('dateTime')) await assertPeriodWritable(before.dateTime, actor, tx);
+    if (changed.includes('account') || changed.includes('amount')) {
+      await applyBalance(tx, before.account, -balanceDelta(before.type, Number(before.amount)));
+      await applyBalance(tx, account as AccountType, balanceDelta(before.type, amount));
+    }
+    const after = await tx.ddsTransaction.update({ where: { id }, data });
+    return { before, after, changed };
+  });
+  if (result.changed.length) emitRealtime('dds:updated', { id });
+  return result;
 }
 
 /** Hisob qoldiqlarini barcha DDS yozuvlaridan qayta hisoblaydi (tiklash/tekshiruv uchun) */

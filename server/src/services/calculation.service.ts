@@ -2521,3 +2521,113 @@ export function lastDaysAbove(values: (number | null)[], threshold: number, days
   if (!(threshold > 0) || values.length < days) return false;
   return values.slice(-days).every((v) => v != null && v > threshold);
 }
+
+// ─────────────── DDS: tahrirlash va qo'shimcha mezonlar (egasi, 15.12.2026) ───────────────
+
+export const DDS_CRITERION_KINDS = ['TEXT', 'NUMBER', 'SELECT', 'DATE'] as const;
+export const DDS_CRITERION_APPLIES = ['INCOME', 'EXPENSE', 'BOTH'] as const;
+
+export interface DdsCriterionDef {
+  id: string;
+  name: string;
+  kind: string;
+  options: string[];
+  appliesTo: string;
+  required: boolean;
+  isActive: boolean;
+}
+export interface DdsExtraValue {
+  id: string;
+  name: string;
+  value: string;
+}
+
+/** Spravochnik yozuvi (yangi/tahrir): nom, tur, variantlar */
+export function cleanDdsCriterion(input: Record<string, unknown>):
+  | { value: { name: string; kind: string; options: string[]; appliesTo: string; required: boolean } }
+  | { error: string } {
+  const name = String(input.name ?? '').trim().replace(/\s+/g, ' ');
+  if (name.length < 2 || name.length > 60) return { error: "Mezon nomi 2–60 belgi bo'lishi kerak" };
+  const kind = String(input.kind ?? 'TEXT').toUpperCase();
+  if (!(DDS_CRITERION_KINDS as readonly string[]).includes(kind)) return { error: "Mezon turi noto'g'ri" };
+  const appliesTo = String(input.appliesTo ?? 'BOTH').toUpperCase();
+  if (!(DDS_CRITERION_APPLIES as readonly string[]).includes(appliesTo)) return { error: "Qayerda ishlatilishi noto'g'ri (kirim / chiqim / ikkalasi)" };
+  const rawOpts = Array.isArray(input.options) ? input.options : String(input.options ?? '').split(/[,\n]/);
+  const options = Array.from(new Set(rawOpts.map((o) => String(o).trim()).filter(Boolean))).slice(0, 50);
+  if (kind === 'SELECT' && options.length < 2) return { error: "Tanlov turidagi mezonda kamida 2 ta variant bo'lishi kerak" };
+  return { value: { name, kind, options: kind === 'SELECT' ? options : [], appliesTo, required: input.required === true } };
+}
+
+/** Bu mezon shu operatsiya turida (kirim/chiqim) ko'rinadimi */
+export function criterionApplies(c: { appliesTo: string; isActive: boolean }, type: string): boolean {
+  return c.isActive && (c.appliesTo === 'BOTH' || c.appliesTo === String(type).toUpperCase());
+}
+
+/**
+ * Formadan kelgan qo'shimcha mezon qiymatlari → saqlanadigan ro'yxat [{id, name, value}].
+ * input: { [criterionId]: qiymat }. Majburiy mezon bo'sh bo'lsa — xato. Nofaol/boshqa turdagi mezon qiymati tashlanadi.
+ */
+export function cleanDdsExtras(
+  criteria: DdsCriterionDef[],
+  input: unknown,
+  type: string
+): { value: DdsExtraValue[] } | { error: string } {
+  const raw = input && typeof input === 'object' && !Array.isArray(input) ? (input as Record<string, unknown>) : {};
+  const out: DdsExtraValue[] = [];
+  for (const c of criteria) {
+    if (!criterionApplies(c, type)) continue;
+    const v = raw[c.id] === undefined || raw[c.id] === null ? '' : String(raw[c.id]).trim();
+    if (!v) {
+      if (c.required) return { error: `"${c.name}" mezoni to'ldirilishi shart` };
+      continue;
+    }
+    if (v.length > 300) return { error: `"${c.name}" qiymati juda uzun` };
+    if (c.kind === 'NUMBER') {
+      const n = Number(v.replace(/\s/g, '').replace(',', '.'));
+      if (!Number.isFinite(n)) return { error: `"${c.name}" — son kiriting` };
+      out.push({ id: c.id, name: c.name, value: String(n) });
+    } else if (c.kind === 'SELECT') {
+      if (!c.options.includes(v)) return { error: `"${c.name}" — ro'yxatdagi variantlardan birini tanlang` };
+      out.push({ id: c.id, name: c.name, value: v });
+    } else if (c.kind === 'DATE') {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return { error: `"${c.name}" — sana noto'g'ri` };
+      out.push({ id: c.id, name: c.name, value: v });
+    } else {
+      out.push({ id: c.id, name: c.name, value: v });
+    }
+  }
+  return { value: out };
+}
+
+/**
+ * DDS yozuvini tahrirlash doirasi (egasi, 15.12.2026):
+ *  FULL — qo'lda kiritilgan, hech narsaga bog'lanmagan yozuv: sana, hisob, summa, kategoriya, kim, izoh, mezonlar;
+ *  CHECK — chek chiqimi / yaxlitlash farqi: hisob, sana, izoh, mezonlar (summa chekdan keladi);
+ *  NOTE — boshqa bog'langan yozuv (sotuv, Trust/do'kon to'lovi, cheklarga bog'langan kirim): faqat izoh va mezonlar;
+ *  BLOCKED — ichki o'tkazma, storno qilingan yoki storno yozuvi.
+ */
+export type DdsEditScope = 'FULL' | 'CHECK' | 'NOTE' | 'BLOCKED';
+export function ddsEditScope(row: {
+  source: string;
+  transferPairId?: string | null;
+  stornoOfId?: string | null;
+  stornedAt?: Date | string | null;
+  linkCount?: number;
+  hasLedgerEntry?: boolean;
+  dealId?: string | null;
+}): { scope: DdsEditScope; reason?: string } {
+  if (row.transferPairId) return { scope: 'BLOCKED', reason: "Ichki o'tkazma tahrirlanmaydi — o'chirib, qayta kiriting" };
+  if (row.stornoOfId) return { scope: 'BLOCKED', reason: 'Storno yozuvi tahrirlanmaydi' };
+  if (row.stornedAt) return { scope: 'BLOCKED', reason: 'Storno qilingan yozuv tahrirlanmaydi' };
+  if (row.source === 'DEAL_CHECK' || row.source === 'DEAL_ROUNDING') return { scope: 'CHECK' };
+  if ((row.source === 'MANUAL' || row.source === 'SYNC') && !row.dealId && !(row.linkCount || 0) && !row.hasLedgerEntry) return { scope: 'FULL' };
+  return { scope: 'NOTE' };
+}
+
+/** Qaysi maydonlar shu doirada o'zgartirilishi mumkin */
+export function ddsEditableFields(scope: DdsEditScope): string[] {
+  if (scope === 'FULL') return ['dateTime', 'account', 'amount', 'categoryName', 'expenseType', 'sourcePerson', 'description', 'extra'];
+  if (scope === 'CHECK') return ['dateTime', 'account', 'description', 'extra'];
+  if (scope === 'NOTE') return ['description', 'extra'];
+  return [];
+}

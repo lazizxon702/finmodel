@@ -6,6 +6,7 @@ import { AmountInput } from '../AmountInput';
 import { minWritableYmd, usePeriods } from '../../services/periods';
 import { useTranslation } from '../../context/LanguageContext';
 import { formatMoney, todayYmd } from '../../utils/format';
+import { ExtraFields, missingRequired, useDdsCriteria, type ExtraValues } from './ExtraFields';
 import { apiErrorMessage } from '../dashboard/period';
 import { isStoreIncomeCandidate } from '../stores/storeUtils';
 import {
@@ -167,6 +168,15 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
   const [agentError, setAgentError] = useState<string | undefined>(undefined);
   const confirms = useRef({ dup: false });
   const [serverError, setServerError] = useState<string | null>(null);
+  // Qo'shimcha mezonlar (egasi, 15.12.2026)
+  const criteria = useDdsCriteria(open);
+  const [extra, setExtra] = useState<ExtraValues>({});
+  /** Majburiy mezon to'ldirilmagan bo'lsa — xato matni (yuborilmaydi) */
+  const extraMissing = (type: string) => {
+    const miss = missingRequired(criteria, type, extra);
+    if (miss) setServerError(`"${miss}" — to'ldirilishi shart`);
+    return !!miss;
+  };
 
   // «Do'kondan tushum» uchun do'konlar (bitim formasi ishlatadigan spravochnik); Trust do'konlari kirmaydi, Qodir aka kiradi
   const [stores, setStores] = useState<StoreOption[]>([]);
@@ -191,6 +201,7 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
   useEffect(() => {
     if (!open) return;
     setForm(initial());
+    setExtra({});
     setIsNewCategory(false);
     setNewCategoryName('');
     setErrors({});
@@ -392,9 +403,11 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
     if (Object.keys(nextErrors).length > 0) return;
 
     setServerError(null);
+    if (extraMissing(form.type)) return;
     setSaving(true);
     try {
       const res = await axios.post('/api/dds', {
+        extra,
         // Faqat sana: bugun bo'lsa server hozirgi vaqtni, boshqa kun bo'lsa Toshkent 12:00 ni yozadi
         dateTime: form.date || todayYmd(),
         type: form.type,
@@ -433,9 +446,11 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
     }
     setAgentError(undefined);
     setServerError(null);
+    if (extraMissing('EXPENSE')) return;
     setSaving(true);
     try {
       const res = await axios.post('/api/dds', {
+        extra,
         dateTime: form.date || todayYmd(),
         type: 'EXPENSE',
         account: form.account,
@@ -539,6 +554,7 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) return;
     setServerError(null);
+    if (!isTransfer && extraMissing('INCOME')) return;
     setSaving(true);
     try {
       const res = isTransfer
@@ -550,6 +566,7 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
             description: form.description.trim(),
           })
         : await axios.post('/api/dds', {
+        extra,
         dateTime: form.date || todayYmd(),
         type: 'INCOME',
         account: form.account,
@@ -1233,6 +1250,10 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
             placeholder={t('ddsPage.form_description_placeholder')}
           />
         </Field>
+
+        {!(typedIncome && form.incomeType === 'TRANSFER') && (
+          <ExtraFields criteria={criteria} type={form.type} values={extra} onChange={setExtra} disabled={saving} />
+        )}
 
         {/* "Tuzatish": yopilgan oydagi xato joriy oyda shu yozuv bilan tuzatiladi (asl operatsiyaga havola) */}
         <Field label={t('periods.corrects_label')} hint={t('periods.corrects_hint')} htmlFor="dds-form-corrects">

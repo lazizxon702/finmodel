@@ -446,6 +446,8 @@ model DdsTransaction {
   reviewReason   String?
   confirmedAt    DateTime?
   confirmedById  String?
+  // Qo'shimcha mezonlar (egasi, 15.12.2026): [{ id, name, value }] — DdsCriterion spravochnigidan
+  extra          Json?
 
   // Bitta bitim uchun chek xarajati faqat bir marta yoziladi
   @@unique([dealId, source])
@@ -1163,6 +1165,19 @@ model DdsAttachment {
   createdAt        DateTime       @default(now())
 
   @@index([ddsTransactionId])
+}
+
+// Kirim/chiqim uchun qo'shimcha mezonlar (egasi, 15.12.2026): admin/moliyachi qo'shadi, formada maydon bo'lib chiqadi
+model DdsCriterion {
+  id        String   @id @default(uuid())
+  name      String   @unique
+  kind      String   @default("TEXT") // TEXT | NUMBER | SELECT | DATE
+  options   String[]
+  appliesTo String   @default("BOTH") // INCOME | EXPENSE | BOTH
+  required  Boolean  @default(false)
+  isActive  Boolean  @default(true)
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
 }
 
 // Kirim TZ: kunlik kassa yopish (Toshkent kuni). facts/system — hisoblar bo'yicha { CASH, BANK_CARD, SETTLEMENT_ACCOUNT }

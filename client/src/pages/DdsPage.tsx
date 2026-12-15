@@ -14,8 +14,10 @@ import {
   CreditCard,
   Layers,
   Lock,
+  Pencil,
   PieChart,
   Plus,
+  SlidersHorizontal,
   Receipt,
   RefreshCw,
   Scale,
@@ -57,6 +59,8 @@ import { DdsFormModal } from '../components/dds/DdsFormModal';
 import { CashOpeningModal } from '../components/dds/CashOpeningModal';
 import { DayCloseModal } from '../components/dds/DayCloseModal';
 import { IncomeDirectoryModal } from '../components/dds/IncomeDirectoryModal';
+import { DdsEditModal } from '../components/dds/DdsEditModal';
+import { DdsCriteriaModal } from '../components/dds/DdsCriteriaModal';
 import {
   DDS_ACCOUNTS,
   DDS_CHECK_TRANSFER_ROLES,
@@ -125,6 +129,9 @@ export const DdsPage: React.FC = () => {
   const [dayCloseOpen, setDayCloseOpen] = useState(false);
   const [directoryOpen, setDirectoryOpen] = useState(false);
   const [reviewOnly, setReviewOnly] = useState(false);
+  // Tahrirlash va qo'shimcha mezonlar (egasi, 15.12.2026)
+  const [editTarget, setEditTarget] = useState<DdsTransaction | null>(null);
+  const [criteriaOpen, setCriteriaOpen] = useState(false);
   const canConfirm = role === 'ADMIN' || role === 'CFO';
   const canCloseDay = ['ADMIN', 'CFO', 'CASHIER', 'MANAGER'].includes(role || '');
   const canSetOpening = role === 'ADMIN' || role === 'CFO';
@@ -239,6 +246,12 @@ export const DdsPage: React.FC = () => {
     } finally {
       setSyncingDds(false);
     }
+  };
+
+  const handleEdited = (result: { tx: DdsTransaction; balances: DdsBalances; changed: string[] }) => {
+    if (result?.balances) setBalances(result.balances);
+    setNotice({ tone: 'success', text: result.changed?.length ? t('ddsEdit.saved', { tx: result.tx.txNumber }) : t('ddsEdit.nothing') });
+    fetchDdsData(true);
   };
 
   const handleCreated = (created: any) => {
@@ -400,6 +413,11 @@ export const DdsPage: React.FC = () => {
             {canCloseDay && (
               <Button variant="secondary" onClick={() => setDayCloseOpen(true)} leftIcon={<Lock className="h-4 w-4" />}>
                 {t('ddsPage.day_close_btn')}
+              </Button>
+            )}
+            {canConfirm && (
+              <Button variant="secondary" onClick={() => setCriteriaOpen(true)} leftIcon={<SlidersHorizontal className="h-4 w-4" />}>
+                {t('ddsEdit.criteria_btn')}
               </Button>
             )}
             {canWrite && (
@@ -721,6 +739,15 @@ export const DdsPage: React.FC = () => {
                             {t('ddsPage.linked_deals', { list: (tx.links || []).filter((l) => l.dealNumber).map((l) => '#' + l.dealNumber).join(', ') })}
                           </span>
                         )}
+                        {(tx.extra || []).length > 0 && (
+                          <span className="mt-0.5 flex flex-wrap gap-1">
+                            {(tx.extra || []).map((e) => (
+                              <span key={e.id} className="rounded-full bg-surface-2 px-1.5 py-0.5 text-[11px] text-fg-secondary" title={e.name}>
+                                {e.name}: {e.value}
+                              </span>
+                            ))}
+                          </span>
+                        )}
                         {(tx.attachmentCount || 0) > 0 && (
                           <button type="button" className="text-[11px] font-semibold text-accent hover:underline" onClick={() => openProof(tx)}>
                             {t('ddsPage.proof_open')}
@@ -728,7 +755,18 @@ export const DdsPage: React.FC = () => {
                         )}
                       </Td>
                       {canDelete && (
-                        <Td align="center">
+                        <Td align="center" className="whitespace-nowrap">
+                          {canConfirm && !(tx.stornedAt || tx.stornoOfId || tx.transferPairId) && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              aria-label={t('ddsEdit.aria', { tx: tx.txNumber })}
+                              title={t('ddsEdit.btn')}
+                              onClick={() => setEditTarget(tx)}
+                            >
+                              <Pencil className="h-4 w-4" />
+                            </Button>
+                          )}
                           {!(tx.stornedAt || tx.stornoOfId) && <Button
                             variant="ghost"
                             size="icon"
@@ -771,6 +809,8 @@ export const DdsPage: React.FC = () => {
 
       <DayCloseModal open={dayCloseOpen} onClose={() => setDayCloseOpen(false)} role={role || ''} onChanged={() => fetchDdsData(true)} />
       <IncomeDirectoryModal open={directoryOpen} onClose={() => setDirectoryOpen(false)} canEdit={canConfirm} />
+      <DdsEditModal tx={editTarget} onClose={() => setEditTarget(null)} onSaved={handleEdited} />
+      {canConfirm && <DdsCriteriaModal open={criteriaOpen} onClose={() => setCriteriaOpen(false)} />}
 
       {canTransferChecks && (
         <CheckTransferModal open={checkTransferOpen} onClose={() => setCheckTransferOpen(false)} onApplied={handleChecksApplied} />

@@ -44,7 +44,8 @@ import {
   splitSubtypes,
   incomeTypeOf,
 } from '../services/calculation.service';
-import { createDdsInTx, createTransfer, deleteTransferPair, stornoDds } from '../services/ledger.service';
+import { createDdsInTx, createTransfer, deleteTransferPair, ddsEditScopeOf, stornoDds, updateDds } from '../services/ledger.service';
+import { cleanDdsCriterion, cleanDdsExtras, ddsEditableFields, type DdsCriterionDef } from '../services/calculation.service';
 import {
   DEBT_CARD_KINDS,
   LinkPlan,
@@ -97,6 +98,10 @@ const incomeRulesOn = () => !process.env.VITEST || process.env.INCOME_RULES === 
 const STORNO_ROLES: Role[] = [Role.ADMIN, Role.CFO];
 /** Asos fayli talabi: avtotestda faqat `INCOME_PROOF=on` bilan */
 const proofRulesOn = () => !process.env.VITEST || process.env.INCOME_PROOF === 'on';
+/** Qo'shimcha mezonlar spravochnigi (faollari va nofaollari) */
+async function loadCriteria(): Promise<DdsCriterionDef[]> {
+  return prisma.ddsCriterion.findMany({ orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }] });
+}
 const ymdOfDate = (d: Date) => new Date(d.getTime() + 5 * 60 * 60 * 1000).toISOString().slice(0, 10);
 
 /** Kontragentlar: jadval bo'sh bo'lsa TZ ro'yxati bir marta yoziladi */
@@ -229,6 +234,7 @@ function serializeTx(tx: DdsRow | (Omit<DdsRow, 'deal'> & { deal?: DdsRow['deal'
     })),
     attachmentCount: (tx as any)._count?.attachments ?? 0,
     correctsId: tx.correctsId,
+    extra: Array.isArray((tx as any).extra) ? (tx as any).extra : [],
     source: tx.source, // MANUAL | DEAL_CHECK | TRUST_PAYMENT | SYNC | QODIR_PAYMENT | STORE_PAYMENT
     dealId: tx.dealId,
     deal: tx.deal ? { id: tx.deal.id, dealNumber: tx.deal.dealNumber } : null,
@@ -706,6 +712,11 @@ router.post('/', authenticateToken, requireRoles(WRITE_ROLES), async (req: AuthR
     }
     const description = typeof body.description === 'string' && body.description.trim() ? body.description.trim() : null;
 
+    // Qo'shimcha mezonlar (egasi, 15.12.2026): majburiylari to'ldirilmasa — saqlanmaydi
+    const extrasRes = cleanDdsExtras(await loadCriteria(), body.extra, type);
+    if ('error' in extrasRes) return res.status(400).json({ error: extrasRes.error, code: 'EXTRA_RULE' });
+    const extras = extrasRes.value;
+
     // "Tuzatish": asl operatsiya raqami (TX-…) berilsa — yozuv unga havola qiladi (asl yozuv o'zgarmaydi)
     let correctsId: string | null = null;
     const correctsTx = typeof body.correctsTxNumber === 'string' ? body.correctsTxNumber.trim().toUpperCase() : '';
@@ -781,6 +792,9 @@ router.post('/', authenticateToken, requireRoles(WRITE_ROLES), async (req: AuthR
       });
       if (!last) throw new LedgerError("To'lov yozildi, lekin yozuvni o'qib bo'lmadi — sahifani yangilang", 500);
       created = last;
+    }
+    if (extras.length) {
+      created = await prisma.ddsTransaction.update({ where: { id: created.id }, data: { extra: extras as unknown as Prisma.InputJsonValue } });
     }
     if (proof) {
       await prisma.ddsAttachment.create({
@@ -1361,6 +1375,128 @@ router.delete('/:id', authenticateToken, requireRoles(DELETE_ROLES), async (req:
     });
   } catch (error: any) {
     return sendError(res, error, "Tranzaksiyani o'chirishda xatolik");
+  }
+});
+
+// ─────────────── Qo'shimcha mezonlar (egasi, 15.12.2026) ───────────────
+// GET /api/dds/criteria — ro'yxat (forma va spravochnik uchun); ?all=1 — nofaollari bilan
+router.get('/criteria', authenticateToken, denyScopedRoles, async (req: AuthRequest, res: Response) => {
+  try {
+    const rows = await loadCriteria();
+    return res.json(req.query.all === '1' ? rows : rows.filter((r) => r.isActive));
+  } catch (error: any) {
+    return sendError(res, error, 'Mezonlarni yuklashda xatolik');
+  }
+});
+
+// POST /api/dds/criteria — yangi mezon (ADMIN/CFO)
+router.post('/criteria', authenticateToken, requireRoles(STORNO_ROLES), async (req: AuthRequest, res: Response) => {
+  try {
+    const c = cleanDdsCriterion((req.body || {}) as Record<string, unknown>);
+    if ('error' in c) return res.status(400).json({ error: c.error });
+    const dup = await prisma.ddsCriterion.findUnique({ where: { name: c.value.name } });
+    if (dup) return res.status(409).json({ error: `"${c.value.name}" mezoni allaqachon bor` });
+    const max = await prisma.ddsCriterion.aggregate({ _max: { sortOrder: true } });
+    const row = await prisma.ddsCriterion.create({ data: { ...c.value, sortOrder: (max._max.sortOrder ?? 0) + 1 } });
+    await prisma.auditLog.create({ data: { userId: req.user!.id, entity: 'DdsCriterion', entityId: row.id, action: 'CREATE', newValues: c.value } }).catch(() => undefined);
+    return res.status(201).json(row);
+  } catch (error: any) {
+    return sendError(res, error, 'Mezonni saqlashda xatolik');
+  }
+});
+
+// PUT /api/dds/criteria/:id — tahrir / faolligi (ADMIN/CFO). O'chirilmaydi — nofaol qilinadi (eski yozuvlardagi qiymat qoladi)
+router.put('/criteria/:id', authenticateToken, requireRoles(STORNO_ROLES), async (req: AuthRequest, res: Response) => {
+  try {
+    const old = await prisma.ddsCriterion.findUnique({ where: { id: req.params.id } });
+    if (!old) return res.status(404).json({ error: 'Mezon topilmadi' });
+    const body = (req.body || {}) as Record<string, unknown>;
+    const c = cleanDdsCriterion({ ...old, ...body });
+    if ('error' in c) return res.status(400).json({ error: c.error });
+    if (c.value.name !== old.name && (await prisma.ddsCriterion.findUnique({ where: { name: c.value.name } }))) {
+      return res.status(409).json({ error: `"${c.value.name}" mezoni allaqachon bor` });
+    }
+    const row = await prisma.ddsCriterion.update({
+      where: { id: old.id },
+      data: { ...c.value, ...(typeof body.isActive === 'boolean' ? { isActive: body.isActive } : {}) },
+    });
+    await prisma.auditLog
+      .create({ data: { userId: req.user!.id, entity: 'DdsCriterion', entityId: row.id, action: 'UPDATE', oldValues: old as any, newValues: row as any } })
+      .catch(() => undefined);
+    return res.json(row);
+  } catch (error: any) {
+    return sendError(res, error, 'Mezonni saqlashda xatolik');
+  }
+});
+
+// ─────────────── Yozuvni tahrirlash (egasi, 15.12.2026) ───────────────
+const EDIT_ROLES: Role[] = [Role.ADMIN, Role.CFO];
+
+// GET /api/dds/:id/edit-info — qaysi maydonlar o'zgaradi (forma uchun)
+router.get('/:id/edit-info', authenticateToken, requireRoles(EDIT_ROLES), async (req: AuthRequest, res: Response) => {
+  try {
+    const info = await ddsEditScopeOf(prisma, req.params.id);
+    return res.json({ scope: info.scope, reason: info.reason || null, fields: ddsEditableFields(info.scope), tx: serializeTx(info.row as any) });
+  } catch (error: any) {
+    return sendError(res, error, "Yozuvni o'qishda xatolik");
+  }
+});
+
+// PUT /api/dds/:id — tahrirlash (ADMIN/CFO, sabab majburiy; eski/yangi qiymatlar jurnalga yoziladi)
+router.put('/:id', authenticateToken, requireRoles(EDIT_ROLES), async (req: AuthRequest, res: Response) => {
+  try {
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const editReason = typeof body.editReason === 'string' ? body.editReason.trim() : '';
+    if (editReason.length < 5) return res.status(400).json({ error: "Tahrir sababini yozing (kamida 5 belgi)", code: 'EDIT_REASON' });
+    const current = await prisma.ddsTransaction.findUnique({ where: { id: req.params.id }, select: { type: true, dateTime: true } });
+    if (!current) return res.status(404).json({ error: 'Tranzaksiya topilmadi' });
+    const input: Parameters<typeof updateDds>[1] = {};
+    if (body.dateTime !== undefined && body.dateTime !== '') {
+      const d = resolveDateTime(body.dateTime);
+      if (d) {
+        // Faqat sana kelsa va kun o'zgarmagan bo'lsa — vaqt saqlanadi
+        input.dateTime = ymdOfDate(d) === ymdOfDate(current.dateTime) ? current.dateTime : d;
+      }
+    }
+    if (body.account !== undefined) input.account = String(body.account);
+    if (body.amount !== undefined && body.amount !== '') {
+      const n = parseAmountInput(body.amount);
+      if (Number.isNaN(n)) throw new LedgerError("Summa noto'g'ri kiritilgan");
+      if (n > MAX_DDS_AMOUNT) throw new LedgerError('Summa juda katta — nollar sonini tekshiring');
+      input.amount = n;
+    }
+    if (body.categoryName !== undefined) input.categoryName = String(body.categoryName);
+    if (body.expenseType !== undefined && body.expenseType !== '') input.expenseType = String(body.expenseType);
+    if (body.sourcePerson !== undefined) input.sourcePerson = String(body.sourcePerson);
+    if (body.description !== undefined) input.description = body.description === null ? null : String(body.description);
+    if (body.extra !== undefined) {
+      const ex = cleanDdsExtras(await loadCriteria(), body.extra, current.type);
+      if ('error' in ex) return res.status(400).json({ error: ex.error, code: 'EXTRA_RULE' });
+      input.extra = ex.value;
+    }
+    // Kunlik kassa: eski va yangi kun yopilgan bo'lsa — faqat admin/moliyachi (EDIT_ROLES shularning o'zi)
+    await assertDayOpen(current.dateTime, req.user!.role);
+    if (input.dateTime) await assertDayOpen(input.dateTime, req.user!.role);
+    const actor = { role: req.user!.role, reason: periodReasonOf(body) || editReason };
+    const { before, after, changed } = await updateDds(req.params.id, input, actor);
+    if (changed.length) {
+      const pick = (r: any) => Object.fromEntries(changed.map((k) => [k, r[k] instanceof Date ? r[k].toISOString() : r[k] != null && typeof r[k] === 'object' && 'toFixed' in r[k] ? Number(r[k]) : r[k]]));
+      await prisma.auditLog
+        .create({
+          data: {
+            userId: req.user!.id,
+            entity: 'DdsTransaction',
+            entityId: before.id,
+            action: 'UPDATE',
+            oldValues: { txNumber: before.txNumber, ...pick(before) },
+            newValues: { ...pick(after), reason: editReason },
+          },
+        })
+        .catch(() => undefined);
+    }
+    return res.json({ success: true, changed, tx: serializeTx(after as any), balances: await getAccountBalances() });
+  } catch (error: any) {
+    return sendError(res, error, 'Tahrirlashda xatolik');
   }
 });
 
