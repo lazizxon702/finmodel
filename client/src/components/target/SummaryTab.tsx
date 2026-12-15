@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp } from 'lucide-react';
 import { Card, CardHeader, LoadingBlock, Table, TableContainer, TableEmpty, Tbody, Td, Th, Thead, Tr, cn } from '../ui';
 import { formatDateTime } from '../../utils/format';
 import { DailyChart } from './DailyChart';
+import { OperatorCharts } from './OperatorCharts';
 import {
   AgentRow,
   DailyPoint,
@@ -162,6 +163,10 @@ export const SummaryTab: React.FC<{ params: Params; t: T; onOpenAgent: (agentId:
                 </Tbody>
               </Table>
             </TableContainer>
+          </Card>
+          <Card className="mb-4">
+            <CardHeader title={t('target.ch_title')} description={t('target.ch_desc')} />
+            <OperatorCharts rows={data.rows} t={t} />
           </Card>
           <Card>
             <CardHeader title={t('target.chart_title')} />
