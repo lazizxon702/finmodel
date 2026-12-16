@@ -5,6 +5,75 @@ import { Badge, Button, Card, CardHeader, LoadingBlock, StatCard } from '../ui';
 import { FixDaysTable } from './FixTab';
 import { DailyBars, FixRulesHelp, dayLabel, hours, money, num, pct, type DailyRow, type FixDay, type FixSummary, type MetaStats, type StaleRow, type T } from './shared';
 
+interface Salary {
+  fixMonthly: number;
+  fixPenalty: number;
+  fixPayable: number;
+  sharePct: number | null;
+  shareTotal: number;
+  sharePending: number;
+  total: number;
+  deals: { dealNumber: number; ymd: string; withdrawn: number; share: number; approved: boolean }[];
+}
+
+/** Oylik ish haqi: fiksa (jarimalardan keyin) + har chekdan ulush */
+const SalaryBlock: React.FC<{ s: Salary; t: T }> = ({ s, t }) => {
+  const [open, setOpen] = useState(false);
+  return (
+    <Card>
+      <CardHeader title={t('perf.salary')} description={t('perf.salary_hint')} icon={<Wallet className="h-5 w-5" />} />
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        <StatCard title={t('perf.salary_total')} value={money(s.total)} tone="success" />
+        <StatCard title={t('perf.salary_fix')} value={money(s.fixPayable)} hint={s.fixMonthly ? t('perf.salary_fix_hint', { fix: money(s.fixMonthly), penalty: money(s.fixPenalty) }) : undefined} />
+        <StatCard
+          title={t('perf.salary_share')}
+          value={money(s.shareTotal)}
+          hint={s.sharePct !== null ? t('perf.salary_share_hint', { pct: s.sharePct, n: s.deals.filter((d) => d.approved).length }) : undefined}
+        />
+        <StatCard title={t('perf.salary_pending')} value={money(s.sharePending)} hint={t('perf.salary_pending_hint')} />
+      </div>
+      {s.deals.length > 0 && (
+        <div className="mt-3">
+          <Button variant="ghost" size="sm" onClick={() => setOpen((v) => !v)}>
+            {open ? t('perf.salary_hide') : t('perf.salary_show', { n: s.deals.length })}
+          </Button>
+          {open && (
+            <div className="mt-2 overflow-x-auto">
+              <table className="w-full min-w-[420px] text-sm">
+                <thead>
+                  <tr className="text-left text-fg-muted">
+                    <th className="py-1.5 pr-3 font-medium">{t('perf.col_deal')}</th>
+                    <th className="py-1.5 pr-3 font-medium">{t('perf.col_date')}</th>
+                    <th className="py-1.5 pr-3 text-right font-medium">{t('perf.withdrawn')}</th>
+                    <th className="py-1.5 text-right font-medium">{t('perf.salary_col_share')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {s.deals.map((d) => (
+                    <tr key={d.dealNumber} className="border-t border-border">
+                      <td className="py-1.5 pr-3">
+                        №{d.dealNumber}
+                        {!d.approved && (
+                          <Badge className="ml-2" tone="warning">
+                            {t('perf.salary_pending_badge')}
+                          </Badge>
+                        )}
+                      </td>
+                      <td className="py-1.5 pr-3">{dayLabel(d.ymd)}</td>
+                      <td className="py-1.5 pr-3 text-right">{money(d.withdrawn)}</td>
+                      <td className="py-1.5 text-right font-medium">{money(d.share)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+    </Card>
+  );
+};
+
 interface PersonData {
   ym: string;
   person: {
@@ -30,6 +99,7 @@ interface PersonData {
     successRate: number | null;
     meta: MetaStats | null;
     fix: FixSummary | null;
+    salary: Salary | null;
     bestDay: { ymd: string; deals: number } | null;
     recordDeal: { dealNumber: number; withdrawn: number } | null;
     onTimeStreak: number;
@@ -139,6 +209,9 @@ export const PersonDashboard: React.FC<Props> = ({ ym, t, userId, onBack }) => {
           </div>
         </div>
       </Card>
+
+      {/* Ish haqi */}
+      {p.salary && <SalaryBlock s={p.salary} t={t} />}
 
       {/* Natijalar */}
       <Section title={t('perf.results')} icon={<Trophy className="h-5 w-5" />}>

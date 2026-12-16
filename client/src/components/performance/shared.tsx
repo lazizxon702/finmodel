@@ -33,6 +33,7 @@ export interface Brief {
   fixedByAdmin: number;
   penalty: number;
   meta: MetaStats | null;
+  salary: { fixPayable: number; shareTotal: number; total: number } | null;
 }
 
 export interface DailyRow {

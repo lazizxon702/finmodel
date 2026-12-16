@@ -216,11 +216,12 @@ export const OverviewTab: React.FC<{ data: OverviewData; t: T; onOpen: (b: Brief
 // "Xodimlar" yorlig'i: operatorlar va registratorlar, saralanadigan jadval
 // ---------------------------------------------------------------------------
 
-type SortKey = 'fullName' | 'deals' | 'rejected' | 'success' | 'successSum' | 'profit' | 'successRate' | 'approvalRate' | 'stale' | 'fixedByAdmin' | 'penalty' | 'metaCps';
+type SortKey = 'fullName' | 'deals' | 'rejected' | 'success' | 'successSum' | 'profit' | 'successRate' | 'approvalRate' | 'stale' | 'fixedByAdmin' | 'penalty' | 'salary' | 'metaCps';
 
 const sortValue = (b: Brief, k: SortKey): number | string => {
   if (k === 'fullName') return b.fullName.toLowerCase();
   if (k === 'metaCps') return b.meta?.costPerSuccess ?? -1;
+  if (k === 'salary') return b.salary?.total ?? -1;
   return (b[k] as number | null) ?? -1;
 };
 
@@ -252,7 +253,7 @@ export const StaffTab: React.FC<{ data: OverviewData; t: T; onOpen: (b: Brief) =
       </button>
     </Th>
   );
-  const cols = 11 + (hasMeta ? 1 : 0);
+  const cols = 12 + (hasMeta ? 1 : 0);
 
   return (
     <Card padding="none">
@@ -283,6 +284,7 @@ export const StaffTab: React.FC<{ data: OverviewData; t: T; onOpen: (b: Brief) =
               {head('stale', t('perf.stale_short'))}
               {head('fixedByAdmin', t('perf.fixed_short'))}
               {head('penalty', t('perf.penalty'))}
+              {head('salary', t('perf.col_salary'))}
               {hasMeta && head('metaCps', t('perf.meta_cps'))}
             </Tr>
           </Thead>
@@ -323,6 +325,9 @@ export const StaffTab: React.FC<{ data: OverviewData; t: T; onOpen: (b: Brief) =
                 </Td>
                 <Td align="right" numeric className={cn(b.penalty > 0 && 'text-danger')}>
                   {money(b.penalty)}
+                </Td>
+                <Td align="right" numeric className="font-semibold">
+                  {b.salary ? money(b.salary.total) : '—'}
                 </Td>
                 {hasMeta && (
                   <Td align="right" numeric>

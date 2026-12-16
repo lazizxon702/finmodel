@@ -1,5 +1,14 @@
 import { prisma } from '../lib/prisma';
-import { isAdSuccessDeal, monthRangeOf, tashkentClock, tashkentYmd } from './calculation.service';
+import {
+  calcOperatorShares,
+  isAdSuccessDeal,
+  isTieredMonth,
+  monthRangeOf,
+  operatorShareRuleFor,
+  operatorTierPct,
+  tashkentClock,
+  tashkentYmd,
+} from './calculation.service';
 import { computeFix, type FixEmployeeRow } from './fix.service';
 import { buildAdReport } from './metaReport.service';
 
@@ -61,12 +70,64 @@ export interface PersonStats {
   successRate: number | null;
   meta: { spendUzs: number; conversations: number; costPerConversation: number | null; conv: number | null; costPerSuccess: number | null } | null;
   fix: FixEmployeeRow['summary'] | null;
+  salary: Salary | null;
   bestDay: { ymd: string; deals: number } | null;
   recordDeal: { dealNumber: number; withdrawn: number } | null;
   onTimeStreak: number;
   daily: { ymd: string; deals: number; success: number; withdrawn: number }[];
   rejectedList: { dealNumber: number; reason: string | null; ymd: string }[];
   staleList: { dealNumber: number; ymd: string; status: string }[];
+}
+
+/**
+ * Oylik ish haqi (egasi, 16.12.2026: "operatorlarga zp ko'rinsin — fiksa + har chekdan"):
+ *   fiksa (jarimalardan keyin) + har tasdiqlangan chekdan operator ulushi (OPERATOR_SHARE_RULES).
+ *   Jahongir (dekabrdan): oylik tasdiqlangan limitga qarab 0.5 / 0.7 / 1% — butun oy cheklariga bir xil foiz.
+ *   Tasdiq kutayotgan cheklar — "kutilmoqda" (jamiga kirmaydi). Registratorga — faqat fiksa.
+ */
+export interface Salary {
+  fixMonthly: number;
+  fixPenalty: number;
+  fixPayable: number;
+  sharePct: number | null;
+  shareTotal: number;
+  sharePending: number;
+  total: number;
+  deals: { dealNumber: number; ymd: string; withdrawn: number; share: number; approved: boolean }[];
+}
+
+function salaryOf(kind: PersonKind, agencyName: string | null, list: DealRow[], fix: FixEmployeeRow['summary'] | null, ym: string): Salary | null {
+  const rule = kind === 'OPERATOR' ? operatorShareRuleFor(agencyName) : null;
+  if (!fix && !rule) return null;
+  const live = list.filter((d) => d.approvalStatus !== 'REJECTED');
+  const approved = live.filter((d) => d.approvalStatus === 'APPROVED');
+  const shares = new Map<string, number>();
+  let sharePct: number | null = null;
+  if (rule && isTieredMonth(rule, ym)) {
+    const monthLimit = approved.reduce((s, d) => s + d.withdrawnLimit, 0);
+    sharePct = operatorTierPct(rule, monthLimit);
+    for (const d of live) shares.set(d.id, (d.withdrawnLimit * sharePct) / 100);
+  } else if (rule) {
+    sharePct = rule.basePct;
+    const m = calcOperatorShares(live.map((d) => ({ id: d.id, date: d.date, withdrawnLimit: d.withdrawnLimit, agentAmount: d.agentAmount })), rule);
+    for (const [id, v] of m) shares.set(id, v);
+  }
+  const deals = live
+    .map((d) => ({ dealNumber: d.dealNumber, ymd: tashkentYmd(d.date), withdrawn: round(d.withdrawnLimit), share: round(shares.get(d.id) || 0), approved: d.approvalStatus === 'APPROVED' }))
+    .sort((a, b) => a.ymd.localeCompare(b.ymd) || a.dealNumber - b.dealNumber);
+  const shareTotal = deals.filter((d) => d.approved).reduce((s, d) => s + d.share, 0);
+  const sharePending = deals.filter((d) => !d.approved).reduce((s, d) => s + d.share, 0);
+  const fixPayable = fix ? fix.payable : 0;
+  return {
+    fixMonthly: fix?.monthlyFix || 0,
+    fixPenalty: fix?.penalty || 0,
+    fixPayable,
+    sharePct,
+    shareTotal,
+    sharePending,
+    total: fixPayable + shareTotal,
+    deals: rule ? deals : [],
+  };
 }
 
 async function loadDeals(start: Date, end: Date): Promise<DealRow[]> {
@@ -210,6 +271,7 @@ export async function buildPeople(ym: string): Promise<{ people: PersonStats[]; 
           }
         : null,
       fix: fix && fix.monthlyFix > 0 ? fix.summary : null,
+      salary: salaryOf(kind, u.agentRecord?.agency?.name || null, list, fix && fix.monthlyFix > 0 ? fix.summary : null, ym),
       onTimeStreak: onTimeStreak(fix),
     });
   }
@@ -285,6 +347,7 @@ export async function overviewDashboard(ym: string) {
     userId: p.userId, fullName: p.fullName, team: p.team, deals: p.deals, rejected: p.rejected, success: p.success, successSum: p.successSum,
     profit: p.profit, successRate: p.successRate, approvalRate: p.approvalRate, stale: p.stale, fixedByAdmin: p.fixedByAdmin,
     penalty: p.fix?.penalty || 0, meta: p.meta,
+    salary: p.salary ? { fixPayable: p.salary.fixPayable, shareTotal: p.salary.shareTotal, total: p.salary.total } : null,
   });
   const top = (list: PersonStats[], key: (p: PersonStats) => number | null, n = 10) =>
     [...list].filter((p) => key(p) !== null).sort((a, b) => (key(b) as number) - (key(a) as number)).slice(0, n).map(brief);
