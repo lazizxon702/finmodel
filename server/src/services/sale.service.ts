@@ -18,6 +18,7 @@ import {
   allocateRefundByAccount,
   calcSaleShares,
   calcUnsoldDealProfit,
+  checkExpenseDate,
   salePaymentStatus,
   CalculationService,
 } from './calculation.service';
@@ -402,7 +403,9 @@ export async function createSale(input: CreateSaleInput): Promise<string> {
     }
 
     if (input.paidAmount > 0) {
-      const now = new Date();
+      // Egasi (16.12.2026): orqa sana bilan kiritilgan sotuvning to'lovi SOTUV SANASI bilan yozilsin
+      // (TX-2050: sotuv 02.12, to'lov 16.12 da turib qolgan edi). Sotuv o'tgan oyniki yoki kelajakda bo'lsa — bugun.
+      const now = checkExpenseDate(input.saleDate);
       const dds = await createDdsInTx(tx, {
         dateTime: now,
         type: TransactionType.INCOME,
