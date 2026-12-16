@@ -39,7 +39,7 @@ const fmt = (n: number) => Math.round(n).toLocaleString('ru-RU').replace(/,/g, '
   if (originals.length !== TX.length) throw new Error(`Topildi ${originals.length}/${TX.length}: ${originals.map((o) => o.txNumber).join(', ')}`);
   const stornos = await prisma.ddsTransaction.findMany({ where: { stornoOfId: { in: originals.map((o) => o.id) } }, select: BASE });
   for (const o of originals) {
-    if (o.salePayment || o.trustEntry || o.storeEntry || o.transferPairId || o.dealId) {
+    if (o.salePayment || o.trustEntry || o.storeEntry || o.transferPairId || (o.dealId && o.source !== 'DEAL_CHECK' && o.source !== 'DEAL_ROUNDING')) {
       throw new Error(`${o.txNumber} boshqa hujjatga bog'langan (sotuv/Trust/do'kon/o'tkazma/chek) — to'xtatildi`);
     }
   }
