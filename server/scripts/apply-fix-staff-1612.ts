@@ -13,32 +13,38 @@ import { prisma } from '../src/lib/prisma';
 
 const APPLY = process.argv.includes('--apply');
 const SCOPE = (process.argv.find((a) => a.startsWith('--scope=')) || '').slice(8);
+// Egasi 16.12: registratorlar kartochkasi — mavjud kartochkalarga bog'lanadi (yangi yaratilmaydi):
+//   Ganixoja → "Registratorlar boshlig'i — G'anixo'ja" (o'sha odam), Sevinch → "Sevinch_reg", Guzel → "Guzel" (Call-markaz'dagi
+//   kartochkalar aslida registratorlar). Operator "Sevinch" (Call-markaz) — operator bo'lib qoladi.
 const REG = [
-  { name: 'Ganixoja', dayOff: 6 },
-  { name: 'Sevinch', dayOff: 7 },
-  { name: 'Guzel', dayOff: 7 },
+  { name: 'Ganixoja', dayOff: 6, card: { position: "Registratorlar boshlig'i" } as any, keepPosition: true },
+  { name: 'Sevinch', dayOff: 7, card: { fullName: 'Sevinch_reg' } as any, keepPosition: false },
+  { name: 'Guzel', dayOff: 7, card: { fullName: 'Guzel', department: 'Call-markaz' } as any, keepPosition: false },
 ];
 
 (async () => {
   if (!['jahongir', 'all'].includes(SCOPE)) throw new Error('--scope=jahongir yoki --scope=all kerak');
   const regUsers = await prisma.user.findMany({ where: { role: 'REGISTRATURA' as any, isActive: true }, select: { id: true, fullName: true } });
   const boss = await prisma.employee.findFirst({ where: { position: { contains: 'Registratorlar' } }, select: { id: true, fullName: true } });
-  const plans: { user: { id: string; fullName: string }; dayOff: number; existing: any }[] = [];
+  const plans: { user: { id: string; fullName: string }; dayOff: number; existing: any; keepPosition: boolean }[] = [];
   for (const r of REG) {
     const u = regUsers.find((x) => x.fullName.trim().toLowerCase() === r.name.toLowerCase());
-    if (!u) throw new Error(`Registrator topilmadi: ${r.name}`);
-    plans.push({ user: u, dayOff: r.dayOff, existing: await prisma.employee.findUnique({ where: { userId: u.id } }) });
+    if (!u) throw new Error(`Registrator logini topilmadi: ${r.name}`);
+    const cards = await prisma.employee.findMany({ where: { isActive: true, ...r.card } });
+    if (cards.length !== 1) throw new Error(`${r.name}: kartochka ${cards.length} ta topildi`);
+    plans.push({ user: u, dayOff: r.dayOff, existing: cards[0], keepPosition: r.keepPosition });
   }
+  const regCardIds = new Set(plans.map((p) => p.existing.id));
   const opUsers = await prisma.user.findMany({ where: { role: 'OPERATOR' as any }, select: { id: true } });
   const ops = await prisma.employee.findMany({
     where: { isActive: true, userId: { in: opUsers.map((u) => u.id) }, ...(SCOPE === 'jahongir' ? { department: 'Call-markaz' } : {}) },
     select: { id: true, fullName: true, department: true, baseSalary: true },
     orderBy: [{ department: 'asc' }, { fullName: 'asc' }],
-  });
+  }).then((list) => list.filter((o) => !regCardIds.has(o.id)));
 
   console.log(APPLY ? '=== YOZISH ===' : '=== DRY-RUN ===');
   console.log(`Registratorlar boshlig'i: ${boss?.fullName || "yo'q"}`);
-  for (const p of plans) console.log(`Registrator ${p.user.fullName}: ${p.existing ? 'kartochka BOR — yangilanadi' : 'kartochka yaratiladi'}, 10:00–19:00, dam ${p.dayOff === 7 ? 'yakshanba' : 'shanba'}, fiksa 6 000 000`);
+  for (const p of plans) console.log(`Registrator ${p.user.fullName} → kartochka "${p.existing.fullName}" (${p.existing.position}, ${p.existing.department}; logini ${p.existing.userId ? 'boshqa login → registrator logini' : "yo'q → registrator logini"}), 10:00–19:00, dam ${p.dayOff === 7 ? 'yakshanba' : 'shanba'}, fiksa 6 000 000`);
   const byDep: Record<string, number> = {};
   for (const o of ops) byDep[o.department] = (byDep[o.department] || 0) + 1;
   console.log(`Operatorlar fiksa 3 000 000 (${SCOPE}): ${ops.length} ta`, byDep);
@@ -53,18 +59,17 @@ const REG = [
 
   await prisma.$transaction(async (tx) => {
     for (const p of plans) {
-      const data = {
-        fullName: p.user.fullName,
-        position: 'Registrator',
-        department: 'Registratura',
-        workStart: '10:00',
-        workEnd: '19:00',
-        weeklyDayOff: p.dayOff,
-        baseSalary: 6_000_000,
-        managerId: boss?.id || null,
-      };
-      if (p.existing) await tx.employee.update({ where: { id: p.existing.id }, data });
-      else await tx.employee.create({ data: { ...data, userId: p.user.id, hireDate: new Date('2026-12-01T00:00:00+05:00'), status: 'ISHLAYDI' } });
+      await tx.employee.update({
+        where: { id: p.existing.id },
+        data: {
+          userId: p.user.id,
+          ...(p.keepPosition ? {} : { position: 'Registrator', department: 'Registratura', managerId: boss && boss.id !== p.existing.id ? boss.id : p.existing.managerId }),
+          workStart: '10:00',
+          workEnd: '19:00',
+          weeklyDayOff: p.dayOff,
+          baseSalary: 6_000_000,
+        },
+      });
     }
     await tx.employee.updateMany({ where: { id: { in: ops.map((o) => o.id) } }, data: { baseSalary: 3_000_000 } });
   });
