@@ -298,9 +298,9 @@ export async function personalDashboard(ym: string, userId: string) {
   if (!me) return null;
   const fixRow = me.employeeId ? fixRows.find((f) => f.employeeId === me.employeeId) : undefined;
   const achievements: { key: string; title: string; detail: string }[] = [];
-  const rankSum = rankOf(people, me, (p) => p.successSum);
+  const rankSum = rankOf(people, me, (p) => p.withdrawn);
   const rankDeals = rankOf(people, me, (p) => p.deals - p.rejected);
-  if (rankSum.place === 1 && me.successSum > 0) achievements.push({ key: 'top_sum', title: 'Lider: muvaffaqiyatli summa', detail: `${rankSum.of} kishi ichida 1-o'rin` });
+  if (rankSum.place === 1 && me.withdrawn > 0) achievements.push({ key: 'top_sum', title: 'Lider: yechilgan limit', detail: `${rankSum.of} kishi ichida 1-o'rin` });
   if (rankDeals.place === 1 && me.deals > 0) achievements.push({ key: 'top_deals', title: 'Lider: cheklar soni', detail: `${rankDeals.of} kishi ichida 1-o'rin` });
   if (me.onTimeStreak >= 5) achievements.push({ key: 'streak', title: `${me.onTimeStreak} kun ketma-ket o'z vaqtida`, detail: 'Kechikishsiz' });
   if (me.fix && me.fix.penalty === 0 && (me.fix.okDays > 0 || me.fix.lateDays > 0)) achievements.push({ key: 'no_penalty', title: 'Jarimasiz oy', detail: 'Fiksa to\'liq' });
@@ -322,7 +322,7 @@ export async function personalDashboard(ym: string, userId: string) {
   return {
     ym,
     person: me,
-    rank: { bySuccessSum: rankSum, byDeals: rankDeals },
+    rank: { byWithdrawn: rankSum, byDeals: rankDeals },
     achievements,
     losses,
     fixDays: fixRow ? fixRow.days.filter((d) => !['BEFORE', 'FUTURE'].includes(d.kind)) : [],
@@ -350,7 +350,7 @@ export async function overviewDashboard(ym: string) {
   const ops = people.filter((p) => p.kind === 'OPERATOR' && p.deals > 0);
   const regs = people.filter((p) => p.kind === 'REGISTRATOR');
   const brief = (p: PersonStats) => ({
-    userId: p.userId, fullName: p.fullName, team: p.team, deals: p.deals, rejected: p.rejected, success: p.success, successSum: p.successSum,
+    userId: p.userId, fullName: p.fullName, team: p.team, deals: p.deals, rejected: p.rejected, success: p.success, successSum: p.successSum, withdrawn: p.withdrawn,
     profit: p.profit, successRate: p.successRate, approvalRate: p.approvalRate, stale: p.stale, fixedByAdmin: p.fixedByAdmin,
     penalty: p.fix?.penalty || 0, meta: p.meta,
     salary: p.salary ? { fixPayable: p.salary.fixPayable, shareTotal: p.salary.shareTotal, total: p.salary.total } : null,
@@ -371,13 +371,13 @@ export async function overviewDashboard(ym: string) {
     daily: total.daily,
     staleList: total.staleList.slice(0, 50),
     top: {
-      bySuccessSum: top(ops, (p) => p.successSum),
+      byWithdrawn: top(ops, (p) => p.withdrawn),
       byProfit: top(ops, (p) => p.profit),
       bySuccessRate: top(ops.filter((p) => p.deals - p.rejected >= 5), (p) => p.successRate),
       byDeals: top(ops, (p) => p.deals - p.rejected),
       worstRejected: top(ops.filter((p) => p.rejected > 0), (p) => p.rejected, 5),
     },
-    operators: ops.map(brief).sort((a, b) => b.successSum - a.successSum),
+    operators: ops.map(brief).sort((a, b) => b.withdrawn - a.withdrawn),
     registrators: regs.map(brief).sort((a, b) => b.deals - a.deals),
     stores: group((d) => d.storeName).slice(0, 15),
     providers: group((d) => d.providerName).slice(0, 15),

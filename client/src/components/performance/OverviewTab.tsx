@@ -38,7 +38,7 @@ export interface OverviewData {
   };
   daily: DailyRow[];
   staleList: StaleRow[];
-  top: { bySuccessSum: Brief[]; byProfit: Brief[]; bySuccessRate: Brief[]; byDeals: Brief[]; worstRejected: Brief[] };
+  top: { byWithdrawn: Brief[]; byProfit: Brief[]; bySuccessRate: Brief[]; byDeals: Brief[]; worstRejected: Brief[] };
   operators: Brief[];
   registrators: Brief[];
   stores: GroupRow[];
@@ -139,7 +139,6 @@ export const OverviewTab: React.FC<{ data: OverviewData; t: T; onOpen: (b: Brief
         <StatCard title={t('perf.approval_rate')} value={pct(s.approvalRate)} tone="success" />
         <StatCard title={t('perf.success')} value={num(s.success)} hint={pct(s.successRate)} tone="success" />
         <StatCard title={t('perf.withdrawn')} value={money(s.withdrawn)} hint={s.avgWithdrawn !== null ? t('perf.avg_n', { v: money(s.avgWithdrawn) }) : undefined} />
-        <StatCard title={t('perf.success_sum')} value={money(s.successSum)} />
         <StatCard title={t('perf.company_profit')} value={money(s.profit)} tone="success" />
         <StatCard title={t('perf.profit_per_deal')} value={s.profitPerDeal === null ? '—' : money(s.profitPerDeal)} />
         <StatCard title={t('perf.avg_approve')} value={hours(s.avgApproveHours, t)} hint={t('perf.avg_discount_n', { v: pct(s.avgDiscount) })} />
@@ -158,7 +157,7 @@ export const OverviewTab: React.FC<{ data: OverviewData; t: T; onOpen: (b: Brief
           {t('perf.top_title')}
         </p>
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-          <TopList title={t('perf.top_sum')} rows={data.top.bySuccessSum} value={(b) => money(b.successSum)} t={t} onOpen={onOpen} />
+          <TopList title={t('perf.top_sum')} rows={data.top.byWithdrawn} value={(b) => money(b.withdrawn)} t={t} onOpen={onOpen} />
           <TopList title={t('perf.top_profit')} rows={data.top.byProfit} value={(b) => money(b.profit)} t={t} onOpen={onOpen} />
           <TopList title={t('perf.top_rate')} rows={data.top.bySuccessRate} value={(b) => pct(b.successRate)} t={t} onOpen={onOpen} />
           <TopList title={t('perf.top_deals')} rows={data.top.byDeals} value={(b) => num(b.deals)} t={t} onOpen={onOpen} />
@@ -216,7 +215,7 @@ export const OverviewTab: React.FC<{ data: OverviewData; t: T; onOpen: (b: Brief
 // "Xodimlar" yorlig'i: operatorlar va registratorlar, saralanadigan jadval
 // ---------------------------------------------------------------------------
 
-type SortKey = 'fullName' | 'deals' | 'rejected' | 'success' | 'successSum' | 'profit' | 'successRate' | 'approvalRate' | 'stale' | 'fixedByAdmin' | 'penalty' | 'salary' | 'metaCps';
+type SortKey = 'fullName' | 'deals' | 'rejected' | 'success' | 'withdrawn' | 'profit' | 'successRate' | 'approvalRate' | 'stale' | 'fixedByAdmin' | 'penalty' | 'salary' | 'metaCps';
 
 const sortValue = (b: Brief, k: SortKey): number | string => {
   if (k === 'fullName') return b.fullName.toLowerCase();
@@ -227,7 +226,7 @@ const sortValue = (b: Brief, k: SortKey): number | string => {
 
 export const StaffTab: React.FC<{ data: OverviewData; t: T; onOpen: (b: Brief) => void }> = ({ data, t, onOpen }) => {
   const [kind, setKind] = useState<'operators' | 'registrators'>('operators');
-  const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: 'successSum', desc: true });
+  const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: 'withdrawn', desc: true });
   const list = kind === 'operators' ? data.operators : data.registrators;
   const hasMeta = list.some((b) => b.meta);
   const rows = useMemo(() => {
@@ -279,7 +278,7 @@ export const StaffTab: React.FC<{ data: OverviewData; t: T; onOpen: (b: Brief) =
               {head('rejected', t('perf.rejected'))}
               {head('success', t('perf.success'))}
               {head('successRate', t('perf.success_rate'))}
-              {head('successSum', t('perf.success_sum'))}
+              {head('withdrawn', t('perf.withdrawn'))}
               {head('profit', t('perf.profit'))}
               {head('stale', t('perf.stale_short'))}
               {head('fixedByAdmin', t('perf.fixed_short'))}
@@ -312,7 +311,7 @@ export const StaffTab: React.FC<{ data: OverviewData; t: T; onOpen: (b: Brief) =
                   {pct(b.successRate)}
                 </Td>
                 <Td align="right" numeric className="font-semibold">
-                  {money(b.successSum)}
+                  {money(b.withdrawn)}
                 </Td>
                 <Td align="right" numeric>
                   {b.profit === null ? '—' : money(b.profit)}

@@ -110,7 +110,7 @@ interface PersonData {
     rejectedList: { dealNumber: number; reason: string | null; ymd: string }[];
     staleList: StaleRow[];
   };
-  rank: { bySuccessSum: { place: number; of: number }; byDeals: { place: number; of: number } };
+  rank: { byWithdrawn: { place: number; of: number }; byDeals: { place: number; of: number } };
   achievements: { key: string; title: string; detail: string }[];
   losses: {
     rejected: number;
@@ -203,7 +203,7 @@ export const PersonDashboard: React.FC<Props> = ({ ym, t, userId, onBack }) => {
           <div className="flex flex-wrap gap-4 text-sm">
             <div>
               <p className="text-fg-muted">{t('perf.rank_sum')}</p>
-              <p className="text-lg font-bold text-fg">{t('perf.rank_of', { place: data.rank.bySuccessSum.place, of: data.rank.bySuccessSum.of })}</p>
+              <p className="text-lg font-bold text-fg">{t('perf.rank_of', { place: data.rank.byWithdrawn.place, of: data.rank.byWithdrawn.of })}</p>
             </div>
             <div>
               <p className="text-fg-muted">{t('perf.rank_deals')}</p>
@@ -222,7 +222,6 @@ export const PersonDashboard: React.FC<Props> = ({ ym, t, userId, onBack }) => {
           <StatCard title={t('perf.deals')} value={num(p.deals)} hint={t('perf.pending_n', { n: p.pending })} />
           <StatCard title={t('perf.approved')} value={num(p.approved)} hint={pct(p.approvalRate)} tone="success" />
           <StatCard title={t('perf.success')} value={num(p.success)} hint={pct(p.successRate)} tone="success" />
-          <StatCard title={t('perf.success_sum')} value={money(p.successSum)} />
           <StatCard title={t('perf.withdrawn')} value={money(p.withdrawn)} />
           {p.profit !== null && <StatCard title={t('perf.profit')} value={money(p.profit)} tone="success" />}
           {p.agentAmount !== null && <StatCard title={t('perf.agent_amount')} value={money(p.agentAmount)} tone="violet" />}

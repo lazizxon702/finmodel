@@ -26,6 +26,7 @@ export interface Brief {
   rejected: number;
   success: number;
   successSum: number;
+  withdrawn: number;
   profit: number | null;
   successRate: number | null;
   approvalRate: number | null;
