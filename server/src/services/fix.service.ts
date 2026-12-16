@@ -1,8 +1,10 @@
 import { prisma } from '../lib/prisma';
 import {
+  FIX_ACCRUAL_LEGACY_HIRE_YMD,
   FIX_RULES_START_YMD,
   FIX_RULES_START_YMD_REGISTRATOR,
   dailyFixAmount,
+  fixDayEarned,
   fixDayPenalty,
   monthRangeOf,
   rulesForEmployee,
@@ -30,7 +32,7 @@ export interface FixEmployeeRow {
   workStart: string | null;
   workEnd: string | null;
   weeklyDayOff: number | null;
-  days: (FixDayResult & { ymd: string; checkIn: string | null; checkOut: string | null })[];
+  days: (FixDayResult & { earned: boolean; ymd: string; checkIn: string | null; checkOut: string | null })[];
   summary: ReturnType<typeof summarizeFix>;
 }
 
@@ -98,7 +100,9 @@ export async function computeFix(ym: string, opts: { employeeIds?: string[] | nu
         dailyFix,
         startYmd: e.userId && regUsers.has(e.userId) ? FIX_RULES_START_YMD_REGISTRATOR : FIX_RULES_START_YMD,
       });
-      return { ...r, ymd, checkIn: hmOf(checkInMin), checkOut: hmOf(checkOutMin) };
+      const offDay = d?.status === 'DAY_OFF' || (!!e.weeklyDayOff && e.weeklyDayOff === weekdayOf(ymd));
+      const earned = fixDayEarned({ ymd, kind: r.kind, hireYmd: hireYmd <= FIX_ACCRUAL_LEGACY_HIRE_YMD ? null : hireYmd, nowYmd: now.ymd, offDay });
+      return { ...r, earned, ymd, checkIn: hmOf(checkInMin), checkOut: hmOf(checkOutMin) };
     });
     return {
       employeeId: e.id,
@@ -113,7 +117,7 @@ export async function computeFix(ym: string, opts: { employeeIds?: string[] | nu
       workEnd: er.attLeaveFrom,
       weeklyDayOff: e.weeklyDayOff,
       days: out,
-      summary: summarizeFix(monthlyFix, out),
+      summary: summarizeFix(monthlyFix, out, { dailyFix, workingDays: workingDaysInMonth(ym, e.weeklyDayOff) }),
     };
   });
 }

@@ -2663,6 +2663,9 @@ export function ddsEditableFields(scope: DdsEditScope): string[] {
 export const FIX_RULES_START_YMD = '2026-12-15';
 // Registratorlar 16.12 gacha xodim kartochkasiz edi (belgi qo'ya olmagan) — ularga jarima 17.12 dan (egasi, 16.12.2026)
 export const FIX_RULES_START_YMD_REGISTRATOR = '2026-12-17';
+// Fiksa 01.12 dan hisoblanadi (egasi, 16.12.2026): qoida kiritilgan kungacha ishga olingan xodimlarda kartochka sanasi
+// e'tiborga olinmaydi (kartochkalar keyin yaratilgan); keyin ishga kirganlar — ishga kirgan kundan
+export const FIX_ACCRUAL_LEGACY_HIRE_YMD = '2026-12-16';
 export const FIX_LATE_PENALTY_PCT = 25;
 export const FIX_DEFAULTS = { OPERATOR: 3_000_000, REGISTRATOR: 6_000_000 } as const;
 
@@ -2753,14 +2756,33 @@ export function fixDayPenalty(x: FixDayInput): FixDayResult {
   return { kind, penalty, lateMinutes: late ? lateMinutes : 0, missingMinutes: missing, note: notes.join(', ') || null };
 }
 
-/** Oy bo'yicha jami (sof): jarimalar yig'indisi, to'lanadigan fiksa */
-export function summarizeFix(monthlyFix: number, days: FixDayResult[]) {
+/**
+ * Kun fiksaga "ishlangan" hisoblanadimi (egasi, 16.12.2026: "fiksa ish kunlariga bo'lib hisoblanadi — bugun zp bersam,
+ * shu kungacha ishlagan kunlari uchun"): ishga kirgandan keyin, bugungacha (bugun — kelgan bo'lsa), dam olish kuni emas.
+ * Kelmagan kun ham "ishlangan" sanaladi, lekin uning jarimasi kunlik fiksaga teng — natijada 0.
+ */
+export function fixDayEarned(x: { ymd: string; kind: FixDayKind; hireYmd: string | null; nowYmd: string; offDay: boolean }): boolean {
+  if (x.hireYmd && x.ymd < x.hireYmd) return false;
+  if (x.ymd > x.nowYmd || x.offDay) return false;
+  return !['PENDING', 'FUTURE', 'OFF'].includes(x.kind);
+}
+
+/**
+ * Oy bo'yicha jami (sof): shu kungacha hisoblangan fiksa (kunlik fiksa × ishlangan kunlar; oy oxirida — to'liq fiksa),
+ * jarimalar va to'lanadigan summa.
+ */
+export function summarizeFix(monthlyFix: number, days: (FixDayResult & { earned?: boolean })[], opts: { dailyFix: number; workingDays: number }) {
   const sum = (k: FixDayKind[]) => days.filter((d) => k.includes(d.kind)).length;
   const penalty = days.reduce((s, d) => s + d.penalty, 0);
+  const earnedDays = days.filter((d) => d.earned).length;
+  const accrued = earnedDays >= opts.workingDays ? monthlyFix : Math.min(monthlyFix, Math.round(opts.dailyFix * earnedDays));
   return {
     monthlyFix,
+    earnedDays,
+    workingDays: opts.workingDays,
+    accrued,
     penalty,
-    payable: Math.max(0, monthlyFix - penalty),
+    payable: Math.max(0, accrued - penalty),
     absentDays: sum(['ABSENT']),
     lateDays: sum(['LATE', 'LATE_EARLY']),
     earlyDays: sum(['EARLY', 'LATE_EARLY']),

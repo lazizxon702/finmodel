@@ -87,6 +87,9 @@ export interface PersonStats {
  */
 export interface Salary {
   fixMonthly: number;
+  fixAccrued: number;
+  fixEarnedDays: number;
+  fixWorkingDays: number;
   fixPenalty: number;
   fixPayable: number;
   sharePct: number | null;
@@ -120,6 +123,9 @@ function salaryOf(kind: PersonKind, agencyName: string | null, list: DealRow[], 
   const fixPayable = fix ? fix.payable : 0;
   return {
     fixMonthly: fix?.monthlyFix || 0,
+    fixAccrued: fix?.accrued || 0,
+    fixEarnedDays: fix?.earnedDays || 0,
+    fixWorkingDays: fix?.workingDays || 0,
     fixPenalty: fix?.penalty || 0,
     fixPayable,
     sharePct,
@@ -378,6 +384,7 @@ export async function overviewDashboard(ym: string) {
     fix: {
       employees: fixWith.length,
       monthlyFix: fixWith.reduce((s, f) => s + f.monthlyFix, 0),
+      accrued: fixWith.reduce((s, f) => s + f.summary.accrued, 0),
       penalty: fixWith.reduce((s, f) => s + f.summary.penalty, 0),
       payable: fixWith.reduce((s, f) => s + f.summary.payable, 0),
       absentDays: fixWith.reduce((s, f) => s + f.summary.absentDays, 0),

@@ -51,6 +51,9 @@ export interface StaleRow {
 
 export interface FixSummary {
   monthlyFix: number;
+  accrued: number;
+  earnedDays: number;
+  workingDays: number;
   penalty: number;
   payable: number;
   absentDays: number;

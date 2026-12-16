@@ -70,6 +70,7 @@ router.get('/fix', async (req: AuthRequest, res: Response) => {
       rows,
       total: {
         monthlyFix: rows.reduce((s, r) => s + r.monthlyFix, 0),
+        accrued: rows.reduce((s, r) => s + r.summary.accrued, 0),
         penalty: rows.reduce((s, r) => s + r.summary.penalty, 0),
         payable: rows.reduce((s, r) => s + r.summary.payable, 0),
       },

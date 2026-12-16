@@ -4,6 +4,7 @@ import {
   dailyFixAmount,
   fixDayPenalty,
   rulesForEmployee,
+  fixDayEarned,
   summarizeFix,
   workingDaysInMonth,
   type FixDayInput,
@@ -101,10 +102,26 @@ describe('Fiksa: kunlik jarima (15.12.2026 dan)', () => {
   });
   it('oy jami: to\'lanadigan fiksa = fiksa − jarimalar', () => {
     const days = [fixDayPenalty(base()), fixDayPenalty(base({ day: day('13:20', '20:00', 'LATE_0') })), fixDayPenalty(base({ day: day('12:59', '20:00') }))];
-    const s = summarizeFix(3_000_000, days);
+    const s = summarizeFix(3_000_000, days.map((d) => ({ ...d, earned: true })), { dailyFix: DAILY, workingDays: 27 });
     expect(s.penalty).toBe(DAILY + Math.round(DAILY * 0.25));
-    expect(s.payable).toBe(3_000_000 - s.penalty);
+    // 3 kun ishlangan → hisoblangan fiksa 3 × 111 111, to'liq oy emas
+    expect(s.accrued).toBe(DAILY * 3);
+    expect(s.payable).toBe(DAILY * 3 - s.penalty);
     expect(s.absentDays).toBe(1);
     expect(s.lateDays).toBe(1);
+  });
+  it("fiksa ishlangan kunlarga bo'linadi; oy oxirida — to'liq", () => {
+    const ok = fixDayPenalty(base({ day: day('12:59', '20:00') }));
+    const s14 = summarizeFix(3_000_000, Array.from({ length: 14 }, () => ({ ...ok, earned: true })), { dailyFix: DAILY, workingDays: 27 });
+    expect(s14.accrued).toBe(DAILY * 14);
+    const s27 = summarizeFix(3_000_000, Array.from({ length: 27 }, () => ({ ...ok, earned: true })), { dailyFix: DAILY, workingDays: 27 });
+    expect(s27.accrued).toBe(3_000_000);
+  });
+  it('ishlangan kun: dam olish, bugun kelmagan, ishga kirishdan oldin — yo\'q', () => {
+    expect(fixDayEarned({ ymd: '2026-12-05', kind: 'BEFORE', hireYmd: '2026-12-01', nowYmd: '2026-12-16', offDay: false })).toBe(true);
+    expect(fixDayEarned({ ymd: '2026-12-06', kind: 'BEFORE', hireYmd: '2026-12-01', nowYmd: '2026-12-16', offDay: true })).toBe(false);
+    expect(fixDayEarned({ ymd: '2026-12-16', kind: 'PENDING', hireYmd: '2026-12-01', nowYmd: '2026-12-16', offDay: false })).toBe(false);
+    expect(fixDayEarned({ ymd: '2026-11-30', kind: 'BEFORE', hireYmd: '2026-12-01', nowYmd: '2026-12-16', offDay: false })).toBe(false);
+    expect(fixDayEarned({ ymd: '2026-12-15', kind: 'ABSENT', hireYmd: '2026-12-01', nowYmd: '2026-12-16', offDay: false })).toBe(true);
   });
 });

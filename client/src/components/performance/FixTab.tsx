@@ -22,7 +22,7 @@ interface FixRow {
 interface FixData {
   ym: string;
   rows: FixRow[];
-  total: { monthlyFix: number; penalty: number; payable: number };
+  total: { monthlyFix: number; accrued: number; penalty: number; payable: number };
 }
 
 /** Fiksa kunlari ro'yxati: sana, holat, kelish/ketish, jarima, izoh. Oldingi/kelajak kunlar ko'rsatilmaydi. */
@@ -110,6 +110,7 @@ export const FixTab: React.FC<{ ym: string; t: T }> = ({ ym, t }) => {
                 <Th align="center">{t('perf.work_time')}</Th>
                 <Th align="right">{t('perf.fix')}</Th>
                 <Th align="right">{t('perf.daily_fix')}</Th>
+                <Th align="right">{t('perf.accrued')}</Th>
                 <Th align="center">{t('perf.absent_days')}</Th>
                 <Th align="center">{t('perf.late_days')}</Th>
                 <Th align="center">{t('perf.early_days')}</Th>
@@ -118,7 +119,7 @@ export const FixTab: React.FC<{ ym: string; t: T }> = ({ ym, t }) => {
               </Tr>
             </Thead>
             <Tbody>
-              {rows.length === 0 && <TableEmpty colSpan={10} title={t('perf.fix_empty')} />}
+              {rows.length === 0 && <TableEmpty colSpan={11} title={t('perf.fix_empty')} />}
               {rows.map((r) => {
                 const isOpen = open === r.employeeId;
                 return (
@@ -139,6 +140,10 @@ export const FixTab: React.FC<{ ym: string; t: T }> = ({ ym, t }) => {
                         {money(r.dailyFix)}
                         <p className="text-xs text-fg-muted">{t('perf.working_days', { n: r.workingDays })}</p>
                       </Td>
+                      <Td align="right" numeric>
+                        {money(r.summary.accrued)}
+                        <p className="text-xs text-fg-muted">{t('perf.earned_days', { d: r.summary.earnedDays, w: r.summary.workingDays })}</p>
+                      </Td>
                       <Td align="center" numeric className={cn(r.summary.absentDays > 0 && 'font-semibold text-danger')}>
                         {num(r.summary.absentDays)}
                       </Td>
@@ -157,7 +162,7 @@ export const FixTab: React.FC<{ ym: string; t: T }> = ({ ym, t }) => {
                     </Tr>
                     {isOpen && (
                       <tr>
-                        <td colSpan={10} className="border-b border-line bg-surface-2/60 p-3">
+                        <td colSpan={11} className="border-b border-line bg-surface-2/60 p-3">
                           <FixDaysTable days={r.days} t={t} />
                         </td>
                       </tr>
@@ -174,6 +179,9 @@ export const FixTab: React.FC<{ ym: string; t: T }> = ({ ym, t }) => {
                     {money(data.total.monthlyFix)}
                   </Td>
                   <Td />
+                  <Td align="right" numeric>
+                    {money(data.total.accrued)}
+                  </Td>
                   <Td align="center" numeric>
                     {num(rows.reduce((s, r) => s + r.summary.absentDays, 0))}
                   </Td>

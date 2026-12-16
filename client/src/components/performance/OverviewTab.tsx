@@ -43,7 +43,7 @@ export interface OverviewData {
   registrators: Brief[];
   stores: GroupRow[];
   providers: GroupRow[];
-  fix: { employees: number; monthlyFix: number; penalty: number; payable: number; absentDays: number; lateDays: number; earlyDays: number };
+  fix: { employees: number; monthlyFix: number; accrued: number; penalty: number; payable: number; absentDays: number; lateDays: number; earlyDays: number };
 }
 
 /** Top ro'yxati: 5 ta qator, qiymati o'ngda */
@@ -175,7 +175,7 @@ export const OverviewTab: React.FC<{ data: OverviewData; t: T; onOpen: (b: Brief
         <Card>
           <CardHeader title={t('perf.fix_summary')} description={t('perf.fix_employees', { n: data.fix.employees })} />
           <div className="grid grid-cols-2 gap-3">
-            <StatCard variant="plain" title={t('perf.fix')} value={money(data.fix.monthlyFix)} />
+            <StatCard variant="plain" title={t('perf.accrued')} value={money(data.fix.accrued)} hint={t('perf.accrued_month', { fix: money(data.fix.monthlyFix) })} />
             <StatCard variant="plain" title={t('perf.penalty')} value={money(data.fix.penalty)} tone={data.fix.penalty ? 'danger' : 'neutral'} />
             <StatCard variant="plain" title={t('perf.payable')} value={money(data.fix.payable)} tone="success" />
             <StatCard

@@ -7,6 +7,9 @@ import { DailyBars, FixRulesHelp, dayLabel, hours, money, num, pct, type DailyRo
 
 interface Salary {
   fixMonthly: number;
+  fixAccrued: number;
+  fixEarnedDays: number;
+  fixWorkingDays: number;
   fixPenalty: number;
   fixPayable: number;
   sharePct: number | null;
@@ -24,7 +27,7 @@ const SalaryBlock: React.FC<{ s: Salary; t: T }> = ({ s, t }) => {
       <CardHeader title={t('perf.salary')} description={t('perf.salary_hint')} icon={<Wallet className="h-5 w-5" />} />
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <StatCard title={t('perf.salary_total')} value={money(s.total)} tone="success" />
-        <StatCard title={t('perf.salary_fix')} value={money(s.fixPayable)} hint={s.fixMonthly ? t('perf.salary_fix_hint', { fix: money(s.fixMonthly), penalty: money(s.fixPenalty) }) : undefined} />
+        <StatCard title={t('perf.salary_fix')} value={money(s.fixPayable)} hint={s.fixMonthly ? t('perf.salary_fix_hint', { accrued: money(s.fixAccrued), d: s.fixEarnedDays, w: s.fixWorkingDays, penalty: money(s.fixPenalty) }) : undefined} />
         <StatCard
           title={t('perf.salary_share')}
           value={money(s.shareTotal)}
@@ -331,7 +334,7 @@ export const PersonDashboard: React.FC<Props> = ({ ym, t, userId, onBack }) => {
       >
         {fix && (
           <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
-            <StatCard title={t('perf.fix')} value={money(fix.monthlyFix)} />
+            <StatCard title={t('perf.accrued')} value={money(fix.accrued)} hint={t('perf.accrued_hint', { d: fix.earnedDays, w: fix.workingDays, fix: money(fix.monthlyFix) })} />
             <StatCard title={t('perf.penalty')} value={money(fix.penalty)} tone={fix.penalty ? 'danger' : 'neutral'} />
             <StatCard title={t('perf.payable')} value={money(fix.payable)} tone="success" />
             <StatCard
