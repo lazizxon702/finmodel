@@ -2661,6 +2661,8 @@ export function ddsEditableFields(scope: DdsEditScope): string[] {
 //   • Kasal / ruxsat (admin tasdiqlagan ariza), dam olish kuni, admin tuzatib "o'z vaqtida" qilgan kun → 0
 // Bir kunlik jarima kunlik fiksadan oshmaydi.
 export const FIX_RULES_START_YMD = '2026-12-15';
+// Registratorlar 16.12 gacha xodim kartochkasiz edi (belgi qo'ya olmagan) — ularga jarima 17.12 dan (egasi, 16.12.2026)
+export const FIX_RULES_START_YMD_REGISTRATOR = '2026-12-17';
 export const FIX_LATE_PENALTY_PCT = 25;
 export const FIX_DEFAULTS = { OPERATOR: 3_000_000, REGISTRATOR: 6_000_000 } as const;
 

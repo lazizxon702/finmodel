@@ -1,6 +1,7 @@
 import { prisma } from '../lib/prisma';
 import {
   FIX_RULES_START_YMD,
+  FIX_RULES_START_YMD_REGISTRATOR,
   dailyFixAmount,
   fixDayPenalty,
   monthRangeOf,
@@ -65,6 +66,9 @@ export async function computeFix(ym: string, opts: { employeeIds?: string[] | nu
       select: { employeeId: true, ymd: true, kind: true },
     }),
   ]);
+  const regUsers = new Set(
+    (await prisma.user.findMany({ where: { id: { in: employees.map((e) => e.userId!).filter(Boolean) }, role: 'REGISTRATURA' as any }, select: { id: true } })).map((u) => u.id)
+  );
   const dayMap = new Map(workDays.map((d) => [`${d.employeeId}|${d.ymd}`, d]));
   const leaveMap = new Map<string, string[]>();
   for (const l of leaves) {
@@ -92,7 +96,7 @@ export async function computeFix(ym: string, opts: { employeeIds?: string[] | nu
         day: d ? { status: d.status, checkInMin, checkOutMin, corrected: !!d.correctedAt } : null,
         leaves: leaveMap.get(`${e.id}|${ymd}`) || [],
         dailyFix,
-        startYmd: FIX_RULES_START_YMD,
+        startYmd: e.userId && regUsers.has(e.userId) ? FIX_RULES_START_YMD_REGISTRATOR : FIX_RULES_START_YMD,
       });
       return { ...r, ymd, checkIn: hmOf(checkInMin), checkOut: hmOf(checkOutMin) };
     });
