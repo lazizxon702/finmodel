@@ -75,6 +75,12 @@ const CELL_MARK: Record<string, string> = {
   ON_TIME: '✓', LATE_50: '½', LATE_0: '0', EARLY_LEAVE: '↩', UNEXCUSED: '✕', ABSENT: '?', EXCUSED: 'R', DAY_OFF: '·', PENDING: '…', NONE: '',
 };
 const FIX_STATUSES = ['ON_TIME', 'LATE_50', 'LATE_0', 'EARLY_LEAVE', 'EXCUSED', 'UNEXCUSED', 'DAY_OFF'];
+/** Ariza sanasi: server 7 kungacha orqaga ruxsat beradi (kasal bo'lgan / kech kelgan kun keyin yoziladi) */
+const leaveMinYmd = () => {
+  const d = new Date(`${todayYmd()}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - 7);
+  return d.toISOString().slice(0, 10);
+};
 const LEAVE_TONE: Record<string, 'warning' | 'success' | 'danger'> = { PENDING: 'warning', APPROVED: 'success', REJECTED: 'danger' };
 
 /** Rasm token bilan yuklanadi (img src sarlavha yubora olmaydi) */
@@ -471,10 +477,12 @@ export const AttendancePage: React.FC = () => {
             <Select value={leaveForm.kind} onChange={(e) => setLeaveForm({ ...leaveForm, kind: e.target.value })}>
               <option value="EARLY_LEAVE">{t('att.kind.EARLY_LEAVE')}</option>
               <option value="PERMIT">{t('att.kind.PERMIT')}</option>
+              <option value="SICK">{t('att.kind.SICK')}</option>
+              <option value="LATE">{t('att.kind.LATE')}</option>
             </Select>
           </Field>
           <Field label={t('att.leave_date')}>
-            <Input type="date" min={todayYmd()} value={leaveForm.ymd} onChange={(e) => setLeaveForm({ ...leaveForm, ymd: e.target.value })} />
+            <Input type="date" min={leaveMinYmd()} value={leaveForm.ymd} onChange={(e) => setLeaveForm({ ...leaveForm, ymd: e.target.value })} />
           </Field>
           <Field label={t('att.leave_reason')} required>
             <Textarea value={leaveForm.reason} onChange={(e) => setLeaveForm({ ...leaveForm, reason: e.target.value })} rows={3} maxLength={500} />

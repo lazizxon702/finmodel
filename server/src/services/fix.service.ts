@@ -1,0 +1,115 @@
+import { prisma } from '../lib/prisma';
+import {
+  FIX_RULES_START_YMD,
+  dailyFixAmount,
+  fixDayPenalty,
+  monthRangeOf,
+  rulesForEmployee,
+  summarizeFix,
+  tashkentClock,
+  workingDaysInMonth,
+  type FixDayResult,
+} from './calculation.service';
+import { getWorkRules } from './settings.service';
+
+/**
+ * Fiksa va davomat jarimalari (egasi, 16.12.2026; 15.12.2026 dan): har xodim uchun oy kunlari bo'yicha jarima
+ * va to'lanadigan fiksa. Qoidalar — calculation.service `fixDayPenalty`. Fiksa — Employee.baseSalary (0 — hisobga olinmaydi).
+ * Bazaga hech narsa yozilmaydi: har safar davomat belgilari va tasdiqlangan arizalardan qayta hisoblanadi.
+ */
+export interface FixEmployeeRow {
+  employeeId: string;
+  userId: string | null;
+  fullName: string;
+  position: string;
+  department: string;
+  monthlyFix: number;
+  workingDays: number;
+  dailyFix: number;
+  workStart: string | null;
+  workEnd: string | null;
+  weeklyDayOff: number | null;
+  days: (FixDayResult & { ymd: string; checkIn: string | null; checkOut: string | null })[];
+  summary: ReturnType<typeof summarizeFix>;
+}
+
+const hmOf = (min: number | null) => (min === null ? null : `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`);
+const weekdayOf = (ymd: string) => {
+  const wd = new Date(`${ymd}T12:00:00Z`).getUTCDay();
+  return wd === 0 ? 7 : wd;
+};
+
+export async function computeFix(ym: string, opts: { employeeIds?: string[] | null; onlyWithFix?: boolean; now?: Date } = {}): Promise<FixEmployeeRow[]> {
+  const rules = await getWorkRules();
+  const employees = await prisma.employee.findMany({
+    where: {
+      isActive: true,
+      ...(opts.employeeIds ? { id: { in: opts.employeeIds } } : {}),
+      ...(opts.onlyWithFix !== false ? { baseSalary: { gt: 0 } } : {}),
+    },
+    select: { id: true, userId: true, fullName: true, position: true, department: true, baseSalary: true, weeklyDayOff: true, workStart: true, workEnd: true, hireDate: true },
+    orderBy: { fullName: 'asc' },
+  });
+  if (!employees.length) return [];
+  const { end } = monthRangeOf(ym);
+  const lastYmd = tashkentClock(end).ymd;
+  const days = Array.from({ length: Number(lastYmd.slice(8)) }, (_, i) => `${ym}-${String(i + 1).padStart(2, '0')}`);
+  const ids = employees.map((e) => e.id);
+  const [workDays, leaves] = await Promise.all([
+    prisma.workDay.findMany({
+      where: { employeeId: { in: ids }, ymd: { gte: days[0], lte: lastYmd } },
+      select: { employeeId: true, ymd: true, status: true, checkInAt: true, checkOutAt: true, correctedAt: true },
+    }),
+    prisma.leaveRequest.findMany({
+      where: { employeeId: { in: ids }, ymd: { gte: days[0], lte: lastYmd }, status: 'APPROVED' },
+      select: { employeeId: true, ymd: true, kind: true },
+    }),
+  ]);
+  const dayMap = new Map(workDays.map((d) => [`${d.employeeId}|${d.ymd}`, d]));
+  const leaveMap = new Map<string, string[]>();
+  for (const l of leaves) {
+    const k = `${l.employeeId}|${l.ymd}`;
+    leaveMap.set(k, [...(leaveMap.get(k) || []), l.kind]);
+  }
+  const now = tashkentClock(opts.now || new Date());
+
+  return employees.map((e) => {
+    const monthlyFix = Number(e.baseSalary) || 0;
+    const er = rulesForEmployee(rules, e);
+    const dailyFix = dailyFixAmount(monthlyFix, ym, e.weeklyDayOff);
+    const hireYmd = tashkentClock(e.hireDate).ymd;
+    const out = days.map((ymd) => {
+      const d = dayMap.get(`${e.id}|${ymd}`);
+      const checkInMin = d?.checkInAt ? tashkentClock(d.checkInAt).minutes : null;
+      const checkOutMin = d?.checkOutAt ? tashkentClock(d.checkOutAt).minutes : null;
+      const r = fixDayPenalty({
+        ymd,
+        weekday: weekdayOf(ymd),
+        weeklyDayOff: e.weeklyDayOff,
+        hireYmd,
+        now: { ymd: now.ymd, minutes: now.minutes },
+        rules: er,
+        day: d ? { status: d.status, checkInMin, checkOutMin, corrected: !!d.correctedAt } : null,
+        leaves: leaveMap.get(`${e.id}|${ymd}`) || [],
+        dailyFix,
+        startYmd: FIX_RULES_START_YMD,
+      });
+      return { ...r, ymd, checkIn: hmOf(checkInMin), checkOut: hmOf(checkOutMin) };
+    });
+    return {
+      employeeId: e.id,
+      userId: e.userId,
+      fullName: e.fullName,
+      position: e.position,
+      department: e.department,
+      monthlyFix,
+      workingDays: workingDaysInMonth(ym, e.weeklyDayOff),
+      dailyFix,
+      workStart: er.attOnTimeUntil,
+      workEnd: er.attLeaveFrom,
+      weeklyDayOff: e.weeklyDayOff,
+      days: out,
+      summary: summarizeFix(monthlyFix, out),
+    };
+  });
+}

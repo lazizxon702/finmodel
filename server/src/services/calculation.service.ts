@@ -2651,3 +2651,119 @@ export function ddsEditableFields(scope: DdsEditScope): string[] {
   if (scope === 'NOTE') return all.filter((f) => f !== 'amount');
   return [];
 }
+
+// ─────────────── Fiksa va davomat jarimalari (egasi, 16.12.2026; 15.12.2026 dan amalda) ───────────────
+// Operator fiksa 3 000 000, registrator 6 000 000 (xodim kartochkasidagi "oklad" — Employee.baseSalary).
+// Kunlik fiksa = oylik fiksa ÷ oyning ish kunlari (oy kunlari − haftalik dam olish kunlari).
+//   • Kelmadi ("Keldim" yo'q, ruxsatsiz)            → kunlik fiksaning 100%
+//   • 15 daqiqadan ortiq kechikdi (ruxsatsiz)          → kunlik fiksaning 25%
+//   • Erta ketdi (ruxsatsiz)                           → yetishmagan vaqt ulushi (yetishmagan daqiqa ÷ ish kuni daqiqasi)
+//   • Kasal / ruxsat (admin tasdiqlagan ariza), dam olish kuni, admin tuzatib "o'z vaqtida" qilgan kun → 0
+// Bir kunlik jarima kunlik fiksadan oshmaydi.
+export const FIX_RULES_START_YMD = '2026-12-15';
+export const FIX_LATE_PENALTY_PCT = 25;
+export const FIX_DEFAULTS = { OPERATOR: 3_000_000, REGISTRATOR: 6_000_000 } as const;
+
+export type FixDayKind = 'OFF' | 'BEFORE' | 'FUTURE' | 'PENDING' | 'EXCUSED' | 'OK' | 'LATE' | 'EARLY' | 'LATE_EARLY' | 'ABSENT' | 'NO_CHECKOUT';
+
+/** Oyning ish kunlari: oy kunlari − haftalik dam olish kuni tushgan kunlar (dam olish kuni yo'q — hamma kunlar) */
+export function workingDaysInMonth(ym: string, weeklyDayOff: number | null | undefined): number {
+  const [y, m] = ym.split('-').map(Number);
+  const days = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  if (!weeklyDayOff) return days;
+  let n = 0;
+  for (let d = 1; d <= days; d++) {
+    const wd = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+    if ((wd === 0 ? 7 : wd) !== weeklyDayOff) n++;
+  }
+  return n;
+}
+
+/** Kunlik fiksa (so'm, butun) */
+export function dailyFixAmount(monthlyFix: number, ym: string, weeklyDayOff: number | null | undefined): number {
+  const wd = workingDaysInMonth(ym, weeklyDayOff);
+  return wd > 0 && monthlyFix > 0 ? Math.round(monthlyFix / wd) : 0;
+}
+
+export interface FixDayInput {
+  ymd: string;
+  weekday: number; // 1…7
+  weeklyDayOff: number | null;
+  hireYmd: string | null;
+  now: { ymd: string; minutes: number };
+  rules: WorkRules; // xodimning shaxsiy qoidalari (rulesForEmployee)
+  day: { status: string; checkInMin: number | null; checkOutMin: number | null; corrected: boolean } | null;
+  leaves: string[]; // shu kunning TASDIQLANGAN arizalari turlari: PERMIT | SICK | LATE | EARLY_LEAVE
+  dailyFix: number;
+  startYmd?: string;
+}
+
+export interface FixDayResult {
+  kind: FixDayKind;
+  penalty: number; // so'm
+  lateMinutes: number;
+  missingMinutes: number;
+  note: string | null;
+}
+
+/** Bitta kun jarimasi (sof qoida) */
+export function fixDayPenalty(x: FixDayInput): FixDayResult {
+  const none = (kind: FixDayKind, note: string | null = null): FixDayResult => ({ kind, penalty: 0, lateMinutes: 0, missingMinutes: 0, note });
+  const start = x.startYmd || FIX_RULES_START_YMD;
+  if (x.ymd < start || (x.hireYmd && x.ymd < x.hireYmd)) return none('BEFORE');
+  if (x.ymd > x.now.ymd) return none('FUTURE');
+  const st = x.day?.status || null;
+  if (st === 'DAY_OFF' || (!x.day && x.weeklyDayOff && x.weeklyDayOff === x.weekday)) return none('OFF');
+  if (st === 'EXCUSED' || x.leaves.includes('PERMIT') || x.leaves.includes('SICK')) return none('EXCUSED', x.leaves.includes('SICK') ? 'Kasal (ariza)' : 'Ruxsat (ariza)');
+
+  const startMin = hmToMinutes(x.rules.attOnTimeUntil);
+  const lateLimit = hmToMinutes(x.rules.attLate50Until); // boshlanish + 15 daqiqa
+  const endMin = hmToMinutes(x.rules.attLeaveFrom);
+  const dayLen = Math.max(60, endMin - startMin);
+  const cap = (v: number) => Math.min(x.dailyFix, Math.max(0, Math.round(v)));
+
+  // Kelmadi
+  if (!x.day || st === 'UNEXCUSED' || x.day.checkInMin === null) {
+    if (x.day && st !== 'UNEXCUSED' && x.day.checkInMin === null) return none('PENDING');
+    if (!x.day && x.ymd === x.now.ymd && x.now.minutes < hmToMinutes(x.rules.attAbsentAfter)) return none('PENDING');
+    return { kind: 'ABSENT', penalty: cap(x.dailyFix), lateMinutes: 0, missingMinutes: dayLen, note: 'Kelmadi' };
+  }
+
+  // Admin qo'lda tuzatgan holat ustun (kechikish bo'yicha)
+  let late = false;
+  let lateMinutes = Math.max(0, x.day.checkInMin - startMin);
+  if (x.day.corrected && (st === 'ON_TIME' || st === 'LATE_50')) late = false;
+  else if (x.day.corrected && st === 'LATE_0') late = true;
+  else late = x.day.checkInMin > lateLimit;
+  if (late && x.leaves.includes('LATE')) late = false;
+  if (!late) lateMinutes = x.day.corrected && (st === 'ON_TIME' || st === 'LATE_50') ? 0 : lateMinutes;
+
+  // Erta ketish
+  let missing = 0;
+  if (x.day.checkOutMin !== null && x.day.checkOutMin < endMin && !x.leaves.includes('EARLY_LEAVE')) {
+    if (!(x.day.corrected && st !== 'EARLY_LEAVE')) missing = endMin - x.day.checkOutMin;
+  }
+  const latePart = late ? (x.dailyFix * FIX_LATE_PENALTY_PCT) / 100 : 0;
+  const earlyPart = missing > 0 ? (x.dailyFix * Math.min(missing, dayLen)) / dayLen : 0;
+  const penalty = cap(latePart + earlyPart);
+  const kind: FixDayKind = late && missing ? 'LATE_EARLY' : late ? 'LATE' : missing ? 'EARLY' : x.day.checkOutMin === null && x.ymd < x.now.ymd ? 'NO_CHECKOUT' : 'OK';
+  const notes = [late ? `Kechikdi ${lateMinutes} daq` : null, missing ? `Erta ketdi ${missing} daq` : null, kind === 'NO_CHECKOUT' ? '"Ketdim" bosilmagan' : null].filter(Boolean);
+  return { kind, penalty, lateMinutes: late ? lateMinutes : 0, missingMinutes: missing, note: notes.join(', ') || null };
+}
+
+/** Oy bo'yicha jami (sof): jarimalar yig'indisi, to'lanadigan fiksa */
+export function summarizeFix(monthlyFix: number, days: FixDayResult[]) {
+  const sum = (k: FixDayKind[]) => days.filter((d) => k.includes(d.kind)).length;
+  const penalty = days.reduce((s, d) => s + d.penalty, 0);
+  return {
+    monthlyFix,
+    penalty,
+    payable: Math.max(0, monthlyFix - penalty),
+    absentDays: sum(['ABSENT']),
+    lateDays: sum(['LATE', 'LATE_EARLY']),
+    earlyDays: sum(['EARLY', 'LATE_EARLY']),
+    excusedDays: sum(['EXCUSED']),
+    okDays: sum(['OK', 'NO_CHECKOUT']),
+    noCheckoutDays: sum(['NO_CHECKOUT']),
+  };
+}

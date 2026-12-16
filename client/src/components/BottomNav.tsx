@@ -11,6 +11,7 @@ import {
   BadgeDollarSign,
   CreditCard,
   Wallet,
+  Gauge,
   PieChart,
   CalendarCheck,
   Users,
@@ -50,6 +51,7 @@ const TAB: Record<string, TabDef> = {
   agents: { to: '/agents', key: 'agents', icon: Users },
   team: { to: '/team', key: 'team', icon: UsersRound },
   trust: { to: '/trust', key: 'trust', icon: Handshake },
+  performance: { to: '/performance', key: 'performance', icon: Gauge },
 };
 
 // Rol bo'yicha pastki paneldagi asosiy tablar (faqat shu rolga ruxsat etilgan marshrutlar)
@@ -66,7 +68,7 @@ function tabsForRole(role?: string): TabDef[] {
       return [TAB.hr, TAB.daily];
     case 'OPERATOR':
     case 'REGISTRATURA':
-      return [TAB.deals];
+      return [TAB.deals, TAB.performance];
     case 'AGENT':
       return [TAB.deals, TAB.agents, TAB.team];
     case 'CFO':

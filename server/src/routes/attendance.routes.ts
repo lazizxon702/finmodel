@@ -355,10 +355,15 @@ router.post('/leave', async (req: AuthRequest, res: Response) => {
     const emp = await myEmployee(req.user!.id);
     if (!emp || !emp.isActive) throw bad('Loginingiz xodimga biriktirilmagan', 403, 'NO_EMPLOYEE');
     const b = req.body || {};
-    const kind = b.kind === 'EARLY_LEAVE' ? 'EARLY_LEAVE' : b.kind === 'PERMIT' ? 'PERMIT' : null;
+    // Turlari (16.12.2026): PERMIT — kun bo'yi ruxsat, SICK — kasal, LATE — kech kelishga ruxsat, EARLY_LEAVE — erta ketish.
+    // Tasdiqlangan ariza fiksadan jarimani olib tashlaydi (calculation.service fixDayPenalty).
+    const kind = ['EARLY_LEAVE', 'PERMIT', 'SICK', 'LATE'].includes(b.kind) ? (b.kind as string) : null;
     if (!kind) throw bad("Ariza turi noto'g'ri");
     if (!isYmd(b.ymd)) throw bad("Sana noto'g'ri");
-    if (b.ymd < tashkentClock().ymd) throw bad("O'tgan kunga ariza berib bo'lmaydi");
+    // Kasal bo'lgan/kechikkan kun uchun keyin ham yozish mumkin — 7 kungacha orqaga
+    const today = tashkentClock().ymd;
+    const minYmd = new Date(new Date(`${today}T00:00:00Z`).getTime() - 7 * 86_400_000).toISOString().slice(0, 10);
+    if (b.ymd < minYmd) throw bad('Ariza faqat oxirgi 7 kun ichidagi kunga beriladi');
     const reason = String(b.reason || '').trim().slice(0, 500);
     if (reason.length < 5) throw bad('Sababini yozing (kamida 5 belgi)');
     const dup = await prisma.leaveRequest.count({ where: { employeeId: emp.id, ymd: b.ymd, kind, status: { in: ['PENDING', 'APPROVED'] } } });
@@ -366,7 +371,7 @@ router.post('/leave', async (req: AuthRequest, res: Response) => {
     const leave = await prisma.leaveRequest.create({ data: { employeeId: emp.id, ymd: b.ymd, kind, reason } });
     for (const id of await opsUserIds()) {
       await notifyUser(id, {
-        title: kind === 'PERMIT' ? 'Ruxsat arizasi' : 'Erta ketish arizasi',
+        title: ({ PERMIT: 'Ruxsat arizasi', SICK: 'Kasallik arizasi', LATE: 'Kech kelish arizasi', EARLY_LEAVE: 'Erta ketish arizasi' } as Record<string, string>)[kind],
         lines: [emp.fullName, `Kun: ${b.ymd}`, `Sabab: ${reason}`],
         type: 'attendance',
       });
@@ -419,7 +424,7 @@ router.post('/leave/:id/decide', async (req: AuthRequest, res: Response) => {
       if (!approve) return;
       // Tasdiqlangan kun jarimaga tushmaydi
       const day = await tx.workDay.findUnique({ where: { employeeId_ymd: { employeeId: leave.employeeId, ymd: leave.ymd } } });
-      if (leave.kind === 'PERMIT') {
+      if (leave.kind === 'PERMIT' || leave.kind === 'SICK') {
         if (!day) await tx.workDay.create({ data: { employeeId: leave.employeeId, ymd: leave.ymd, status: 'EXCUSED', share: null } });
         else if (!day.checkInAt) await tx.workDay.update({ where: { id: day.id }, data: { status: 'EXCUSED', share: null } });
       } else if (day?.status === 'EARLY_LEAVE' && day.checkInAt) {

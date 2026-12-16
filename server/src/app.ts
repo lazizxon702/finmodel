@@ -48,6 +48,7 @@ import shareSchemesRoutes from './routes/shareSchemes.routes';
 import staffRoutes from './routes/staff.routes';
 import attendanceRoutes from './routes/attendance.routes';
 import metaRoutes from './routes/meta.routes';
+import performanceRoutes from './routes/performance.routes';
 
 const app = express();
 
@@ -101,6 +102,7 @@ app.use('/api/share-schemes', shareSchemesRoutes);
 app.use('/api/staff', staffRoutes);
 app.use('/api/attendance', attendanceRoutes);
 app.use('/api/meta', metaRoutes);
+app.use('/api/performance', performanceRoutes);
 
 // Health check
 app.get('/api/health', (req, res) => {
