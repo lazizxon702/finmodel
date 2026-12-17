@@ -42,7 +42,10 @@ const weekdayOf = (ymd: string) => {
   return wd === 0 ? 7 : wd;
 };
 
-export async function computeFix(ym: string, opts: { employeeIds?: string[] | null; onlyWithFix?: boolean; now?: Date } = {}): Promise<FixEmployeeRow[]> {
+export async function computeFix(
+  ym: string,
+  opts: { employeeIds?: string[] | null; onlyWithFix?: boolean; now?: Date; from?: string | null; to?: string | null } = {}
+): Promise<FixEmployeeRow[]> {
   const rules = await getWorkRules();
   const employees = await prisma.employee.findMany({
     where: {
@@ -104,6 +107,8 @@ export async function computeFix(ym: string, opts: { employeeIds?: string[] | nu
       const earned = fixDayEarned({ ymd, kind: r.kind, hireYmd: hireYmd <= FIX_ACCRUAL_LEGACY_HIRE_YMD ? null : hireYmd, nowYmd: now.ymd, offDay });
       return { ...r, earned, ymd, checkIn: hmOf(checkInMin), checkOut: hmOf(checkOutMin) };
     });
+    // Tanlangan sanalar (egasi, 17.12.2026): faqat shu kunlar — hisoblangan fiksa ham, jarima ham
+    const inRange = opts.from || opts.to ? out.filter((x) => (!opts.from || x.ymd >= opts.from) && (!opts.to || x.ymd <= opts.to)) : out;
     return {
       employeeId: e.id,
       userId: e.userId,
@@ -116,8 +121,8 @@ export async function computeFix(ym: string, opts: { employeeIds?: string[] | nu
       workStart: er.attOnTimeUntil,
       workEnd: er.attLeaveFrom,
       weeklyDayOff: e.weeklyDayOff,
-      days: out,
-      summary: summarizeFix(monthlyFix, out, { dailyFix, workingDays: workingDaysInMonth(ym, e.weeklyDayOff) }),
+      days: inRange,
+      summary: summarizeFix(monthlyFix, inRange, { dailyFix, workingDays: workingDaysInMonth(ym, e.weeklyDayOff) }),
     };
   });
 }

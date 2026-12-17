@@ -72,7 +72,7 @@ export const FixDaysTable: React.FC<{ days: FixDay[]; t: T; bare?: boolean }> = 
 };
 
 /** "Fiksa va jarimalar" yorlig'i (ADMIN, COO, CFO) */
-export const FixTab: React.FC<{ ym: string; t: T }> = ({ ym, t }) => {
+export const FixTab: React.FC<{ ym: string; from?: string; to?: string; t: T }> = ({ ym, from, to, t }) => {
   const [data, setData] = useState<FixData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -83,14 +83,14 @@ export const FixTab: React.FC<{ ym: string; t: T }> = ({ ym, t }) => {
     setLoading(true);
     setError('');
     axios
-      .get('/api/performance/fix', { params: { ym } })
+      .get('/api/performance/fix', { params: { ym, from, to } })
       .then((res) => alive && setData(res.data))
       .catch((e) => alive && (setData(null), setError(e?.response?.data?.error || t('perf.load_error'))))
       .finally(() => alive && setLoading(false));
     return () => {
       alive = false;
     };
-  }, [ym, t]);
+  }, [ym, from, to, t]);
 
   if (loading) return <LoadingBlock />;
   if (error) return <p className="rounded-control bg-danger-soft px-4 py-2.5 text-sm font-medium text-danger">{error}</p>;

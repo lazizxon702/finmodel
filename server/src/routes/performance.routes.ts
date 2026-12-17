@@ -2,7 +2,7 @@ import { Router, Response } from 'express';
 import { AuthRequest, authenticateToken } from '../middleware/auth.middleware';
 import { tashkentClock } from '../services/calculation.service';
 import { computeFix } from '../services/fix.service';
-import { overviewDashboard, personalDashboard } from '../services/performance.service';
+import { overviewDashboard, personalDashboard, wholeMonth, type PerfPeriod } from '../services/performance.service';
 import { loadOrg, visibleUserIds } from '../services/staff.service';
 
 /**
@@ -19,6 +19,16 @@ const LEAD_ROLES = ['ADMIN', 'COO', 'CFO', 'MANAGER', 'VIEWER'];
 const FIX_ROLES = ['ADMIN', 'COO', 'CFO'];
 const isYm = (s: unknown): s is string => typeof s === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(s);
 const ymOf = (q: unknown) => (isYm(q) ? q : tashkentClock().ymd.slice(0, 7));
+const isYmd = (s: unknown): s is string => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
+/** ?from=&to= (bir oy ichida; boshqa oyga o'tsa — boshlanish oyining oxirigacha) yoki ?ym= — butun oy */
+const periodOf = (q: any): PerfPeriod => {
+  if (isYmd(q.from)) {
+    const m = wholeMonth(q.from.slice(0, 7));
+    const to = isYmd(q.to) && q.to >= q.from ? (q.to > m.to ? m.to : q.to) : m.to;
+    return { ym: m.ym, from: q.from, to };
+  }
+  return wholeMonth(ymOf(q.ym));
+};
 const fail = (res: Response, e: any, msg: string) => {
   console.error(msg, e);
   return res.status(500).json({ error: msg });
@@ -27,7 +37,7 @@ const fail = (res: Response, e: any, msg: string) => {
 router.get('/overview', async (req: AuthRequest, res: Response) => {
   try {
     if (!LEAD_ROLES.includes(req.user!.role)) return res.status(403).json({ error: "Ruxsat yo'q" });
-    return res.json(await overviewDashboard(ymOf(req.query.ym)));
+    return res.json(await overviewDashboard(periodOf(req.query)));
   } catch (e) {
     return fail(res, e, "Dashbordni olishda xatolik");
   }
@@ -35,7 +45,7 @@ router.get('/overview', async (req: AuthRequest, res: Response) => {
 
 router.get('/me', async (req: AuthRequest, res: Response) => {
   try {
-    const data = await personalDashboard(ymOf(req.query.ym), req.user!.id);
+    const data = await personalDashboard(periodOf(req.query), req.user!.id);
     if (!data) return res.status(404).json({ error: "Siz uchun dashbord yo'q (operator yoki registrator emassiz)" });
     // Registratorga foyda va agent summalari ko'rinmaydi (16.11 qoidasi)
     if (req.user!.role === 'REGISTRATURA') Object.assign(data.person, { profit: null, agentAmount: null });
@@ -52,7 +62,7 @@ router.get('/person/:userId', async (req: AuthRequest, res: Response) => {
       const visible = visibleUserIds(await loadOrg(), me);
       if (visible && !visible.includes(req.params.userId)) return res.status(403).json({ error: "Ruxsat yo'q" });
     }
-    const data = await personalDashboard(ymOf(req.query.ym), req.params.userId);
+    const data = await personalDashboard(periodOf(req.query), req.params.userId);
     if (!data) return res.status(404).json({ error: 'Xodim topilmadi' });
     return res.json(data);
   } catch (e) {
@@ -63,10 +73,13 @@ router.get('/person/:userId', async (req: AuthRequest, res: Response) => {
 router.get('/fix', async (req: AuthRequest, res: Response) => {
   try {
     if (!FIX_ROLES.includes(req.user!.role)) return res.status(403).json({ error: "Ruxsat yo'q" });
-    const ym = ymOf(req.query.ym);
-    const rows = await computeFix(ym);
+    const P = periodOf(req.query);
+    const ym = P.ym;
+    const rows = await computeFix(ym, { from: P.from, to: P.to });
     return res.json({
       ym,
+      from: P.from,
+      to: P.to,
       rows,
       total: {
         monthlyFix: rows.reduce((s, r) => s + r.monthlyFix, 0),

@@ -129,6 +129,8 @@ interface PersonData {
 
 interface Props {
   ym: string;
+  from?: string;
+  to?: string;
   t: T;
   /** Berilmasa — o'z dashbordi (/me) */
   userId?: string;
@@ -143,7 +145,7 @@ const Section: React.FC<{ title: React.ReactNode; icon?: React.ReactNode; childr
 );
 
 /** Xodim (operator / registrator) dashbordi: natijalar, yo'qotishlar, yutuqlar, fiksa */
-export const PersonDashboard: React.FC<Props> = ({ ym, t, userId, onBack }) => {
+export const PersonDashboard: React.FC<Props> = ({ ym, from, to, t, userId, onBack }) => {
   const [data, setData] = useState<PersonData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -154,7 +156,7 @@ export const PersonDashboard: React.FC<Props> = ({ ym, t, userId, onBack }) => {
     setError('');
     const url = userId ? `/api/performance/person/${userId}` : '/api/performance/me';
     axios
-      .get(url, { params: { ym } })
+      .get(url, { params: { ym, from, to } })
       .then((res) => alive && setData(res.data))
       .catch((e) => {
         if (!alive) return;
@@ -165,7 +167,7 @@ export const PersonDashboard: React.FC<Props> = ({ ym, t, userId, onBack }) => {
     return () => {
       alive = false;
     };
-  }, [ym, userId, t]);
+  }, [ym, from, to, userId, t]);
 
   const back = onBack && (
     <Button variant="secondary" size="sm" leftIcon={<ArrowLeft className="h-4 w-4" />} onClick={onBack}>

@@ -99,7 +99,7 @@ export interface Salary {
   deals: { dealNumber: number; ymd: string; withdrawn: number; share: number; approved: boolean }[];
 }
 
-function salaryOf(kind: PersonKind, agencyName: string | null, list: DealRow[], fix: FixEmployeeRow['summary'] | null, ym: string): Salary | null {
+function salaryOf(kind: PersonKind, agencyName: string | null, list: DealRow[], fix: FixEmployeeRow['summary'] | null, ym: string, monthList: DealRow[] = list): Salary | null {
   const rule = kind === 'OPERATOR' ? operatorShareRuleFor(agencyName) : null;
   if (!fix && !rule) return null;
   const live = list.filter((d) => d.approvalStatus !== 'REJECTED');
@@ -107,7 +107,8 @@ function salaryOf(kind: PersonKind, agencyName: string | null, list: DealRow[], 
   const shares = new Map<string, number>();
   let sharePct: number | null = null;
   if (rule && isTieredMonth(rule, ym)) {
-    const monthLimit = approved.reduce((s, d) => s + d.withdrawnLimit, 0);
+    // Pog'ona foizi butun oy limitidan (qoida), ulush — tanlangan kunlar cheklaridan
+    const monthLimit = monthList.filter((d) => d.approvalStatus === 'APPROVED').reduce((s, d) => s + d.withdrawnLimit, 0);
     sharePct = operatorTierPct(rule, monthLimit);
     for (const d of live) shares.set(d.id, (d.withdrawnLimit * sharePct) / 100);
   } else if (rule) {
@@ -213,17 +214,33 @@ function onTimeStreak(fix: FixEmployeeRow | undefined): number {
 }
 
 /** Hamma operator va registratorlarning oy natijalari (dashbordlar shundan quriladi) */
-export async function buildPeople(ym: string): Promise<{ people: PersonStats[]; deals: DealRow[]; fixedIds: Set<string>; fixRows: FixEmployeeRow[] }> {
+/** Davr: oy (ym) va ixtiyoriy sanalar shu oy ichida (YYYY-MM-DD) */
+export interface PerfPeriod {
+  ym: string;
+  from: string;
+  to: string;
+}
+export function wholeMonth(ym: string): PerfPeriod {
+  const { end } = monthRangeOf(ym);
+  return { ym, from: `${ym}-01`, to: tashkentYmd(end) };
+}
+const asPeriod = (p: string | PerfPeriod): PerfPeriod => (typeof p === 'string' ? wholeMonth(p) : p);
+
+export async function buildPeople(period: string | PerfPeriod): Promise<{ people: PersonStats[]; deals: DealRow[]; fixedIds: Set<string>; fixRows: FixEmployeeRow[] }> {
+  const P = asPeriod(period);
+  const ym = P.ym;
   const { start, end } = monthRangeOf(ym);
-  const [deals, users, employees, fixRows] = await Promise.all([
+  const inP = (d: DealRow) => { const k = tashkentYmd(d.date); return k >= P.from && k <= P.to; };
+  const [monthDeals, users, employees, fixRows] = await Promise.all([
     loadDeals(start, end),
     prisma.user.findMany({
       where: { role: { in: ['OPERATOR', 'REGISTRATURA'] as any } },
       select: { id: true, fullName: true, role: true, isActive: true, agentId: true, agentRecord: { select: { agency: { select: { name: true } } } } },
     }),
     prisma.employee.findMany({ where: { userId: { not: null } }, select: { id: true, userId: true, fullName: true, department: true, isActive: true } }),
-    computeFix(ym, { onlyWithFix: false }),
+    computeFix(ym, { onlyWithFix: false, from: P.from, to: P.to }),
   ]);
+  const deals = monthDeals.filter(inP);
   const ids = deals.map((d) => d.id);
   const logs = ids.length
     ? await prisma.auditLog.findMany({ where: { entity: 'Deal', entityId: { in: ids }, action: 'UPDATE' }, select: { entityId: true, newValues: true } })
@@ -234,8 +251,7 @@ export async function buildPeople(ym: string): Promise<{ people: PersonStats[]; 
   let metaRows = new Map<string, any>();
   try {
     const today = tashkentClock().ymd;
-    const to = `${ym}-${String(Number(tashkentClock(end).ymd.slice(8))).padStart(2, '0')}`;
-    const rep: any = await buildAdReport({ from: `${ym}-01`, to: to > today ? today : to } as any, { all: true, pii: false, manage: false } as any, { skipSync: true });
+    const rep: any = await buildAdReport({ from: P.from, to: P.to > today ? today : P.to } as any, { all: true, pii: false, manage: false } as any, { skipSync: true });
     metaRows = new Map((rep.rows || []).filter((r: any) => r.agentId).map((r: any) => [r.agentId, r]));
   } catch {
     /* Meta ma'lumoti bo'lmasa dashbord baribir ishlaydi */
@@ -247,12 +263,13 @@ export async function buildPeople(ym: string): Promise<{ people: PersonStats[]; 
   for (const u of users) {
     const kind: PersonKind = u.role === 'REGISTRATURA' ? 'REGISTRATOR' : 'OPERATOR';
     const emp = empByUser.get(u.id);
-    const list =
+    const mine = (all: DealRow[]) =>
       kind === 'REGISTRATOR'
-        ? deals.filter((d) => d.registratorId === u.id || (!d.registratorId && d.createdById === u.id))
+        ? all.filter((d) => d.registratorId === u.id || (!d.registratorId && d.createdById === u.id))
         : u.agentId
-          ? deals.filter((d) => d.agentId === u.agentId)
+          ? all.filter((d) => d.agentId === u.agentId)
           : [];
+    const list = mine(deals);
     if (!u.isActive && !list.length) continue;
     if (kind === 'OPERATOR' && !emp && !list.length) continue;
     const s = statsOf(list, fixedIds);
@@ -277,7 +294,7 @@ export async function buildPeople(ym: string): Promise<{ people: PersonStats[]; 
           }
         : null,
       fix: fix && fix.monthlyFix > 0 ? fix.summary : null,
-      salary: salaryOf(kind, u.agentRecord?.agency?.name || null, list, fix && fix.monthlyFix > 0 ? fix.summary : null, ym),
+      salary: salaryOf(kind, u.agentRecord?.agency?.name || null, list, fix && fix.monthlyFix > 0 ? fix.summary : null, ym, mine(monthDeals)),
       onTimeStreak: onTimeStreak(fix),
     });
   }
@@ -292,8 +309,10 @@ function rankOf(people: PersonStats[], me: PersonStats, key: (p: PersonStats) =>
 }
 
 /** Shaxsiy dashbord */
-export async function personalDashboard(ym: string, userId: string) {
-  const { people, fixRows } = await buildPeople(ym);
+export async function personalDashboard(period: string | PerfPeriod, userId: string) {
+  const P = asPeriod(period);
+  const ym = P.ym;
+  const { people, fixRows } = await buildPeople(P);
   const me = people.find((p) => p.userId === userId);
   if (!me) return null;
   const fixRow = me.employeeId ? fixRows.find((f) => f.employeeId === me.employeeId) : undefined;
@@ -321,6 +340,8 @@ export async function personalDashboard(ym: string, userId: string) {
   };
   return {
     ym,
+    from: P.from,
+    to: P.to,
     person: me,
     rank: { byWithdrawn: rankSum, byDeals: rankDeals },
     achievements,
@@ -331,8 +352,10 @@ export async function personalDashboard(ym: string, userId: string) {
 }
 
 /** Umumiy samaradorlik dashbordi */
-export async function overviewDashboard(ym: string) {
-  const { people, deals, fixedIds, fixRows } = await buildPeople(ym);
+export async function overviewDashboard(period: string | PerfPeriod) {
+  const P = asPeriod(period);
+  const ym = P.ym;
+  const { people, deals, fixedIds, fixRows } = await buildPeople(P);
   const total = statsOf(deals, fixedIds);
   const group = (key: (d: DealRow) => string) => {
     const m = new Map<string, DealRow[]>();
@@ -360,6 +383,8 @@ export async function overviewDashboard(ym: string) {
   const fixWith = fixRows.filter((f) => f.monthlyFix > 0);
   return {
     ym,
+    from: P.from,
+    to: P.to,
     total: {
       deals: total.deals, approved: total.approved, pending: total.pending, rejected: total.rejected, success: total.success,
       withdrawn: total.withdrawn, successSum: total.successSum, profit: total.profit, agentAmount: total.agentAmount,

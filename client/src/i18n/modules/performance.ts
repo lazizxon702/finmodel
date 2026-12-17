@@ -3,6 +3,7 @@ import { defineModule } from '../types';
 // Samaradorlik dashbordlari va fiksa/jarimalar (PerformancePage, components/performance)
 export default defineModule({
   uz: {
+    'perf.one_month_hint': "Davr bir oy ichida hisoblanadi — boshlanish oyining oxirigacha ko'rsatildi",
     "perf.salary_fix_hint": "Hisoblangan {accrued} ({d}/{w} kun) − jarima {penalty}",
     "perf.earned_days": "{d} / {w} kun",
     "perf.accrued_month": "Oylik fiksa {fix}",
@@ -145,6 +146,7 @@ export default defineModule({
     'perf.rule_excused': 'Tasdiqlangan ariza (kasal, ruxsat, kech kelish, erta ketish) jarimani olib tashlaydi',
   },
   ru: {
+    'perf.one_month_hint': "Период считается в пределах одного месяца — показано до конца месяца начала",
     "perf.salary_fix_hint": "Начислено {accrued} ({d} из {w} дн.) − штраф {penalty}",
     "perf.earned_days": "{d} из {w} дн.",
     "perf.accrued_month": "Фикса за месяц {fix}",
@@ -287,6 +289,7 @@ export default defineModule({
     'perf.rule_excused': 'Одобренная заявка (болезнь, разрешение, опоздание, ранний уход) снимает штраф',
   },
   en: {
+    'perf.one_month_hint': "The period is counted within one month — shown up to the end of the start month",
     "perf.salary_fix_hint": "Accrued {accrued} ({d}/{w} days) − penalty {penalty}",
     "perf.earned_days": "{d} of {w} days",
     "perf.accrued_month": "Monthly fixed {fix}",

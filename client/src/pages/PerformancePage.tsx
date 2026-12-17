@@ -4,7 +4,9 @@ import { Gauge } from 'lucide-react';
 import { useTranslation } from '../context/LanguageContext';
 import { useAuth } from '../context/AuthContext';
 import { LoadingBlock, PageHeader, SegmentedControl } from '../components/ui';
-import { MonthSwitcher, currentYm, type Brief } from '../components/performance/shared';
+import { type Brief } from '../components/performance/shared';
+import { DateRangeFilter, defaultDateRange } from '../components/ui/DateRangeFilter';
+import { todayYmd } from '../utils/format';
 import { OverviewTab, StaffTab, type OverviewData } from '../components/performance/OverviewTab';
 import { FixTab } from '../components/performance/FixTab';
 import { PersonDashboard } from '../components/performance/PersonDashboard';
@@ -17,13 +19,17 @@ const FIX_ROLES = ['ADMIN', 'COO', 'CFO'];
 type TabKey = 'overview' | 'staff' | 'fix';
 
 export const PerformancePage: React.FC = () => {
-  const { t, language } = useTranslation();
+  const { t } = useTranslation();
   const { user } = useAuth();
   const role = user?.role || 'OPERATOR';
   const isLead = LEAD_ROLES.includes(role);
   const canFix = FIX_ROLES.includes(role);
 
-  const [ym, setYm] = useState(currentYm);
+  // Davr (egasi, 17.12.2026): istalgan sanalar — bir oy ichida (fiksa oylik hisoblanadi)
+  const [range, setRange] = useState(() => defaultDateRange('month'));
+  const from = range.startDate || `${todayYmd().slice(0, 7)}-01`;
+  const to = range.endDate || todayYmd();
+  const ym = from.slice(0, 7);
   const [tab, setTab] = useState<TabKey>('overview');
   const [person, setPerson] = useState<Brief | null>(null);
   const [overview, setOverview] = useState<OverviewData | null>(null);
@@ -36,29 +42,37 @@ export const PerformancePage: React.FC = () => {
     setLoading(true);
     setError('');
     axios
-      .get('/api/performance/overview', { params: { ym } })
+      .get('/api/performance/overview', { params: { ym, from, to } })
       .then((res) => alive && setOverview(res.data))
       .catch((e) => alive && (setOverview(null), setError(e?.response?.data?.error || t('perf.load_error'))))
       .finally(() => alive && setLoading(false));
     return () => {
       alive = false;
     };
-  }, [ym, isLead, t]);
+  }, [ym, from, to, isLead, t]);
 
   const header = (
     <PageHeader
       icon={<Gauge />}
       title={t('title.performance')}
       description={isLead ? t('perf.subtitle') : t('perf.subtitle_me')}
-      actions={<MonthSwitcher ym={ym} onChange={setYm} t={t} language={language} />}
     />
+  );
+
+  const crossMonth = !!range.endDate && range.endDate.slice(0, 7) !== from.slice(0, 7);
+  const filter = (
+    <div className="mb-4 space-y-2">
+      <DateRangeFilter value={range} onChange={setRange} modes={['today', 'week', 'month']} />
+      {crossMonth && <p className="text-xs text-warning">{t('perf.one_month_hint')}</p>}
+    </div>
   );
 
   if (!isLead) {
     return (
       <div>
         {header}
-        <PersonDashboard ym={ym} t={t} />
+        {filter}
+        <PersonDashboard ym={ym} from={from} to={to} t={t} />
       </div>
     );
   }
@@ -71,9 +85,9 @@ export const PerformancePage: React.FC = () => {
 
   let body: React.ReactNode;
   if (person) {
-    body = <PersonDashboard ym={ym} t={t} userId={person.userId} onBack={() => setPerson(null)} />;
+    body = <PersonDashboard ym={ym} from={from} to={to} t={t} userId={person.userId} onBack={() => setPerson(null)} />;
   } else if (tab === 'fix') {
-    body = <FixTab ym={ym} t={t} />;
+    body = <FixTab ym={ym} from={from} to={to} t={t} />;
   } else if (loading) {
     body = <LoadingBlock />;
   } else if (error || !overview) {
@@ -87,6 +101,7 @@ export const PerformancePage: React.FC = () => {
   return (
     <div>
       {header}
+      {filter}
       {!person && (
         <div className="mb-4 max-w-full overflow-x-auto">
           <SegmentedControl items={tabs} value={tab} onChange={setTab} />
