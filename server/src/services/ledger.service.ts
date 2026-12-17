@@ -1362,3 +1362,55 @@ export async function getStoresReport(range: DateRange = {}) {
     stores: rows,
   };
 }
+
+/**
+ * Chek bo'linganda (dealSplit) chek chiqimini ham bo'lish (egasi, 17.12.2026; #8616 → #8710: 4 870 450 chiqim
+ * butunlay #8616 da qolgan, #8710 da chiqim yo'q edi). Asl chek chiqimidan `share` ulushi yangi chekka yangi DDS qatori
+ * bo'lib o'tadi (o'sha sana, o'sha hisob); kassa qoldig'i o'zgarmaydi. Faktik berilgan summa ham shu ulushda bo'linadi.
+ */
+export async function splitCheckExpenseInTx(
+  tx: Tx,
+  sourceDealId: string,
+  newDealId: string,
+  share: number,
+  opts: { createdById?: string | null } = {}
+) {
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  const s = Math.min(1, Math.max(0, Number(share) || 0));
+  const out: { movedExpense: number; txNumber: string | null } = { movedExpense: 0, txNumber: null };
+  const [src, dst] = await Promise.all([
+    tx.deal.findUnique({ where: { id: sourceDealId }, select: { actualPaidAmount: true } }),
+    tx.deal.findUnique({ where: { id: newDealId }, select: { dealNumber: true, customerName: true, actualPaidAmount: true } }),
+  ]);
+  if (!src || !dst) return out;
+  const paid = src.actualPaidAmount === null ? null : Number(src.actualPaidAmount);
+  if (paid !== null && s > 0) {
+    const moved = r2(paid * s);
+    await tx.deal.update({ where: { id: sourceDealId }, data: { actualPaidAmount: r2(paid - moved) } });
+    await tx.deal.update({ where: { id: newDealId }, data: { actualPaidAmount: moved } });
+  }
+  const check = await tx.ddsTransaction.findFirst({ where: { dealId: sourceDealId, source: DdsSource.DEAL_CHECK } });
+  const already = await tx.ddsTransaction.findFirst({ where: { dealId: newDealId, source: DdsSource.DEAL_CHECK } });
+  if (!check || already || s <= 0) return out;
+  const moved = r2(Number(check.amount) * s);
+  if (moved <= 0 || moved >= Number(check.amount)) return out;
+  await tx.ddsTransaction.update({ where: { id: check.id }, data: { amount: r2(Number(check.amount) - moved) } });
+  await applyBalance(tx, check.account, check.type === TransactionType.EXPENSE ? moved : -moved);
+  const row = await createDdsInTx(tx, {
+    dateTime: check.dateTime,
+    type: check.type,
+    account: check.account,
+    expenseType: check.expenseType,
+    categoryName: check.categoryName,
+    sourcePerson: check.sourcePerson,
+    amount: moved,
+    description: `Bitim #${dst.dealNumber}${dst.customerName ? ' — ' + dst.customerName : ''}: chek uchun mijozga to'lov (${check.txNumber} dan bo'lindi)`,
+    createdById: opts.createdById || check.createdById || null,
+    dealId: newDealId,
+    source: DdsSource.DEAL_CHECK,
+    actor: { role: 'ADMIN', reason: "Chek bo'linishi" } as any,
+  });
+  out.movedExpense = moved;
+  out.txNumber = row.txNumber;
+  return out;
+}
