@@ -185,6 +185,28 @@ export const PRODUCT_CATEGORIES: ProductCategory[] = [
 
 const norm = (s: unknown) => String(s ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
 
+/**
+ * Foydalanuvchi qo'shgan tovar turlari (egasi, 19.12.2026: "Yangi tur" tugmasi). Serverda AppSetting `product_categories`;
+ * productModels.service yuklaganda shu yerga yozadi. Telefon emas (rang/xotira/IMEI majburiy emas).
+ */
+let EXTRA_CATEGORIES: ProductCategory[] = [];
+export function setExtraCategories(labels: string[]) {
+  EXTRA_CATEGORIES = labels.filter((l) => !PRODUCT_CATEGORIES.some((c) => norm(c.label) === norm(l))).map((label) => ({ label }));
+}
+export function allCategories(): ProductCategory[] {
+  return [...PRODUCT_CATEGORIES, ...EXTRA_CATEGORIES];
+}
+
+/** Yangi tur tugmasi qo'shishdan oldingi tekshiruv */
+export function productCategoryProblem(label: string, existing: string[]): string | null {
+  const clean = String(label ?? '').trim().replace(/\s+/g, ' ');
+  const text = clean.replace(/[^\p{L}\p{N}]/gu, '');
+  if (text.length < 3 || !/\p{L}/u.test(text)) return "Tur nomini to'liq yozing (masalan \"Mikroto'lqinli pech\")";
+  if (clean.length > 30) return 'Tur nomi juda uzun (30 belgigacha)';
+  if ([...PRODUCT_CATEGORIES.map((c) => c.label), ...existing].some((l) => norm(l) === norm(clean))) return `"${clean}" turi bor — tugmasini tanlang`;
+  return null;
+}
+
 /** Nom boshidagi katalog modeli (eng uzun mos keladigani) yoki null */
 export function catalogPhoneOf(productName: string): PhoneModelItem | null {
   const n = norm(productName);
@@ -200,7 +222,7 @@ export function catalogPhoneOf(productName: string): PhoneModelItem | null {
 export function productCategoryOf(productName: string): { category: ProductCategory; rest: string } | null {
   const raw = String(productName ?? '').trim().replace(/\s+/g, ' ');
   const n = raw.toLowerCase();
-  for (const c of [...PRODUCT_CATEGORIES].sort((a, b) => b.label.length - a.label.length)) {
+  for (const c of allCategories().sort((a, b) => b.label.length - a.label.length)) {
     const l = c.label.toLowerCase();
     if (n === l || n.startsWith(l + ' ')) return { category: c, rest: raw.slice(c.label.length).trim() };
   }
@@ -238,7 +260,7 @@ export function productModelOf(
 
 /** Yangi tovar tugmasi qo'shishdan oldingi tekshiruv (xato matni yoki null) */
 export function productModelProblem(category: string, name: string, existing: ProductModelRef[]): string | null {
-  const cat = PRODUCT_CATEGORIES.find((c) => norm(c.label) === norm(category));
+  const cat = allCategories().find((c) => norm(c.label) === norm(category));
   if (!cat) return "Tovar turini tanlang";
   const clean = String(name ?? '').trim().replace(/\s+/g, ' ');
   const text = clean.replace(/[^\p{L}\p{N}]/gu, '');
@@ -287,7 +309,7 @@ const PHONE_WORDS = ['iphone', 'айфон', 'ayfon', 'samsung', 'galaxy', 'redm
 export function looksLikePhone(productName: string): boolean {
   const n = norm(productName);
   // "Samsung muzlatgich", "Xiaomi televizor" — brend telefonniki, lekin tovar turi boshqa: telefon emas
-  if (PRODUCT_CATEGORIES.some((c) => !c.phone && n.includes(c.label.toLowerCase()))) return false;
+  if (allCategories().some((c) => !c.phone && n.includes(c.label.toLowerCase()))) return false;
   return PHONE_WORDS.some((w) => n.includes(w));
 }
 

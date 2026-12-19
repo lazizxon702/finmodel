@@ -6,6 +6,11 @@ import { defineModule } from '../types';
 // (bitta kalit ikki modulda bo'lmasin — check-keys.mjs takrorni xato deb ko'rsatadi).
 export default defineModule({
   uz: {
+    "phone.new_type": "Yangi tur",
+    "phone.new_type_placeholder": "Tovar turi (masalan: Mikroto'lqinli pech)",
+    "phone.new_type_hint": "Qo'shilgan tur hammaga tugma bo'lib chiqadi. Keyin shu turga model qo'shasiz.",
+    "phone.type_hide": "Turni ro'yxatdan olib tashlash",
+    "phone.type_hide_confirm": "\"{name}\" turi ro'yxatdan olib tashlansinmi? Eski cheklar o'zgarmaydi.",
     "phone.need_type": "tovar turi",
     "phone.type_select": "1) Tovar turini tanlang",
     "phone.model_select": "2) {type} — modelni tanlang",
@@ -60,6 +65,11 @@ export default defineModule({
     'dash.sub_profit': 'Loyiha sof foydasi',
   },
   ru: {
+    "phone.new_type": "Новый тип",
+    "phone.new_type_placeholder": "Тип товара (например: Микроволновка)",
+    "phone.new_type_hint": "Добавленный тип появится кнопкой у всех. Затем добавьте модель этого типа.",
+    "phone.type_hide": "Убрать тип из списка",
+    "phone.type_hide_confirm": "Убрать тип «{name}» из списка? Старые чеки не изменятся.",
     "phone.need_type": "тип товара",
     "phone.type_select": "1) Выберите тип товара",
     "phone.model_select": "2) {type} — выберите модель",
@@ -114,6 +124,11 @@ export default defineModule({
     'dash.sub_profit': 'Чистая прибыль проекта',
   },
   en: {
+    "phone.new_type": "New type",
+    "phone.new_type_placeholder": "Product type (e.g. Microwave)",
+    "phone.new_type_hint": "The new type appears as a button for everyone. Then add a model of this type.",
+    "phone.type_hide": "Remove type from list",
+    "phone.type_hide_confirm": "Remove type \"{name}\" from the list? Old cheques stay unchanged.",
     "phone.need_type": "product type",
     "phone.type_select": "1) Choose the product type",
     "phone.model_select": "2) {type} — choose the model",

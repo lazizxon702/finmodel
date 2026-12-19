@@ -5,7 +5,7 @@
  */
 import { randomUUID } from 'crypto';
 import { prisma } from '../lib/prisma';
-import { PRODUCT_CATEGORIES, productModelProblem, type ProductModelRef } from './productCatalog';
+import { allCategories, productCategoryProblem, productModelProblem, setExtraCategories, type ProductModelRef } from './productCatalog';
 
 const KEY = 'product_models';
 
@@ -58,16 +58,100 @@ async function save(list: ProductModel[]) {
   await prisma.appSetting.update({ where: { key: KEY }, data: { value: JSON.stringify(list) } });
 }
 
-/** Faol tugmalar (chek tekshiruvi va forma uchun) */
+// ---- Foydalanuvchi qo'shgan tovar turlari (AppSetting product_categories) ----
+const CAT_KEY = 'product_categories';
+export interface CustomCategory {
+  label: string;
+  active: boolean;
+  createdBy: string | null;
+  createdAt: string;
+}
+async function loadCategories(): Promise<CustomCategory[]> {
+  const row = await prisma.appSetting.findUnique({ where: { key: CAT_KEY } });
+  let list: CustomCategory[] = [];
+  try {
+    list = row ? JSON.parse(row.value) : [];
+  } catch {
+    list = [];
+  }
+  if (!Array.isArray(list)) list = [];
+  setExtraCategories(list.filter((c) => c.active).map((c) => c.label));
+  return list;
+}
+async function saveCategories(list: CustomCategory[]) {
+  await prisma.appSetting.upsert({
+    where: { key: CAT_KEY },
+    create: { key: CAT_KEY, value: JSON.stringify(list), description: "Qo'shilgan tovar turlari" },
+    update: { value: JSON.stringify(list) },
+  });
+  setExtraCategories(list.filter((c) => c.active).map((c) => c.label));
+}
+let catLoadedAt = 0;
+/** Tur ro'yxatini xotiraga yuklaydi (1 daqiqa kesh) — IMEI/telefon tekshiruvlaridan oldin */
+export async function ensureProductCategoriesLoaded() {
+  if (Date.now() - catLoadedAt < 60_000) return;
+  try {
+    await loadCategories();
+    catLoadedAt = Date.now();
+  } catch {
+    /* baza javob bermasa — ichki turlar bilan davom etadi */
+  }
+}
+
+export async function addProductCategory(label: string, userId: string | null): Promise<string> {
+  const list = await loadCategories();
+  const clean = String(label ?? '').trim().replace(/\s+/g, ' ');
+  const hidden = list.find((c) => !c.active && c.label.toLowerCase() === clean.toLowerCase());
+  if (hidden) {
+    hidden.active = true;
+    await saveCategories(list);
+    return hidden.label;
+  }
+  const problem = productCategoryProblem(clean, list.filter((c) => c.active).map((c) => c.label));
+  if (problem) throw new ProductModelError(problem);
+  list.push({ label: clean, active: true, createdBy: userId, createdAt: new Date().toISOString() });
+  await saveCategories(list);
+  catLoadedAt = Date.now();
+  await prisma.auditLog
+    .create({ data: { userId, entity: 'ProductCategory', entityId: clean, action: 'CREATE', newValues: { label: clean } as any } })
+    .catch(() => undefined);
+  return clean;
+}
+
+/** Qo'shilgan turni yashirish (faqat admin; ichki turlar yashirilmaydi; eski cheklar o'zgarmaydi) */
+export async function hideProductCategory(label: string, userId: string | null) {
+  const list = await loadCategories();
+  const c = list.find((x) => x.active && x.label.toLowerCase() === String(label).trim().toLowerCase());
+  if (!c) throw new ProductModelError("Bu turni o'chirib bo'lmaydi (ichki tur yoki topilmadi)", 404);
+  c.active = false;
+  await saveCategories(list);
+  catLoadedAt = Date.now();
+  await prisma.auditLog
+    .create({ data: { userId, entity: 'ProductCategory', entityId: c.label, action: 'DELETE', oldValues: { label: c.label } as any } })
+    .catch(() => undefined);
+}
+
+/** Forma uchun turlar: ichki + qo'shilganlar (`custom: true`) */
+export async function listCategoriesForForm() {
+  const custom = (await loadCategories()).filter((c) => c.active).map((c) => c.label);
+  catLoadedAt = Date.now();
+  return allCategories().map((c) => ({ ...c, custom: custom.includes(c.label) }));
+}
+
+/** Faol tugmalar (chek tekshiruvi va forma uchun). Yashirilgan turdagi modellar ham qoladi (eski tugmalar) */
 export async function listProductModels(): Promise<ProductModel[]> {
+  await ensureProductCategoriesLoaded();
   return (await load()).filter((m) => m.active);
 }
 
 export async function addProductModel(category: string, name: string, userId: string | null): Promise<ProductModel> {
+  await ensureProductCategoriesLoaded();
   const list = await load();
   const problem = productModelProblem(category, name, list.filter((m) => m.active));
   if (problem) throw new ProductModelError(problem);
-  const label = PRODUCT_CATEGORIES.find((c) => c.label.toLowerCase() === String(category).trim().toLowerCase())!.label;
+  await ensureProductCategoriesLoaded();
+  const label = allCategories().find((c) => c.label.toLowerCase() === String(category).trim().toLowerCase())?.label;
+  if (!label) throw new ProductModelError('Tovar turini tanlang');
   const clean = String(name).trim().replace(/\s+/g, ' ');
   // Avval yashirilgan bo'lsa — qayta yoqiladi
   const hidden = list.find((m) => !m.active && m.category === label && m.name.toLowerCase() === clean.toLowerCase());

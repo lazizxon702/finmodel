@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PHONE_CATALOG, PRODUCT_CATEGORIES, needsImei, productEntryProblem, productItemProblem, productModelProblem } from '../src/services/productCatalog';
+import { PHONE_CATALOG, PRODUCT_CATEGORIES, needsImei, productEntryProblem, productItemProblem, productModelProblem, productCategoryProblem, setExtraCategories, needsImei as needsImei2 } from '../src/services/productCatalog';
 import { PHONE_CATALOG as CLIENT_PHONES, PRODUCT_CATEGORIES as CLIENT_CATEGORIES } from '../../client/src/constants/phoneModels';
 
 describe('tovar katalogi (3-vazifa)', () => {
@@ -77,5 +77,23 @@ describe("Boshqa tovar — faqat tugmalar (19.12.2026)", () => {
     expect(productModelProblem('Kir mashina', '-', models)).toMatch(/to'liq/);
     expect(productModelProblem('Kir mashina', 'Kir mashina LG', models)).toMatch(/Tur nomini/);
     expect(productModelProblem('Pilesos', 'Dyson', models)).toMatch(/turini/);
+  });
+});
+
+describe("Yangi tovar turi (19.12.2026)", () => {
+  it('tur tekshiruvi', () => {
+    expect(productCategoryProblem("Mikroto'lqinli pech", [])).toBeNull();
+    expect(productCategoryProblem('kir  mashina', [])).toMatch(/bor/);
+    expect(productCategoryProblem('Blender', ['blender'])).toMatch(/bor/);
+    expect(productCategoryProblem('-', [])).toMatch(/to'liq/);
+  });
+  it("qo'shilgan tur: model tugmasi bilan o'tadi, telefon emas", () => {
+    setExtraCategories(["Mikroto'lqinli pech"]);
+    const models = [{ category: "Mikroto'lqinli pech", name: 'Samsung MS23' }];
+    expect(productModelProblem("Mikroto'lqinli pech", 'LG', models)).toBeNull();
+    expect(productItemProblem({ productName: "Mikroto'lqinli pech Samsung MS23" }, models)).toBeNull();
+    expect(needsImei2("Mikroto'lqinli pech Samsung MS23")).toBe(false);
+    setExtraCategories([]);
+    expect(productModelProblem("Mikroto'lqinli pech", 'LG', models)).toMatch(/turini/);
   });
 });

@@ -55,13 +55,26 @@ export interface ProductModelItem {
   category: string;
   name: string;
 }
+export interface ProductTypeItem {
+  label: string;
+  phone?: boolean;
+  custom?: boolean;
+}
+interface ProductLists {
+  models: ProductModelItem[];
+  categories: ProductTypeItem[];
+}
 // Bir sahifada bir nechta tovar qatori — ro'yxat bir marta yuklanadi
-let modelsCache: Promise<ProductModelItem[]> | null = null;
+let modelsCache: Promise<ProductLists> | null = null;
 const loadModels = (force = false) => {
   if (!modelsCache || force) {
     modelsCache = axios
       .get('/api/product-models')
-      .then((r) => (r.data?.models || []) as ProductModelItem[])
+      .then((r) => ({
+        models: (r.data?.models || []) as ProductModelItem[],
+        // Qo'shilgan turlar (egasi, 19.12.2026: "Yangi tur" tugmasi) serverdan; javob eski bo'lsa — ichki ro'yxat
+        categories: (r.data?.categories?.length ? r.data.categories : PRODUCT_CATEGORIES) as ProductTypeItem[],
+      }))
       .catch((e) => {
         modelsCache = null;
         throw e;
@@ -195,11 +208,19 @@ export const PhoneSelector: React.FC<PhoneSelectorProps> = ({
   const isAdmin = user?.role === 'ADMIN';
   const [state, setState] = useState<SelectorState>(() => resolveInitial(initialValue, initialColor, initialStorage));
   // Tahrirda eski (ro'yxatda yo'q) nom o'zgarmasa saqlanadi — server o'zgarmagan qatorni tekshirmaydi
-  const [legacy] = useState(() => {
+  const [legacy, setLegacy] = useState(() => {
     const s = resolveInitial(initialValue, initialColor, initialStorage);
     return s.brand === 'category' ? { category: s.category, name: s.customModel.trim() } : null;
   });
   const [models, setModels] = useState<ProductModelItem[] | null>(null);
+  const [types, setTypes] = useState<ProductTypeItem[]>(PRODUCT_CATEGORIES);
+  const [addingType, setAddingType] = useState(false);
+  const [newType, setNewType] = useState('');
+  const [typeError, setTypeError] = useState('');
+  const applyLists = (l: ProductLists) => {
+    setModels(l.models);
+    setTypes(l.categories);
+  };
   const [modelsError, setModelsError] = useState('');
   const [adding, setAdding] = useState(false);
   const [newName, setNewName] = useState('');
@@ -208,7 +229,22 @@ export const PhoneSelector: React.FC<PhoneSelectorProps> = ({
   useEffect(() => {
     let alive = true;
     loadModels()
-      .then((m) => alive && setModels(m))
+      .then((l) => {
+        if (!alive) return;
+        applyLists(l);
+        // Qo'shilgan turdagi eski nom ("Mikroto'lqinli pech Samsung") — turi ichki ro'yxatda yo'q edi: endi aniqlanadi
+        setState((prev) => {
+          if (prev.brand !== 'category' || prev.category) return prev;
+          const raw = prev.customModel.trim();
+          const hit = [...l.categories]
+            .sort((a, b) => b.label.length - a.label.length)
+            .find((c) => norm(raw) === norm(c.label) || norm(raw).startsWith(norm(c.label) + ' '));
+          if (!hit) return prev;
+          const rest = raw.slice(hit.label.length).trim();
+          setLegacy((lg) => (lg && !lg.category && norm(lg.name) === norm(raw) ? { category: hit.label, name: rest } : lg));
+          return { ...prev, category: hit.label, customModel: rest };
+        });
+      })
       .catch(() => alive && setModelsError(t('phone.models_load_error')));
     return () => {
       alive = false;
@@ -217,7 +253,7 @@ export const PhoneSelector: React.FC<PhoneSelectorProps> = ({
   const patch = (updates: Partial<SelectorState>) => setState((prev) => ({ ...prev, ...updates }));
 
   const { brand, series, model, customModel, category, color, customColor, storage, customStorage } = state;
-  const categoryPhone = Boolean(PRODUCT_CATEGORIES.find((c) => c.label === category)?.phone);
+  const categoryPhone = Boolean(types.find((c) => c.label === category)?.phone);
 
   const optionalSpecs = brand === 'category' && !(categoryPhone || (!category && looksLikePhone(customModel)));
 
@@ -346,11 +382,11 @@ export const PhoneSelector: React.FC<PhoneSelectorProps> = ({
             {/* 19.12.2026: avval tur, keyin model — faqat tugmalar; yangi model "Yangi tovar" bilan qo'shiladi */}
             <p className="text-xs text-fg-muted">{t('phone.type_select')}</p>
             <div className="flex flex-wrap gap-1.5">
-              {PRODUCT_CATEGORIES.map((c) => {
+              {types.map((c) => {
                 const selected = category === c.label;
                 return (
+                  <span key={c.label} className="inline-flex items-center">
                   <button
-                    key={c.label}
                     type="button"
                     aria-pressed={selected}
                     onClick={() => {
@@ -364,9 +400,86 @@ export const PhoneSelector: React.FC<PhoneSelectorProps> = ({
                     {selected && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
                     {c.label}
                   </button>
+                  {isAdmin && c.custom && (
+                    <button
+                      type="button"
+                      title={t('phone.type_hide')}
+                      aria-label={t('phone.type_hide')}
+                      onClick={async () => {
+                        if (!window.confirm(t('phone.type_hide_confirm', { name: c.label }))) return;
+                        try {
+                          await axios.delete(`/api/product-models/categories/${encodeURIComponent(c.label)}`);
+                          applyLists(await loadModels(true));
+                          if (selected) patch({ category: '', customModel: '' });
+                        } catch (e: any) {
+                          window.alert(e?.response?.data?.error || t('phone.models_load_error'));
+                        }
+                      }}
+                      className="ml-0.5 rounded-full p-1 text-fg-muted hover:bg-danger-soft hover:text-danger"
+                    >
+                      <X className="h-3 w-3" aria-hidden="true" />
+                    </button>
+                  )}
+                  </span>
                 );
               })}
+              <button
+                type="button"
+                aria-pressed={addingType}
+                onClick={() => {
+                  setAddingType(!addingType);
+                  setTypeError('');
+                  setNewType('');
+                }}
+                className={chip(addingType)}
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                {t('phone.new_type')}
+              </button>
             </div>
+            {addingType && (
+              <div className="space-y-1.5 rounded-control border border-line bg-surface p-2">
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={newType}
+                    maxLength={30}
+                    onChange={(e) => setNewType(e.target.value)}
+                    placeholder={t('phone.new_type_placeholder')}
+                    aria-label={t('phone.new_type_placeholder')}
+                    className={controlClass}
+                  />
+                  <button
+                    type="button"
+                    disabled={busy || !newType.trim()}
+                    onClick={async () => {
+                      setBusy(true);
+                      setTypeError('');
+                      try {
+                        const r = await axios.post('/api/product-models/categories', { label: newType });
+                        applyLists(await loadModels(true));
+                        patch({ category: r.data.label, customModel: '' });
+                        setAddingType(false);
+                        setNewType('');
+                        // Yangi turda modellar yo'q — darhol model qo'shish oynasi ochiladi
+                        setAdding(true);
+                        setNewName('');
+                        setAddError('');
+                      } catch (e: any) {
+                        setTypeError(e?.response?.data?.error || t('phone.models_load_error'));
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                    className="shrink-0 rounded-control bg-accent px-3 text-xs font-semibold text-white disabled:opacity-50"
+                  >
+                    {t('phone.new_product_add')}
+                  </button>
+                </div>
+                <p className="text-xs text-fg-muted">{t('phone.new_type_hint')}</p>
+                {typeError && <p className="text-xs font-medium text-danger">{typeError}</p>}
+              </div>
+            )}
             {legacy && legacy.name && !legacy.category && (
               <p className="text-xs text-warning">{t('phone.legacy_name', { name: legacy.name })}</p>
             )}
@@ -394,7 +507,7 @@ export const PhoneSelector: React.FC<PhoneSelectorProps> = ({
                                 if (!window.confirm(t('phone.model_hide_confirm', { name: `${m.category} ${m.name}` }))) return;
                                 try {
                                   await axios.delete(`/api/product-models/${m.id}`);
-                                  setModels(await loadModels(true));
+                                  applyLists(await loadModels(true));
                                   if (selected) patch({ customModel: '' });
                                 } catch (e: any) {
                                   window.alert(e?.response?.data?.error || t('phone.models_load_error'));
@@ -440,7 +553,7 @@ export const PhoneSelector: React.FC<PhoneSelectorProps> = ({
                           setAddError('');
                           try {
                             const r = await axios.post('/api/product-models', { category, name: newName });
-                            setModels(await loadModels(true));
+                            applyLists(await loadModels(true));
                             patch({ customModel: r.data.name });
                             setAdding(false);
                             setNewName('');

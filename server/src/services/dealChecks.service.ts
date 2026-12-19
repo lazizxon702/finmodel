@@ -14,6 +14,7 @@ import {
 import { LedgerError } from './ledger.service';
 import { notifyAdmins } from './notification.service';
 import { needsImei } from './productCatalog';
+import { ensureProductCategoriesLoaded } from './productModels.service';
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -64,6 +65,8 @@ export async function warehouseImeiProblem(
   items: { productName?: string | null; imei1?: string | null; imei2?: string | null }[]
 ): Promise<string | null> {
   if (!items.length) return "Omborga qabul qilish uchun tovar va uning IMEI'si kerak";
+  // Qo'shilgan tovar turlari ("Mikroto'lqinli pech Samsung" telefon emas) yuklangan bo'lsin
+  await ensureProductCategoriesLoaded();
   for (const it of items) {
     const name = it.productName || 'Tovar';
     // Maishiy texnika va boshqa telefon bo'lmagan tovarda IMEI yo'q — talab qilinmaydi (egasi, 01.12.2026);
