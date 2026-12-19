@@ -168,10 +168,12 @@ describe('Ko\'p mahsulotli bitim', () => {
       { productName: 'iPhone 15', color: 'Black', storageGb: '128', imei1: '111', imei2: '112', price: 9_000_000 },
       { productName: 'Samsung TV 43', quantity: 2, price: 4_000_000 },
     ]);
-    expect(r.items).toHaveLength(2);
+    // 19.12.2026: "soni 2" — 2 ta alohida qator (bitta qator = bitta tovar)
+    expect(r.items).toHaveLength(3);
+    expect(r.items.map((i) => i.quantity)).toEqual([1, 1, 1]);
     expect(r.quantity).toBe(3);
     expect(r.totalPrice).toBe(17_000_000);
-    expect(r.productName).toBe('iPhone 15 + Samsung TV 43');
+    expect(r.productName).toBe('iPhone 15 + Samsung TV 43 ×2');
     // eski yagona maydonlar birinchi mahsulotdan olinadi — eski bitimlar buzilmaydi
     expect(r.imeiBarcode).toBe('111');
     expect(r.imei2).toBe('112');

@@ -776,6 +776,19 @@ export interface DealItemInput {
  * Ko'p mahsulotli bitim: mahsulotlar ro'yxatini tozalaydi va Deal'ning eski yagona maydonlari
  * (productName, quantity, imeiBarcode ...) uchun yig'ma qiymatlarni qaytaradi — eski bitimlar buzilmaydi.
  */
+function joinItemNames(names: string[]): string {
+  const order: string[] = [];
+  const count = new Map<string, number>();
+  for (const n of names) {
+    if (!count.has(n)) order.push(n);
+    count.set(n, (count.get(n) || 0) + 1);
+  }
+  return order.map((n) => (count.get(n)! > 1 ? `${n} ×${count.get(n)}` : n)).join(' + ');
+}
+
+/** Bitta qatordagi "soni" shuncha qatorga bo'linadi (ortig'i — xato kiritish) */
+export const MAX_ITEM_COPIES = 50;
+
 export function normalizeDealItems(items: DealItemInput[] | null | undefined) {
   const clean = (items || [])
     .map((it, i) => ({
@@ -789,6 +802,13 @@ export function normalizeDealItems(items: DealItemInput[] | null | undefined) {
       price: Math.max(0, Number(it.price) || 0),
     }))
     .filter((it) => it.productName || it.imei1)
+    // Bitta qator = bitta tovar (egasi, 19.12.2026): "Soni: 2" bo'lsa 2 ta alohida qator (narx — dona narxi, IMEI faqat birinchisida),
+    // aks holda ikki tovar bitta qatorda qoladi — alohida IMEI yozilmaydi va alohida sotilmaydi
+    .flatMap((it) =>
+      Array.from({ length: Math.min(it.quantity, MAX_ITEM_COPIES) }, (_, k) =>
+        k === 0 ? { ...it, quantity: 1 } : { ...it, quantity: 1, imei1: null, imei2: null }
+      )
+    )
     .map((it, i) => ({ ...it, position: i, productName: it.productName || 'Mahsulot' }));
 
   const first = clean[0];
@@ -796,7 +816,8 @@ export function normalizeDealItems(items: DealItemInput[] | null | undefined) {
     items: clean,
     quantity: clean.reduce((s, it) => s + it.quantity, 0) || 1,
     totalPrice: round2(clean.reduce((s, it) => s + it.price * it.quantity, 0)),
-    productName: clean.length ? clean.map((it) => it.productName).join(' + ') : null,
+    // Bir xil tovar bir necha dona — "Redmi 13 ×2" (chek nomi qisqa qoladi)
+    productName: clean.length ? joinItemNames(clean.map((it) => it.productName)) : null,
     imeiBarcode: first?.imei1 || null,
     imei2: first?.imei2 || null,
     color: first?.color || null,

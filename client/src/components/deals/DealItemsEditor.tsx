@@ -1,5 +1,5 @@
 import React, { useRef } from 'react';
-import { AlertTriangle, Plus, Trash2 } from 'lucide-react';
+import { AlertTriangle, Copy, Plus, Trash2 } from 'lucide-react';
 import { Button, Field, Input, controlClass, cn } from '../ui';
 import { PhoneSelector } from '../PhoneSelector';
 import { AmountInput } from '../AmountInput';
@@ -21,9 +21,19 @@ export function newItemRow(from?: Partial<ItemView>): ItemRow {
     storageGb: from?.storageGb || '',
     imei1: from?.imei1 || '',
     imei2: from?.imei2 || '',
-    quantity: Math.max(1, Number(from?.quantity) || 1),
+    // 19.12.2026: bitta qator = bitta tovar (soni maydoni yo'q)
+    quantity: 1,
     price: Number(from?.price) || 0,
   };
+}
+
+/** Eski "soni: N" qatorini N ta alohida qatorga yoyadi (IMEI faqat birinchisida) */
+export function expandItemRows(items: Partial<ItemView>[]): ItemRow[] {
+  return items.flatMap((it) =>
+    Array.from({ length: Math.min(50, Math.max(1, Math.floor(Number(it.quantity) || 1))) }, (_, k) =>
+      newItemRow(k === 0 ? it : { ...it, imei1: '', imei2: '' })
+    )
+  );
 }
 
 /** Qatorda biror ma'lumot bormi (bo'sh qatorlar saqlashda tashlab yuboriladi) */
@@ -61,6 +71,16 @@ export const DealItemsEditor: React.FC<Props> = ({ rows, onChange }) => {
     onChange((prev) => [...prev, newItemRow()]);
   };
 
+  // Xuddi shu tovardan yana bitta (IMEI bo'sh) — shu qatordan keyin
+  const duplicate = (e: React.MouseEvent<HTMLButtonElement>, row: ItemRow) => {
+    e.currentTarget.blur();
+    onChange((prev) => {
+      const i = prev.findIndex((r) => r.key === row.key);
+      const copy = newItemRow({ ...row, imei1: '', imei2: '' });
+      return i < 0 ? [...prev, copy] : [...prev.slice(0, i + 1), copy, ...prev.slice(i + 1)];
+    });
+  };
+
   const onImeiKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== 'Enter') return;
     e.preventDefault();
@@ -77,7 +97,7 @@ export const DealItemsEditor: React.FC<Props> = ({ rows, onChange }) => {
   // Bo'sh qatorlar (saqlashda tashlab yuboriladi) hisobga olinmaydi.
   const priced = rows.filter(isItemRowFilled);
   const multi = priced.length >= 2;
-  const weight = (r: ItemRow) => (Number(r.price) || 0) * Math.max(1, Number(r.quantity) || 1);
+  const weight = (r: ItemRow) => Number(r.price) || 0;
   const missingPrice = multi && priced.some((r) => !(Number(r.price) > 0));
   const totalWeight = priced.reduce((sum, r) => sum + weight(r), 0);
   const showShares = multi && !missingPrice && totalWeight > 0;
@@ -101,6 +121,12 @@ export const DealItemsEditor: React.FC<Props> = ({ rows, onChange }) => {
               <span className="tabular-nums text-fg-muted">{idx + 1}.</span>{' '}
               {row.productName || t('dealsPage.item_untitled')}
             </p>
+            <div className="flex shrink-0 items-center gap-1">
+            {row.productName.trim() && (
+              <Button variant="ghost" size="sm" leftIcon={<Copy className="h-4 w-4" />} onClick={(e) => duplicate(e, row)}>
+                {t('dealsPage.item_same_again')}
+              </Button>
+            )}
             {rows.length > 1 && (
               <Button
                 variant="ghost"
@@ -112,6 +138,7 @@ export const DealItemsEditor: React.FC<Props> = ({ rows, onChange }) => {
                 {t('common.delete')}
               </Button>
             )}
+            </div>
           </div>
 
           <PhoneSelector
@@ -121,7 +148,7 @@ export const DealItemsEditor: React.FC<Props> = ({ rows, onChange }) => {
             onChange={(res) => update(row.key, { productName: res.productName, color: res.color, storageGb: res.storageGb })}
           />
 
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
             <Field label={t('dealsPage.imei1')} className="col-span-2 sm:col-span-1">
               <Input
                 data-imei-input
@@ -146,17 +173,6 @@ export const DealItemsEditor: React.FC<Props> = ({ rows, onChange }) => {
                 value={row.imei2}
                 onChange={(e) => update(row.key, { imei2: e.target.value })}
                 onKeyDown={onImeiKeyDown}
-              />
-            </Field>
-            <Field label={t('common.quantity')}>
-              <Input
-                type="number"
-                inputMode="numeric"
-                min={1}
-                className="tabular-nums"
-                value={row.quantity}
-                onFocus={(e) => e.target.select()}
-                onChange={(e) => update(row.key, { quantity: Math.max(1, parseInt(e.target.value, 10) || 1) })}
               />
             </Field>
             <Field

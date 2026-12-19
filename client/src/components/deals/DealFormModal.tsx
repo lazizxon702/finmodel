@@ -8,7 +8,7 @@ import { useTranslation } from '../../context/LanguageContext';
 import { useAuth } from '../../context/AuthContext';
 import { formatMoney, todayYmd, toYmdTashkent } from '../../utils/format';
 import type { Agency, Deal, Provider, Role, Store } from '../../types';
-import { DealItemsEditor, isItemRowFilled, newItemRow, type ItemRow } from './DealItemsEditor';
+import { DealItemsEditor, expandItemRows, isItemRowFilled, newItemRow, type ItemRow } from './DealItemsEditor';
 import { AttachmentPicker, uploadDealAttachment, type AttachmentKind } from './DealAttachments';
 import { ACCOUNT_CODES, DEAL_STATUSES, type AccountCode, apiError, cleanText, dealItems, isQodirStore, isRegistratura, isScopedRole } from './dealUtils';
 
@@ -214,7 +214,7 @@ export const DealFormModal: React.FC<Props> = ({ deal, prefill, stores, provider
   const [discountPercent, setDiscountPercent] = useState<number | string>(() => initialDiscount(deal));
   const [rows, setRows] = useState<ItemRow[]>(() => {
     const existing = deal ? dealItems(deal) : [];
-    return existing.length ? existing.map((it) => newItemRow(it)) : [newItemRow()];
+    return existing.length ? expandItemRows(existing) : [newItemRow()];
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
