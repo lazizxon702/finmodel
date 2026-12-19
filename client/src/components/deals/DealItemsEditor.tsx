@@ -9,7 +9,14 @@ import type { ItemView } from './dealUtils';
 /** Formadagi mahsulot qatori (key — React uchun barqaror identifikator) */
 export interface ItemRow extends ItemView {
   key: string;
+  /** Tanlovda yetishmayotgan qismlar (model, xotira, rang) — bo'sh bo'lmasa saqlanmaydi */
+  missing: string[];
+  /** Chek ochilgandagi nom|rang|xotira — o'zgarmagan eski qator tekshirilmaydi (server ham shunday) */
+  orig: string;
 }
+
+export const itemSignature = (r: Pick<ItemView, 'productName' | 'color' | 'storageGb'>) =>
+  [r.productName, r.color, r.storageGb].map((x) => String(x || '').trim()).join('|');
 
 let rowSeq = 0;
 export function newItemRow(from?: Partial<ItemView>): ItemRow {
@@ -24,6 +31,8 @@ export function newItemRow(from?: Partial<ItemView>): ItemRow {
     // 19.12.2026: bitta qator = bitta tovar (soni maydoni yo'q)
     quantity: 1,
     price: Number(from?.price) || 0,
+    missing: [],
+    orig: '',
   };
 }
 
@@ -31,7 +40,7 @@ export function newItemRow(from?: Partial<ItemView>): ItemRow {
 export function expandItemRows(items: Partial<ItemView>[]): ItemRow[] {
   return items.flatMap((it) =>
     Array.from({ length: Math.min(50, Math.max(1, Math.floor(Number(it.quantity) || 1))) }, (_, k) =>
-      newItemRow(k === 0 ? it : { ...it, imei1: '', imei2: '' })
+      ({ ...newItemRow(k === 0 ? it : { ...it, imei1: '', imei2: '' }), orig: itemSignature({ productName: it.productName || '', color: it.color || '', storageGb: it.storageGb || '' }) })
     )
   );
 }
@@ -145,7 +154,7 @@ export const DealItemsEditor: React.FC<Props> = ({ rows, onChange }) => {
             initialValue={row.productName}
             initialColor={row.color}
             initialStorage={row.storageGb}
-            onChange={(res) => update(row.key, { productName: res.productName, color: res.color, storageGb: res.storageGb })}
+            onChange={(res) => update(row.key, { productName: res.productName, color: res.color, storageGb: res.storageGb, missing: res.missing })}
           />
 
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">

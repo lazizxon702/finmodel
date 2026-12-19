@@ -342,7 +342,9 @@ export const PhoneSelector: React.FC<PhoneSelectorProps> = ({
       {/* 1. Brend va model */}
       <div>
         <div className={stepLabel}>
-          <span>{t('phone.brand_select')}</span>
+          <span>
+            {t('phone.brand_select')} <span className="text-danger" aria-hidden="true">*</span>
+          </span>
         </div>
         <div className={cn('grid gap-1.5', brands.length > 3 ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3')}>
           {brands.map((b) => (
@@ -688,7 +690,7 @@ export const PhoneSelector: React.FC<PhoneSelectorProps> = ({
         </span>
       </div>
       {result.missing.length > 0 && (
-        <p role="status" className="text-xs font-medium text-warning">
+        <p role="status" className="text-xs font-medium text-danger">
           {t('phone.missing', { list: result.missing.join(', ') })}
         </p>
       )}
