@@ -25,7 +25,7 @@ const FROM = arg('from') || '2026-12-01';
   });
   console.log(`${FROM} dan: ${deals.length} chek, ${items.length} qator (soni > 1)`);
   if (APPLY) {
-    const file = `backups/split-item-quantity-before-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+    const file = `../backups/split-item-quantity-before-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
     fs.writeFileSync(file, JSON.stringify(deals, null, 1));
     console.log('nusxa', file);
   }
