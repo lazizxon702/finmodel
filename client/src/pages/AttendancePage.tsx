@@ -17,7 +17,7 @@ import {
   Textarea,
   cn,
 } from '../components/ui';
-import { AttendanceCard, ATT_TONE } from '../components/attendance/AttendanceCard';
+import { AttendanceCard, ATT_TONE, fmtHours } from '../components/attendance/AttendanceCard';
 import { formatDate, todayYmd } from '../utils/format';
 import { monthLabel, shiftYm } from '../services/periods';
 
@@ -28,6 +28,8 @@ interface Cell {
   share: number | null;
   checkIn?: string | null;
   checkOut?: string | null;
+  /** Ishlagan daqiqa */
+  minutes?: number;
   geo?: boolean;
   corrected?: boolean;
   correctReason?: string | null;
@@ -40,11 +42,15 @@ interface Row {
   cells: Cell[];
   avgShare: number | null;
   absent: number;
+  workedMinutes: number;
+  normMinutes: number;
+  balanceMinutes: number;
 }
 interface Grid {
   ym: string;
   days: string[];
   canManage: boolean;
+  dailyHours?: number;
   employees: Row[];
 }
 interface Leave {
@@ -60,6 +66,7 @@ interface Leave {
 
 // Katak rangi: holat bo'yicha (yumshoq fon + to'q matn)
 const CELL: Record<string, string> = {
+  PRESENT: 'bg-success-soft text-success',
   ON_TIME: 'bg-success-soft text-success',
   LATE_50: 'bg-warning-soft text-warning',
   LATE_0: 'bg-danger-soft text-danger',
@@ -72,9 +79,11 @@ const CELL: Record<string, string> = {
   NONE: 'text-fg-muted/40',
 };
 const CELL_MARK: Record<string, string> = {
-  ON_TIME: '✓', LATE_50: '½', LATE_0: '0', EARLY_LEAVE: '↩', UNEXCUSED: '✕', ABSENT: '?', EXCUSED: 'R', DAY_OFF: '·', PENDING: '…', NONE: '',
+  PRESENT: '✓', ON_TIME: '✓', LATE_50: '½', LATE_0: '0', EARLY_LEAVE: '↩', UNEXCUSED: '✕', ABSENT: '?', EXCUSED: 'R', DAY_OFF: '·', PENDING: '…', NONE: '',
 };
-const FIX_STATUSES = ['ON_TIME', 'LATE_50', 'LATE_0', 'EARLY_LEAVE', 'EXCUSED', 'UNEXCUSED', 'DAY_OFF'];
+const FIX_STATUSES = ['PRESENT', 'EXCUSED', 'UNEXCUSED', 'DAY_OFF'];
+/** Katakdagi soat: 6.5 */
+const cellHours = (m?: number) => (m && m > 0 ? String(Math.round((m / 60) * 10) / 10) : '');
 const LEAVE_TONE: Record<string, 'warning' | 'success' | 'danger'> = { PENDING: 'warning', APPROVED: 'success', REJECTED: 'danger' };
 
 /** Rasm token bilan yuklanadi (img src sarlavha yubora olmaydi) */
@@ -113,6 +122,8 @@ export const AttendancePage: React.FC = () => {
   const [picked, setPicked] = useState<{ row: Row; cell: Cell } | null>(null);
   const [fixStatus, setFixStatus] = useState('');
   const [fixReason, setFixReason] = useState('');
+  const [fixIn, setFixIn] = useState('');
+  const [fixOut, setFixOut] = useState('');
   const [fixError, setFixError] = useState('');
   const [fixBusy, setFixBusy] = useState(false);
   const [leaves, setLeaves] = useState<Leave[]>([]);
@@ -157,7 +168,9 @@ export const AttendancePage: React.FC = () => {
   const openCell = (row: Row, cell: Cell) => {
     if (cell.status === 'NONE' || cell.status === 'PENDING') return;
     setPicked({ row, cell });
-    setFixStatus(cell.status === 'ABSENT' ? 'EXCUSED' : cell.status);
+    setFixStatus(cell.status === 'ABSENT' ? 'EXCUSED' : FIX_STATUSES.includes(cell.status) ? cell.status : 'PRESENT');
+    setFixIn(cell.checkIn || '');
+    setFixOut(cell.checkOut || '');
     setFixReason('');
     setFixError('');
   };
@@ -167,7 +180,11 @@ export const AttendancePage: React.FC = () => {
     setFixBusy(true);
     setFixError('');
     try {
-      await axios.post('/api/attendance/day', { employeeId: picked.row.id, ymd: picked.cell.ymd, status: fixStatus, reason: fixReason });
+      await axios.post('/api/attendance/day', {
+        employeeId: picked.row.id, ymd: picked.cell.ymd, status: fixStatus, reason: fixReason,
+        ...(fixStatus === 'PRESENT' && fixIn && fixIn !== picked.cell.checkIn ? { checkIn: fixIn } : {}),
+        ...(fixStatus === 'PRESENT' && fixOut && fixOut !== picked.cell.checkOut ? { checkOut: fixOut } : {}),
+      });
       setPicked(null);
       await loadGrid();
     } catch (e: any) {
@@ -282,7 +299,7 @@ export const AttendancePage: React.FC = () => {
               </div>
             )}
             <div className="flex flex-1 flex-wrap items-center justify-end gap-x-3 gap-y-1 text-xs text-fg-muted">
-              {['ON_TIME', 'LATE_50', 'LATE_0', 'EARLY_LEAVE', 'ABSENT', 'EXCUSED', 'UNEXCUSED', 'DAY_OFF'].map((s) => (
+              {['PRESENT', 'ABSENT', 'EXCUSED', 'UNEXCUSED', 'DAY_OFF'].map((s) => (
                 <span key={s} className="inline-flex items-center gap-1">
                   <span className={cn('inline-flex h-5 w-5 items-center justify-center rounded text-[10px] font-bold', CELL[s])}>{CELL_MARK[s]}</span>
                   {t(`att.status.${s}`)}
@@ -311,7 +328,9 @@ export const AttendancePage: React.FC = () => {
                         {Number(d.slice(8))}
                       </th>
                     ))}
-                    <th className="border-b border-line bg-surface-2 px-3 py-2 text-right font-semibold text-fg-secondary">{t('att.col_avg')}</th>
+                    {(['att.col_worked', 'att.col_norm', 'att.col_balance', 'att.col_pct'] as const).map((k) => (
+                      <th key={k} className="whitespace-nowrap border-b border-line bg-surface-2 px-2 py-2 text-right font-semibold text-fg-secondary">{t(k)}</th>
+                    ))}
                   </tr>
                 </thead>
                 <tbody>
@@ -326,26 +345,31 @@ export const AttendancePage: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => openCell(row, c)}
-                            title={`${t(`att.status.${c.status}`)}${c.checkIn ? ` ${c.checkIn}` : ''}${c.checkOut ? `–${c.checkOut}` : ''}`}
+                            title={`${t(`att.status.${c.status}`)}${c.checkIn ? ` ${c.checkIn}` : ''}${c.checkOut ? `–${c.checkOut}` : ''}${c.minutes ? ` · ${fmtHours(c.minutes)}` : ''}`}
                             className={cn(
-                              'relative inline-flex h-7 w-7 items-center justify-center rounded-md text-[11px] font-bold',
-                              CELL[c.status],
+                              'relative inline-flex h-7 min-w-[1.75rem] items-center justify-center rounded-md px-0.5 text-[11px] font-bold tabular-nums',
+                              // kelgan kun — eski "kech" belgilari ham erkin rejimda oddiy "Keldi" rangida
+                              CELL[c.checkIn ? 'PRESENT' : c.status],
                               (c.status === 'NONE' || c.status === 'PENDING') && 'cursor-default'
                             )}
                           >
-                            {CELL_MARK[c.status]}
+                            {c.checkIn ? cellHours(c.minutes) || CELL_MARK[c.status] : CELL_MARK[c.status]}
                             {c.geo && <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-violet-solid" aria-label={t('att.geo_mark')} />}
                             {c.corrected && <span className="absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full bg-warning-solid" aria-label={t('att.corrected')} />}
                           </button>
                         </td>
                       ))}
-                      <td className="border-b border-line px-3 py-1.5 text-right">
-                        <span className="fm-num text-[13px] font-semibold text-fg">{row.avgShare === null ? '—' : `${row.avgShare}%`}</span>
+                      <td className="border-b border-line px-2 py-1.5 text-right fm-num text-[13px] font-semibold text-fg">{fmtHours(row.workedMinutes || 0)}</td>
+                      <td className="border-b border-line px-2 py-1.5 text-right fm-num text-[13px] text-fg-secondary">{fmtHours(row.normMinutes || 0)}</td>
+                      <td className={cn('border-b border-line px-2 py-1.5 text-right fm-num text-[13px] font-semibold', (row.balanceMinutes || 0) < 0 ? 'text-danger' : 'text-success')}>
+                        {(row.balanceMinutes || 0) > 0 ? '+' : ''}{fmtHours(row.balanceMinutes || 0)}
                       </td>
+                      <td className="border-b border-line px-2 py-1.5 text-right fm-num text-[13px] text-fg">{row.avgShare === null ? '—' : `${row.avgShare}%`}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
+              <p className="px-3 pt-3 text-xs text-fg-muted">{t('att.hours_hint', { hours: grid?.dailyHours ?? 7 })}</p>
             </div>
           )}
         </Card>
@@ -413,6 +437,7 @@ export const AttendancePage: React.FC = () => {
               </Badge>
               {picked.cell.checkIn && <span className="fm-num text-sm font-semibold">{t('att.in_at', { time: picked.cell.checkIn })}</span>}
               {picked.cell.checkOut && <span className="fm-num text-sm font-semibold">{t('att.out_at', { time: picked.cell.checkOut })}</span>}
+              {!!picked.cell.minutes && <span className="fm-num text-sm text-fg-secondary">{t('att.worked_cell', { time: fmtHours(picked.cell.minutes) })}</span>}
               {picked.cell.geo && <Badge tone="violet">{t('att.geo_mark')}</Badge>}
               {picked.cell.corrected && <Badge tone="warning">{t('att.corrected')}</Badge>}
             </div>
@@ -436,6 +461,16 @@ export const AttendancePage: React.FC = () => {
                     ))}
                   </Select>
                 </Field>
+                {fixStatus === 'PRESENT' && (
+                  <div className="grid grid-cols-2 gap-3">
+                    <Field label={t('att.fix_in')}>
+                      <Input type="time" value={fixIn} onChange={(e) => setFixIn(e.target.value)} />
+                    </Field>
+                    <Field label={t('att.fix_out')}>
+                      <Input type="time" value={fixOut} onChange={(e) => setFixOut(e.target.value)} />
+                    </Field>
+                  </div>
+                )}
                 <Field label={t('att.fix_reason')} required>
                   <Textarea value={fixReason} onChange={(e) => setFixReason(e.target.value)} rows={2} maxLength={500} />
                 </Field>

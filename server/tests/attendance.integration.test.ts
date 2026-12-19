@@ -86,51 +86,54 @@ describe.skipIf(!LOCAL)('Davomat API (faqat lokal baza)', () => {
     await new Promise((r) => server.close(r));
   });
 
-  it('"Keldim": 08:00 dan oldin yo\'q; begona IP rad; selfisiz rad; 10:01 → Kech (50%); kuniga bir marta', async () => {
+  it('"Keldim": 08:00 dan oldin yo\'q; begona IP rad; selfisiz rad; kech qolish yo\'q — "Keldi"; kuniga bir marta', async () => {
     vi.setSystemTime(at('07:30'));
     expect((await api(userId, 'REGISTRATURA', 'POST', '/api/attendance/check-in', { selfie: SELFIE })).status).toBe(400);
     vi.setSystemTime(at('10:01'));
     const foreign = await api(userId, 'REGISTRATURA', 'POST', '/api/attendance/check-in', { selfie: SELFIE }, '5.5.5.5');
     expect(foreign.status).toBe(403);
     expect((foreign.data as any).code).toBe('PLACE');
-    // begona IP + ofisdan uzoq geolokatsiya — rad
     expect((await api(userId, 'REGISTRATURA', 'POST', '/api/attendance/check-in', { selfie: SELFIE, lat: 41.4, lng: 69.3 }, '5.5.5.5')).status).toBe(403);
     const noSelfie = await api(userId, 'REGISTRATURA', 'POST', '/api/attendance/check-in', {});
     expect((noSelfie.data as any).code).toBe('SELFIE');
     const ok = await api(userId, 'REGISTRATURA', 'POST', '/api/attendance/check-in', { selfie: SELFIE });
     expect(ok.status).toBe(201);
-    expect(ok.data).toMatchObject({ status: 'LATE_50', share: 50, checkIn: '10:01', method: 'IP' });
+    // Erkin ish vaqti (19.12.2026): kech qolish jarimasi yo'q
+    expect(ok.data).toMatchObject({ status: 'PRESENT', share: null, checkIn: '10:01', method: 'IP' });
     expect((await api(userId, 'REGISTRATURA', 'POST', '/api/attendance/check-in', { selfie: SELFIE })).status).toBe(409);
+    vi.setSystemTime(at('12:01'));
+    const today = await api(userId, 'REGISTRATURA', 'GET', '/api/attendance/today');
+    expect((today.data as any).workedMinutes).toBe(120);
   });
 
-  it('ariza: xodim beradi, ops tasdiqlaydi; tasdiqlangan "Erta ketish" bilan 20:00 dan oldin ketish jarimasiz', async () => {
+  it('ariza: xodim beradi, ops tasdiqlaydi; 16:30 da ketish — "Erta ketdi" yo\'q, soat sanaladi', async () => {
     vi.setSystemTime(at('15:00'));
     expect((await api(userId, 'REGISTRATURA', 'POST', '/api/attendance/leave', { kind: 'EARLY_LEAVE', ymd: DAY, reason: 'x' })).status).toBe(400);
     expect((await api(userId, 'REGISTRATURA', 'POST', '/api/attendance/leave', { kind: 'EARLY_LEAVE', ymd: DAY, reason: 'Shifokorga borishim kerak' })).status).toBe(201);
     const list = await api(bossId, 'COO', 'GET', '/api/attendance/leave?status=PENDING');
     const leave = (list.data as any).items.find((l: any) => l.employeeId === employeeId);
     expect(leave).toBeTruthy();
-    // xodimning o'zi tasdiqlay olmaydi; rad etishda sabab majburiy
     expect((await api(userId, 'REGISTRATURA', 'POST', `/api/attendance/leave/${leave.id}/decide`, { approve: true })).status).toBe(403);
     expect((await api(bossId, 'COO', 'POST', `/api/attendance/leave/${leave.id}/decide`, { approve: false })).status).toBe(400);
     expect((await api(bossId, 'COO', 'POST', `/api/attendance/leave/${leave.id}/decide`, { approve: true })).status).toBe(200);
 
     vi.setSystemTime(at('16:30'));
-    // "Ketdim" — begona IP, lekin ofis radiusidagi geolokatsiya: qabul qilinadi va "geo" deb belgilanadi
     const out = await api(userId, 'REGISTRATURA', 'POST', '/api/attendance/check-out', { selfie: SELFIE, lat: 41.3115, lng: 69.2406 }, '5.5.5.5');
     expect(out.status).toBe(200);
-    expect(out.data).toMatchObject({ status: 'LATE_50', share: 50, checkOut: '16:30', method: 'GEO' });
+    expect(out.data).toMatchObject({ status: 'PRESENT', share: null, checkOut: '16:30', method: 'GEO' });
   });
 
-  it('oy jadvali: xodim faqat o\'zini ko\'radi; ops hammani; selfi va Excel; tuzatish faqat ops, sabab bilan', async () => {
-    vi.setSystemTime(at('18:00'));
+  it('oy jadvali: soatlar, xodim faqat o\'zini ko\'radi; ops hammani; selfi va Excel; tuzatish (vaqt bilan) faqat ops, sabab bilan', async () => {
+    vi.setSystemTime(at('21:30'));
     const mine = await api(userId, 'REGISTRATURA', 'GET', '/api/attendance/month?ym=2032-05');
     expect((mine.data as any).employees.map((e: any) => e.id)).toEqual([employeeId]);
-    const cell = (mine.data as any).employees[0].cells.find((c: any) => c.ymd === DAY);
-    expect(cell).toMatchObject({ status: 'LATE_50', checkIn: '10:01', checkOut: '16:30', geo: true });
+    const row0 = (mine.data as any).employees[0];
+    const cell = row0.cells.find((c: any) => c.ymd === DAY);
+    expect(cell).toMatchObject({ status: 'PRESENT', checkIn: '10:01', checkOut: '16:30', geo: true, minutes: 389 });
+    // 7 soat norma, 6:29 ishladi → −31 daqiqa
+    expect(row0).toMatchObject({ workedMinutes: 389, normMinutes: 420, balanceMinutes: -31, avgShare: 93 });
     expect(cell.selfies.map((s: any) => s.kind).sort()).toEqual(['IN', 'OUT']);
-    // qabuldan oldingi kun — bo'sh; ertangi kun — bo'sh
-    expect((mine.data as any).employees[0].cells.find((c: any) => c.ymd === '2032-05-10').status).toBe('NONE');
+    expect(row0.cells.find((c: any) => c.ymd === '2032-05-10').status).toBe('NONE');
     expect((mine.data as any).canManage).toBe(false);
 
     const all = await api(bossId, 'COO', 'GET', '/api/attendance/month?ym=2032-05');
@@ -146,42 +149,50 @@ describe.skipIf(!LOCAL)('Davomat API (faqat lokal baza)', () => {
     expect(xlsx.type).toContain('spreadsheetml');
     expect((xlsx.data as ArrayBuffer).byteLength).toBeGreaterThan(2000);
 
-    const fix = { employeeId, ymd: DAY, status: 'ON_TIME', reason: 'Tizim xatosi: xodim 9:50 da kelgan' };
+    const fix = { employeeId, ymd: DAY, status: 'PRESENT', checkOut: '17:01', reason: "Ketdim bosishni unutgan, 17:01 da ketgan" };
     expect((await api(userId, 'REGISTRATURA', 'POST', '/api/attendance/day', fix)).status).toBe(403);
     expect((await api(bossId, 'COO', 'POST', '/api/attendance/day', { ...fix, reason: '' })).status).toBe(400);
-    expect((await api(bossId, 'COO', 'POST', '/api/attendance/day', fix)).data).toMatchObject({ status: 'ON_TIME', share: 100 });
+    expect((await api(bossId, 'COO', 'POST', '/api/attendance/day', { ...fix, checkOut: '25:00' })).status).toBe(400);
+    expect((await api(bossId, 'COO', 'POST', '/api/attendance/day', fix)).data).toMatchObject({ status: 'PRESENT', share: null });
     const log = await prisma.auditLog.findFirst({ where: { entity: 'WorkDay', userId: bossId }, orderBy: { createdAt: 'desc' } });
-    expect(log?.oldValues).toMatchObject({ status: 'LATE_50' });
-    expect(log?.newValues).toMatchObject({ status: 'ON_TIME', reason: fix.reason });
+    expect(log?.oldValues).toMatchObject({ checkOut: '16:30' });
+    expect(log?.newValues).toMatchObject({ checkOut: '17:01', reason: fix.reason });
+    const after = await api(bossId, 'COO', 'GET', '/api/attendance/month?ym=2032-05');
+    expect((after.data as any).employees.find((e: any) => e.id === employeeId)).toMatchObject({ workedMinutes: 420, balanceMinutes: 0, avgShare: 100 });
   });
 
-  it('"Kelmadi": ertasi kuni belgi yo\'q — 12:00 dan keyin Kelmadi; ops Sababsiz deb belgilaydi (0%)', async () => {
+  it('"Kelmadi": ertasi kuni belgi yo\'q — 21:00 gacha kutiladi, keyin Kelmadi (norma 7 soat qo\'shiladi)', async () => {
     vi.setSystemTime(new Date('2032-05-12T12:30:00+05:00'));
-    const grid = await api(bossId, 'COO', 'GET', '/api/attendance/month?ym=2032-05');
-    const row = (grid.data as any).employees.find((e: any) => e.id === employeeId);
-    expect(row.cells.find((c: any) => c.ymd === '2032-05-12').status).toBe('ABSENT');
-    const r = await api(bossId, 'COO', 'POST', '/api/attendance/day', { employeeId, ymd: '2032-05-12', status: 'UNEXCUSED', reason: 'Ogohlantirmasdan kelmadi' });
-    expect(r.data).toMatchObject({ status: 'UNEXCUSED', share: 0 });
-  });
-
-  it('shaxsiy grafik 13:00–20:00 (dam olish — shanba): 13:00 da o\'z vaqtida, 12:30 da Kelmadi emas, 19:00 da erta ketdi, shanba — dam olish', async () => {
-    await prisma.employee.update({ where: { id: employeeId }, data: { workStart: '13:00', workEnd: '20:00', weeklyDayOff: 6 } });
-    // 13.05.2032 — payshanba
-    vi.setSystemTime(new Date('2032-05-13T12:30:00+05:00'));
     let grid = await api(bossId, 'COO', 'GET', '/api/attendance/month?ym=2032-05');
     let row = (grid.data as any).employees.find((e: any) => e.id === employeeId);
-    expect(row.cells.find((c: any) => c.ymd === '2032-05-13').status).toBe('PENDING');
-    vi.setSystemTime(new Date('2032-05-13T13:00:00+05:00'));
-    const inn = await api(userId, 'REGISTRATURA', 'POST', '/api/attendance/check-in', { selfie: SELFIE });
-    expect(inn.data).toMatchObject({ status: 'ON_TIME', share: 100 });
-    vi.setSystemTime(new Date('2032-05-13T19:00:00+05:00'));
-    const out = await api(userId, 'REGISTRATURA', 'POST', '/api/attendance/check-out', { selfie: SELFIE });
-    expect(out.data).toMatchObject({ status: 'EARLY_LEAVE', share: 0 });
-    // 15.05.2032 — shanba: dam olish kuni, Kelmadi chiqmaydi
-    vi.setSystemTime(new Date('2032-05-15T18:00:00+05:00'));
+    expect(row.cells.find((c: any) => c.ymd === '2032-05-12').status).toBe('PENDING');
+    vi.setSystemTime(new Date('2032-05-12T21:10:00+05:00'));
     grid = await api(bossId, 'COO', 'GET', '/api/attendance/month?ym=2032-05');
     row = (grid.data as any).employees.find((e: any) => e.id === employeeId);
+    expect(row.cells.find((c: any) => c.ymd === '2032-05-12').status).toBe('ABSENT');
+    expect(row).toMatchObject({ workedMinutes: 420, normMinutes: 840, balanceMinutes: -420 });
+    expect((await api(userId, 'REGISTRATURA', 'POST', '/api/attendance/check-in', { selfie: SELFIE })).status).toBe(400);
+  });
+
+  it('erkin oyna 09:00–21:00: 08:30 kelsa 09:00 dan sanaladi; ertasi kun ko\'p ishlasa — oy balansi tenglashadi; dam olish normaga kirmaydi', async () => {
+    await prisma.employee.update({ where: { id: employeeId }, data: { workStart: '13:00', workEnd: '20:00', weeklyDayOff: 6 } });
+    // 12.05 — Sababsiz (normada qoladi), 13.05 (payshanba): 08:30–19:00 → 10 soat (09:00 dan)
+    await api(bossId, 'COO', 'POST', '/api/attendance/day', { employeeId, ymd: '2032-05-12', status: 'UNEXCUSED', reason: 'Ogohlantirmasdan kelmadi' });
+    vi.setSystemTime(new Date('2032-05-13T08:30:00+05:00'));
+    expect((await api(userId, 'REGISTRATURA', 'POST', '/api/attendance/check-in', { selfie: SELFIE })).data).toMatchObject({ status: 'PRESENT' });
+    vi.setSystemTime(new Date('2032-05-13T19:00:00+05:00'));
+    expect((await api(userId, 'REGISTRATURA', 'POST', '/api/attendance/check-out', { selfie: SELFIE })).data).toMatchObject({ status: 'PRESENT' });
+    // 14.05 (juma): 18:00 kelib "Ketdim" bosmagan — 21:00 da yopiladi (3 soat)
+    vi.setSystemTime(new Date('2032-05-14T18:00:00+05:00'));
+    await api(userId, 'REGISTRATURA', 'POST', '/api/attendance/check-in', { selfie: SELFIE });
+    // 15.05 — shanba, dam olish
+    vi.setSystemTime(new Date('2032-05-15T22:00:00+05:00'));
+    const grid = await api(bossId, 'COO', 'GET', '/api/attendance/month?ym=2032-05');
+    const row = (grid.data as any).employees.find((e: any) => e.id === employeeId);
+    expect(row.cells.find((c: any) => c.ymd === '2032-05-13').minutes).toBe(600);
+    expect(row.cells.find((c: any) => c.ymd === '2032-05-14').minutes).toBe(180);
     expect(row.cells.find((c: any) => c.ymd === '2032-05-15').status).toBe('DAY_OFF');
-    expect(row.cells.find((c: any) => c.ymd === '2032-05-14').status).toBe('ABSENT');
+    // ishladi 7+0+10+3 = 20 soat; norma 4 kun × 7 = 28 soat
+    expect(row).toMatchObject({ workedMinutes: 1200, normMinutes: 1680, balanceMinutes: -480 });
   });
 });

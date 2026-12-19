@@ -1594,7 +1594,12 @@ export const WORK_RULE_DEFAULTS = {
   attLate50Until: '10:15', // shu vaqtgacha (shu daqiqa ham) — Kech (50%); keyin — Kech (0%)
   attAbsentAfter: '12:00', // shu vaqtgacha belgi bo'lmasa — Kelmadi
   attLeaveFrom: '20:00', // bundan oldin "Ketdim" (tasdiqlangan arizasiz) — Erta ketdi (0%)
-  attNotifyAt: '10:05', // operatsion menejerga belgi qo'ymaganlar ro'yxati
+  attNotifyAt: '10:05', // (eski qat'iy rejim) operatsion menejerga belgi qo'ymaganlar ro'yxati
+  // Erkin ish vaqti (egasi, 19.12.2026): xodim shu oraliqda istalgan vaqtda keladi/ketadi, faqat ishlagan soat sanaladi;
+  // kunlik norma — oy oxirida jami ishlagan soat bilan solishtiriladi (bir kun kam, ertasi ko'p — tenglashadi)
+  attWindowFrom: '09:00', // shu vaqtdan oldingi vaqt hisoblanmaydi
+  attWindowTo: '21:00', // "Ketdim" bosilmasa kun shu vaqtda yopiladi
+  attDailyHours: '7', // kunlik norma, soat
   officeIps: '', // ofis IP-manzillari, vergul bilan
   officeLat: '', // ofis koordinatalari (zaxira: geolokatsiya)
   officeLng: '',
@@ -1610,8 +1615,8 @@ export const WORK_RULE_DEFAULTS = {
 export type WorkRuleKey = keyof typeof WORK_RULE_DEFAULTS;
 export type WorkRules = Record<WorkRuleKey, string>;
 export const WORK_RULE_KEYS = Object.keys(WORK_RULE_DEFAULTS) as WorkRuleKey[];
-const TIME_RULES: WorkRuleKey[] = ['attOpenFrom', 'attOnTimeUntil', 'attLate50Until', 'attAbsentAfter', 'attLeaveFrom', 'attNotifyAt'];
-const NUMBER_RULES: WorkRuleKey[] = ['officeRadiusM', 'selfieKeepDays', 'taskAcceptHours', 'taskCheckHours', 'taskRemindMinutes', 'dealGoodsDays', 'dealStageMinutes'];
+const TIME_RULES: WorkRuleKey[] = ['attOpenFrom', 'attOnTimeUntil', 'attLate50Until', 'attAbsentAfter', 'attLeaveFrom', 'attNotifyAt', 'attWindowFrom', 'attWindowTo'];
+const NUMBER_RULES: WorkRuleKey[] = ['attDailyHours', 'officeRadiusM', 'selfieKeepDays', 'taskAcceptHours', 'taskCheckHours', 'taskRemindMinutes', 'dealGoodsDays', 'dealStageMinutes'];
 
 /** Sozlama qiymatini tekshiradi: to'g'ri bo'lsa tozalangan qiymat, aks holda xato matni */
 export function cleanWorkRule(key: WorkRuleKey, raw: unknown): { value: string } | { error: string } {
@@ -2630,4 +2635,56 @@ export function ddsEditableFields(scope: DdsEditScope): string[] {
   if (scope === 'CHECK') return ['dateTime', 'account', 'description', 'extra'];
   if (scope === 'NOTE') return ['description', 'extra'];
   return [];
+}
+
+
+// ─────────────── Erkin ish vaqti: soat hisobi (egasi, 19.12.2026) ───────────────
+
+/** Ish oynasi (daqiqa) va kunlik norma (daqiqa) */
+export function attendanceWindow(rules: WorkRules): { from: number; to: number; normMinutes: number } {
+  const from = hmToMinutes(rules.attWindowFrom || '09:00');
+  const to = hmToMinutes(rules.attWindowTo || '21:00');
+  const hours = Number(rules.attDailyHours);
+  return { from, to: Math.max(to, from), normMinutes: Math.round((Number.isFinite(hours) && hours > 0 ? hours : 7) * 60) };
+}
+
+/**
+ * Kunda ishlangan daqiqalar: [keldi, ketdi] oraliq ish oynasi bilan kesiladi.
+ * "Ketdim" bosilmagan bo'lsa: kun tugagan bo'lsa — oyna oxirigacha, bugun bo'lsa — hozirgacha.
+ */
+export function workedMinutes(
+  inMin: number | null,
+  outMin: number | null,
+  rules: WorkRules,
+  opts: { isToday: boolean; nowMinutes: number }
+): number {
+  if (inMin === null) return 0;
+  const w = attendanceWindow(rules);
+  const start = Math.max(inMin, w.from);
+  const rawEnd = outMin !== null ? outMin : opts.isToday ? opts.nowMinutes : w.to;
+  const end = Math.min(rawEnd, w.to);
+  return Math.max(0, end - start);
+}
+
+/**
+ * Kun normaga kiradimi: dam olish, ruxsatli kun, ishga qabuldan oldingi/kelajak kun — yo'q;
+ * bugun — faqat ish oynasi tugagach (aks holda kun o'rtasida "kam ishladi" chiqib qoladi).
+ */
+export function dayCountsForNorm(status: string, ymd: string, now: { ymd: string; minutes: number }, rules: WorkRules): boolean {
+  if (['DAY_OFF', 'EXCUSED', 'NONE', 'PENDING'].includes(status)) return false;
+  if (ymd > now.ymd) return false;
+  if (ymd === now.ymd && now.minutes < attendanceWindow(rules).to) return false;
+  return true;
+}
+
+/** Oylik balans: ishlagan − norma (daqiqa), foiz = ishlagan / norma (100 dan oshmaydi; norma 0 bo'lsa null) */
+export function attendanceBalance(workedMin: number, normMin: number): { balanceMinutes: number; percent: number | null } {
+  return { balanceMinutes: workedMin - normMin, percent: normMin > 0 ? Math.min(100, Math.round((workedMin / normMin) * 100)) : null };
+}
+
+/** Daqiqani "7:30" ko'rinishida (manfiy — "−1:15") */
+export function formatHours(minutes: number): string {
+  const sign = minutes < 0 ? '−' : '';
+  const m = Math.abs(Math.round(minutes));
+  return `${sign}${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
 }

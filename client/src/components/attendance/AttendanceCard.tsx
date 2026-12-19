@@ -4,7 +4,14 @@ import { Camera, LogIn, LogOut, MapPin } from 'lucide-react';
 import { useTranslation } from '../../context/LanguageContext';
 import { Badge, Button, Card, Modal, type Tone } from '../ui';
 
+/** Daqiqa → "7:30" (manfiy — "−1:15") */
+export const fmtHours = (minutes: number) => {
+  const m = Math.abs(Math.round(minutes));
+  return `${minutes < 0 ? '−' : ''}${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
+};
+
 export const ATT_TONE: Record<string, Tone> = {
+  PRESENT: 'success',
   ON_TIME: 'success',
   LATE_50: 'warning',
   LATE_0: 'danger',
@@ -24,7 +31,9 @@ interface Today {
   day?: { status: string; share: number | null; checkIn: string | null; checkOut: string | null } | null;
   canCheckIn?: boolean;
   canCheckOut?: boolean;
-  times?: { openFrom: string; onTimeUntil: string; late50Until: string; leaveFrom: string };
+  times?: { openFrom: string; windowFrom: string; windowTo: string; dailyHours: number };
+  /** Bugun ishlagan daqiqa (erkin ish vaqti) */
+  workedMinutes?: number;
 }
 
 /** Brauzer joylashuvi (ixtiyoriy zaxira: ofis IP mos kelmasa server radius bo'yicha tekshiradi). Rad etilsa — null. */
@@ -151,6 +160,7 @@ export const AttendanceCard: React.FC<{ hideWhenUnlinked?: boolean; onChanged?: 
                   </Badge>
                   {day.checkIn && <span className="fm-num text-sm font-semibold text-fg">{t('att.in_at', { time: day.checkIn })}</span>}
                   {day.checkOut && <span className="fm-num text-sm font-semibold text-fg">{t('att.out_at', { time: day.checkOut })}</span>}
+                  {day.checkIn && <span className="fm-num text-sm text-fg-secondary">{t('att.worked_today', { time: fmtHours(today.workedMinutes || 0) })}</span>}
                 </>
               ) : today.isDayOff ? (
                 <span className="text-sm text-fg-muted">{t('att.day_off')}</span>
@@ -160,7 +170,7 @@ export const AttendanceCard: React.FC<{ hideWhenUnlinked?: boolean; onChanged?: 
             </div>
             {today.times && (
               <p className="mt-1.5 text-xs text-fg-muted">
-                {t('att.times_hint', { onTime: today.times.onTimeUntil, late: today.times.late50Until, leave: today.times.leaveFrom })}
+                {t('att.times_hint', { from: today.times.windowFrom, to: today.times.windowTo, hours: today.times.dailyHours })}
               </p>
             )}
           </div>

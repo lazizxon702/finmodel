@@ -10,12 +10,11 @@ const GROUPS: { title: string; keys: { key: string; type: 'time' | 'number' | 't
   {
     title: 'rules.group_att',
     keys: [
+      // Erkin ish vaqti (19.12.2026): kech qolish/erta ketish yo'q — oyna va kunlik norma
+      { key: 'attWindowFrom', type: 'time' },
+      { key: 'attWindowTo', type: 'time' },
+      { key: 'attDailyHours', type: 'number' },
       { key: 'attOpenFrom', type: 'time' },
-      { key: 'attOnTimeUntil', type: 'time' },
-      { key: 'attLate50Until', type: 'time' },
-      { key: 'attAbsentAfter', type: 'time' },
-      { key: 'attLeaveFrom', type: 'time' },
-      { key: 'attNotifyAt', type: 'time' },
     ],
   },
   {
