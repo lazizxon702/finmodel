@@ -49,6 +49,7 @@ import staffRoutes from './routes/staff.routes';
 import attendanceRoutes from './routes/attendance.routes';
 import metaRoutes from './routes/meta.routes';
 import performanceRoutes from './routes/performance.routes';
+import productModelsRoutes from './routes/productModels.routes';
 
 const app = express();
 
@@ -103,6 +104,7 @@ app.use('/api/staff', staffRoutes);
 app.use('/api/attendance', attendanceRoutes);
 app.use('/api/meta', metaRoutes);
 app.use('/api/performance', performanceRoutes);
+app.use('/api/product-models', productModelsRoutes);
 
 // Health check
 app.get('/api/health', (req, res) => {

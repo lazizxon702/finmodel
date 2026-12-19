@@ -1,3 +1,4 @@
+import { listProductModels } from '../services/productModels.service';
 import { lockedSchemeOf, moneyViewsFor, shareFieldsOf } from '../services/profitRules.service';
 import { Router, Response } from 'express';
 import { AccountType, ApprovalStatus, DdsSource, DealStatus, PaymentStatus, Prisma, Role } from '@prisma/client';
@@ -526,6 +527,12 @@ export function maskTotalsForRole<T extends Record<string, any>>(totals: T, role
 }
 
 /** Bitimni klientga yuboriladigan ko'rinishga keltiradi (items, dateTimeLabel, tozalangan ism/telefon) */
+/** "Boshqa tovar" faqat tugmalardan (egasi, 19.12.2026). Avtotestda — faqat PRODUCT_MODELS=on bilan (eski testlar erkin nom yozadi) */
+async function productModelsForCheck() {
+  if (process.env.VITEST && process.env.PRODUCT_MODELS !== 'on') return null;
+  return listProductModels();
+}
+
 export function serializeDeal(deal: any) {
   const { ddsTransactions, ...rest } = deal;
   const check = Array.isArray(ddsTransactions) ? ddsTransactions[0] : undefined;
@@ -1784,7 +1791,7 @@ router.post('/', authenticateToken, denyViewer, async (req: AuthRequest, res: Re
     // Tovar katalogdan, telefonda rang va xotira; yozilgan IMEI darhol tekshiriladi (egasi, 29.11.2026 — 3-vazifa).
     // Erkin nom ("Boshqa") — faqat admin, sabab bilan.
     for (const [err, code] of [
-      [productEntryProblem(products.items), 'PRODUCT_RULE'],
+      [productEntryProblem(products.items, [], await productModelsForCheck()), 'PRODUCT_RULE'],
       [await entryImeiProblem(prisma, null, products.items), 'IMEI_RULE'],
     ] as const) {
       if (!err) continue;
@@ -2169,7 +2176,7 @@ router.put('/:id', authenticateToken, denyViewer, async (req: AuthRequest, res: 
     if (products.items) {
       const prevImeis = existing.items.flatMap((i: any) => [i.imei1, i.imei2]).concat([existing.imeiBarcode, existing.imei2]).filter(Boolean) as string[];
       for (const [err, code] of [
-        [productEntryProblem(products.items, existing.items.length ? existing.items : [{ productName: existing.productName, color: existing.color, storageGb: existing.storageGb }]), 'PRODUCT_RULE'],
+        [productEntryProblem(products.items, existing.items.length ? existing.items : [{ productName: existing.productName, color: existing.color, storageGb: existing.storageGb }], await productModelsForCheck()), 'PRODUCT_RULE'],
         [await entryImeiProblem(prisma, id, products.items, prevImeis), 'IMEI_RULE'],
       ] as const) {
         if (!err) continue;

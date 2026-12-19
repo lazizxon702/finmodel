@@ -1,12 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Plus } from 'lucide-react';
+import axios from 'axios';
+import { Check, Plus, X } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 import { PHONE_CATALOG, PRODUCT_CATEGORIES, STANDARD_STORAGES, PhoneModelItem } from '../constants/phoneModels';
 import { useTranslation } from '../context/LanguageContext';
 import { cn } from '../lib/cn';
 import { controlClass } from './ui';
 
-// category — "Boshqa tovar": nom QO'LDA yoziladi (egasi, 01.12.2026); tovar turi ("Noutbuk", "Kir mashina" ...) —
-// ixtiyoriy tezkor tugma, tanlansa nom boshiga qo'shiladi. Ro'yxatda yo'q tovar ham shu yerda yoziladi.
+// category — "Boshqa tovar" (egasi, 19.12.2026): nom qo'lda YOZILMAYDI — tur tugmasi + model tugmasi;
+// ro'yxatda yo'q tovar "Yangi tovar" bilan tugma qilib qo'shiladi (serverda AppSetting product_models).
 type Brand = 'apple' | 'samsung' | 'category';
 
 // Serverdagi productCatalog.looksLikePhone bilan bir xil: qo'lda yozilgan telefonda rang va xotira majburiy
@@ -47,6 +49,26 @@ interface SelectorState {
 }
 
 const DEFAULT_COLORS = ['Black', 'White', 'Silver', 'Gold', 'Blue'];
+
+export interface ProductModelItem {
+  id: string;
+  category: string;
+  name: string;
+}
+// Bir sahifada bir nechta tovar qatori — ro'yxat bir marta yuklanadi
+let modelsCache: Promise<ProductModelItem[]> | null = null;
+const loadModels = (force = false) => {
+  if (!modelsCache || force) {
+    modelsCache = axios
+      .get('/api/product-models')
+      .then((r) => (r.data?.models || []) as ProductModelItem[])
+      .catch((e) => {
+        modelsCache = null;
+        throw e;
+      });
+  }
+  return modelsCache;
+};
 const APPLE_SERIES = Array.from(new Set(PHONE_CATALOG.filter((p) => p.brand === 'apple').map((p) => p.series)));
 
 const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
@@ -169,7 +191,29 @@ export const PhoneSelector: React.FC<PhoneSelectorProps> = ({
   onChange,
 }) => {
   const { t } = useTranslation();
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'ADMIN';
   const [state, setState] = useState<SelectorState>(() => resolveInitial(initialValue, initialColor, initialStorage));
+  // Tahrirda eski (ro'yxatda yo'q) nom o'zgarmasa saqlanadi — server o'zgarmagan qatorni tekshirmaydi
+  const [legacy] = useState(() => {
+    const s = resolveInitial(initialValue, initialColor, initialStorage);
+    return s.brand === 'category' ? { category: s.category, name: s.customModel.trim() } : null;
+  });
+  const [models, setModels] = useState<ProductModelItem[] | null>(null);
+  const [modelsError, setModelsError] = useState('');
+  const [adding, setAdding] = useState(false);
+  const [newName, setNewName] = useState('');
+  const [addError, setAddError] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    loadModels()
+      .then((m) => alive && setModels(m))
+      .catch(() => alive && setModelsError(t('phone.models_load_error')));
+    return () => {
+      alive = false;
+    };
+  }, [t]);
   const patch = (updates: Partial<SelectorState>) => setState((prev) => ({ ...prev, ...updates }));
 
   const { brand, series, model, customModel, category, color, customColor, storage, customStorage } = state;
@@ -186,7 +230,10 @@ export const PhoneSelector: React.FC<PhoneSelectorProps> = ({
     const modelText = customModel.replace(/[^\p{L}\p{N}]/gu, '');
     const missing: string[] = [];
     // Tur tanlanmagan — nomning o'zi to'liq yoziladi (kamida 3 belgi); tur bilan — model/brend (kamida 2)
-    if (brand === 'category' && (modelText.length < (category ? 2 : 3) || !/\p{L}/u.test(modelText))) missing.push(t('phone.need_name'));
+    const inList = Boolean(category && models?.some((m) => m.category === category && norm(m.name) === norm(customModel)));
+    const isLegacy = Boolean(legacy && legacy.name && legacy.category === category && norm(legacy.name) === norm(customModel));
+    if (brand === 'category' && !category && !isLegacy) missing.push(t('phone.need_type'));
+    else if (brand === 'category' && (!modelText || (!inList && !isLegacy))) missing.push(t('phone.need_model'));
     else if ((brand === 'apple' || brand === 'samsung') && !model) missing.push(t('phone.need_model'));
     if (specsRequired && !finalStorage) missing.push(t('phone.need_storage'));
     if (specsRequired && !finalColor) missing.push(t('phone.need_color'));
@@ -199,7 +246,7 @@ export const PhoneSelector: React.FC<PhoneSelectorProps> = ({
       isValid: missing.length === 0,
       missing,
     };
-  }, [brand, model, customModel, category, categoryPhone, color, storage, t]);
+  }, [brand, model, customModel, category, categoryPhone, color, storage, t, models, legacy]);
 
   // Ota komponentga faqat qiymat HAQIQATAN o'zgarganda xabar beramiz — ochilishning o'zi
   // saqlangan mahsulot nomini qayta yozib yubormasligi uchun.
@@ -296,27 +343,124 @@ export const PhoneSelector: React.FC<PhoneSelectorProps> = ({
 
         {brand === 'category' && (
           <div className="mt-2 space-y-2">
-            {/* Nom qo'lda yoziladi; pastdagi turlar — ixtiyoriy (bosilsa nom boshiga qo'shiladi, qayta bosilsa olinadi) */}
-            <input
-              type="text"
-              value={customModel}
-              onChange={(e) => patch({ customModel: e.target.value })}
-              placeholder={t('phone.category_model_placeholder')}
-              aria-label={t('phone.category_model_placeholder')}
-              className={controlClass}
-            />
-            <p className="text-xs text-fg-muted">{t('phone.category_optional')}</p>
+            {/* 19.12.2026: avval tur, keyin model — faqat tugmalar; yangi model "Yangi tovar" bilan qo'shiladi */}
+            <p className="text-xs text-fg-muted">{t('phone.type_select')}</p>
             <div className="flex flex-wrap gap-1.5">
               {PRODUCT_CATEGORIES.map((c) => {
                 const selected = category === c.label;
                 return (
-                  <button key={c.label} type="button" aria-pressed={selected} onClick={() => patch({ category: selected ? '' : c.label })} className={chip(selected)}>
+                  <button
+                    key={c.label}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => {
+                      if (selected) return;
+                      patch({ category: c.label, customModel: legacy && legacy.category === c.label ? legacy.name : '' });
+                      setAdding(false);
+                      setAddError('');
+                    }}
+                    className={chip(selected)}
+                  >
                     {selected && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
                     {c.label}
                   </button>
                 );
               })}
             </div>
+            {legacy && legacy.name && !legacy.category && (
+              <p className="text-xs text-warning">{t('phone.legacy_name', { name: legacy.name })}</p>
+            )}
+            {category && (
+              <>
+                <p className="pt-1 text-xs text-fg-muted">{t('phone.model_select', { type: category })}</p>
+                {modelsError && <p className="text-xs text-danger">{modelsError}</p>}
+                <div className="flex flex-wrap gap-1.5">
+                  {(models || [])
+                    .filter((m) => m.category === category)
+                    .map((m) => {
+                      const selected = norm(customModel) === norm(m.name);
+                      return (
+                        <span key={m.id} className="inline-flex items-center">
+                          <button type="button" aria-pressed={selected} onClick={() => patch({ customModel: m.name })} className={chip(selected)}>
+                            {selected && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
+                            {m.name}
+                          </button>
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              title={t('phone.model_hide')}
+                              aria-label={t('phone.model_hide')}
+                              onClick={async () => {
+                                if (!window.confirm(t('phone.model_hide_confirm', { name: `${m.category} ${m.name}` }))) return;
+                                try {
+                                  await axios.delete(`/api/product-models/${m.id}`);
+                                  setModels(await loadModels(true));
+                                  if (selected) patch({ customModel: '' });
+                                } catch (e: any) {
+                                  window.alert(e?.response?.data?.error || t('phone.models_load_error'));
+                                }
+                              }}
+                              className="ml-0.5 rounded-full p-1 text-fg-muted hover:bg-danger-soft hover:text-danger"
+                            >
+                              <X className="h-3 w-3" aria-hidden="true" />
+                            </button>
+                          )}
+                        </span>
+                      );
+                    })}
+                  {legacy && legacy.category === category && legacy.name && !(models || []).some((m) => m.category === category && norm(m.name) === norm(legacy.name)) && (
+                    <button type="button" aria-pressed={norm(customModel) === norm(legacy.name)} onClick={() => patch({ customModel: legacy.name })} className={chip(norm(customModel) === norm(legacy.name))}>
+                      {norm(customModel) === norm(legacy.name) && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
+                      {legacy.name} <span className="text-fg-muted">({t('phone.legacy_tag')})</span>
+                    </button>
+                  )}
+                  <button type="button" aria-pressed={adding} onClick={() => { setAdding(!adding); setAddError(''); setNewName(''); }} className={chip(adding)}>
+                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                    {t('phone.new_product')}
+                  </button>
+                </div>
+                {adding && (
+                  <div className="space-y-1.5 rounded-control border border-line bg-surface p-2">
+                    <div className="flex gap-2">
+                      <span className="flex shrink-0 items-center text-xs font-medium text-fg-secondary">{category}</span>
+                      <input
+                        type="text"
+                        value={newName}
+                        maxLength={60}
+                        onChange={(e) => setNewName(e.target.value)}
+                        placeholder={t('phone.new_product_placeholder')}
+                        aria-label={t('phone.new_product_placeholder')}
+                        className={controlClass}
+                      />
+                      <button
+                        type="button"
+                        disabled={busy || !newName.trim()}
+                        onClick={async () => {
+                          setBusy(true);
+                          setAddError('');
+                          try {
+                            const r = await axios.post('/api/product-models', { category, name: newName });
+                            setModels(await loadModels(true));
+                            patch({ customModel: r.data.name });
+                            setAdding(false);
+                            setNewName('');
+                          } catch (e: any) {
+                            setAddError(e?.response?.data?.error || t('phone.models_load_error'));
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                        className="shrink-0 rounded-control bg-accent px-3 text-xs font-semibold text-white disabled:opacity-50"
+                      >
+                        {t('phone.new_product_add')}
+                      </button>
+                    </div>
+                    <p className="text-xs text-fg-muted">{t('phone.new_product_hint')}</p>
+                    {addError && <p className="text-xs font-medium text-danger">{addError}</p>}
+                  </div>
+                )}
+              </>
+            )}
           </div>
         )}
 

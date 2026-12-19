@@ -173,4 +173,7 @@ export const PRODUCT_CATEGORIES: ProductCategory[] = [
   { label: 'Konditsioner' },
   { label: 'Kofe mashinka' },
   { label: 'Atir' },
+  // 19.12.2026: cheklarda tez-tez uchraydi (pilesos, dazmol)
+  { label: 'Changyutgich' },
+  { label: 'Dazmol' },
 ];

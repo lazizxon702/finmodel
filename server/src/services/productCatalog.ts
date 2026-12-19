@@ -178,6 +178,9 @@ export const PRODUCT_CATEGORIES: ProductCategory[] = [
   { label: 'Konditsioner' },
   { label: 'Kofe mashinka' },
   { label: 'Atir' },
+  // 19.12.2026: cheklarda tez-tez uchraydi (pilesos, dazmol)
+  { label: 'Changyutgich' },
+  { label: 'Dazmol' },
 ];
 
 const norm = (s: unknown) => String(s ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
@@ -210,7 +213,46 @@ export function productCategoryOf(productName: string): { category: ProductCateg
  *   • tovar turi ("Noutbuk ...") — turidan keyin model/brend yozilishi shart ("Telefon" turida rang va xotira ham);
  *   • boshqa nom — qo'lda yozilgan tovar: to'ldirgich ("-", ".") rad etiladi; telefonga o'xshasa rang va xotira majburiy.
  */
-export function productItemProblem(it: { productName?: string | null; color?: string | null; storageGb?: string | null }): string | null {
+export interface ProductModelRef {
+  category: string;
+  name: string;
+}
+
+/**
+ * "Boshqa tovar" nomi ro'yxatdagi tugmadan tanlanganmi (egasi, 19.12.2026: nom qo'lda yozilmaydi — faqat tugmalar,
+ * yangi tovar tugma qilib qo'shiladi). Nom "<Tur> <model> [xotira] [rang]" ko'rinishida.
+ */
+export function productModelOf(
+  it: { productName?: string | null; color?: string | null; storageGb?: string | null },
+  models: ProductModelRef[]
+): ProductModelRef | null {
+  const cat = productCategoryOf(String(it.productName ?? ''));
+  if (!cat) return null;
+  let rest = norm(cat.rest);
+  for (const suffix of [it.color, it.storageGb]) {
+    const s = norm(suffix);
+    if (s && (rest === s || rest.endsWith(' ' + s))) rest = rest.slice(0, rest.length - s.length).trim();
+  }
+  return models.find((m) => norm(m.category) === norm(cat.category.label) && norm(m.name) === rest) || null;
+}
+
+/** Yangi tovar tugmasi qo'shishdan oldingi tekshiruv (xato matni yoki null) */
+export function productModelProblem(category: string, name: string, existing: ProductModelRef[]): string | null {
+  const cat = PRODUCT_CATEGORIES.find((c) => norm(c.label) === norm(category));
+  if (!cat) return "Tovar turini tanlang";
+  const clean = String(name ?? '').trim().replace(/\s+/g, ' ');
+  const text = clean.replace(/[^\p{L}\p{N}]/gu, '');
+  if (text.length < 2 || !/\p{L}/u.test(text)) return "Tovar nomini to'liq yozing (masalan \"LG F2V5HS2S\")";
+  if (clean.length > 60) return 'Tovar nomi juda uzun (60 belgigacha)';
+  if (norm(clean) === norm(cat.label) || productCategoryOf(clean)) return "Tur nomini qayta yozmang — faqat brend va modelni yozing";
+  if (existing.some((m) => norm(m.category) === norm(cat.label) && norm(m.name) === norm(clean))) return `"${cat.label} ${clean}" ro'yxatda bor — tugmasini tanlang`;
+  return null;
+}
+
+export function productItemProblem(
+  it: { productName?: string | null; color?: string | null; storageGb?: string | null },
+  models?: ProductModelRef[] | null
+): string | null {
   const name = String(it.productName ?? '').trim();
   const color = String(it.color ?? '').trim();
   const storage = String(it.storageGb ?? '').trim();
@@ -221,6 +263,12 @@ export function productItemProblem(it: { productName?: string | null; color?: st
   };
   if (catalogPhoneOf(name)) return needsSpecs();
   const cat = productCategoryOf(name);
+  if (models) {
+    // 19.12.2026 dan: "Boshqa tovar" faqat ro'yxatdagi tugmadan (tur + model); qo'lda yozilgan nom yo'q
+    if (!cat) return `"${label}" — tovarni ro'yxatdan tanlang (Boshqa tovar → tur → model) yoki "Yangi tovar" tugmasi bilan qo'shing`;
+    if (!productModelOf(it, models)) return `"${label}" — ${cat.category.label} ro'yxatida bunday model yo'q: tugmadan tanlang yoki "Yangi tovar" bilan qo'shing`;
+    return cat.category.phone ? needsSpecs() : null;
+  }
   if (cat) {
     // Model matni: kamida 2 belgi va kamida bitta harf (".", "-", "12" kabi to'ldirgich emas)
     const model = cat.rest.replace(/[^\p{L}\p{N}]/gu, '');
@@ -263,14 +311,15 @@ export function needsImei(productName: string | null | undefined): boolean {
  */
 export function productEntryProblem(
   items: { productName?: string | null; color?: string | null; storageGb?: string | null }[],
-  previous: { productName?: string | null; color?: string | null; storageGb?: string | null }[] = []
+  previous: { productName?: string | null; color?: string | null; storageGb?: string | null }[] = [],
+  models?: ProductModelRef[] | null
 ): string | null {
   const key = (x: { productName?: string | null; color?: string | null; storageGb?: string | null }) =>
     [norm(x.productName), norm(x.color), norm(x.storageGb)].join('|');
   const old = new Set(previous.map(key));
   for (const it of items) {
     if (old.has(key(it))) continue;
-    const p = productItemProblem(it);
+    const p = productItemProblem(it, models);
     if (p) return p;
   }
   return null;
