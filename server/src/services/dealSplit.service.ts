@@ -2,7 +2,7 @@ import { lockedSchemeOf } from './profitRules.service';
 import { DealStatus, Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { CalculationService, normalizeDealItems, splitItemCosts } from './calculation.service';
-import { syncStoreDebtForDeal, syncTrustDebtForDeal } from './ledger.service';
+import { syncStoreDebtForDeal, syncTrustDebtForDeal, splitCheckExpenseInTx } from './ledger.service';
 import { loadActiveCommissionRules } from './sale.service';
 
 /**
@@ -150,6 +150,8 @@ export async function splitDealByItems(dealId: string, itemIds: string[], userId
           note: `${d.note ? d.note + ' | ' : ''}"${movedNorm.productName}" №${dealNumber} chekiga ajratildi.`,
         } as any,
       });
+      // Chek chiqimi va faktik berilgan summa ham bo'linadi (17.12.2026, #8616/#8710)
+      await splitCheckExpenseInTx(tx as any, d.id, created.id, calculated > 0 ? moved.calculated / calculated : factor, { createdById: userId || null });
       await syncStoreDebtForDeal(tx as any, d.id);
       await syncStoreDebtForDeal(tx as any, created.id);
       await syncTrustDebtForDeal(tx as any, d.id);

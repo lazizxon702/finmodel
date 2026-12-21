@@ -495,8 +495,37 @@ async function syncAccount(acc: { id: string; adAccountId: string; pageId: strin
       metaLeads: metaLeadCount(r.actions),
     };
     await prisma.metaInsightDaily.upsert({ where: { ymd_adId: { ymd, adId } }, create: { ymd, adId, ...data }, update: data });
-    // Tuzilmada yo'q (o'chirilgan) reklama — nomsiz yozuv, "Agentsiz" bo'lib ko'rinadi
-    await prisma.metaAd.upsert({ where: { adId }, create: { adId, accountId: acc.adAccountId, campaignId: data.campaignId || '', name: `Reklama ${adId}` }, update: {} });
+    // Tuzilmada yo'q reklama — nomlari insights'dan olinadi (agent nom bo'yicha bog'lanishi uchun).
+    // Tuzilmadan kelgan nomlarning ustidan yozilmaydi: faqat bo'sh yoki "Reklama <id>" to'ldirgich bo'lsa.
+    const names = {
+      name: r.ad_name ? String(r.ad_name) : `Reklama ${adId}`,
+      adsetId: r.adset_id ? String(r.adset_id) : null,
+      adsetName: r.adset_name ? String(r.adset_name) : null,
+      campaignName: r.campaign_name ? String(r.campaign_name) : null,
+    };
+    if (data.campaignId && names.campaignName) {
+      // Arxivdagi kampaniya tuzilmada kelmagan bo'lsa — faqat yaratiladi (mavjudiga tegilmaydi)
+      await prisma.metaCampaign.upsert({
+        where: { campaignId: data.campaignId },
+        create: { campaignId: data.campaignId, accountId: acc.adAccountId, name: names.campaignName },
+        update: {},
+      });
+    }
+    const existing = await prisma.metaAd.findUnique({ where: { adId }, select: { name: true, campaignName: true } });
+    if (!existing) {
+      await prisma.metaAd.create({ data: { adId, accountId: acc.adAccountId, campaignId: data.campaignId || '', ...names } });
+    } else if (existing.name === `Reklama ${adId}` || !existing.campaignName) {
+      await prisma.metaAd.update({
+        where: { adId },
+        data: {
+          name: existing.name === `Reklama ${adId}` ? names.name : undefined,
+          adsetId: names.adsetId || undefined,
+          adsetName: names.adsetName || undefined,
+          campaignName: existing.campaignName ? undefined : names.campaignName,
+          campaignId: data.campaignId || undefined,
+        },
+      });
+    }
   }
   await ensureFxRates(currency, [...ymds]);
   // Kechki solishtiruv: formadagi lidlar (webhook o'tkazib yuborganlari)

@@ -31,6 +31,7 @@ export interface AdCounts {
   impressions: number;
   reach: number;
   clicks: number;
+  metaLeads?: number;
   leads: number;
   qualified: number;
   applications: number;
@@ -40,12 +41,19 @@ export interface AdCounts {
   withdrawn: number;
   profit: number;
   agentShare: number;
+  opOrders?: number;
+  opSuccess?: number;
+  opSuccessSum?: number;
 }
 export interface AdMetrics {
   ctr: number | null;
   cpc: number | null;
   cpm: number | null;
   cpl: number | null;
+  costPerMetaLead?: number | null;
+  opConv?: number | null;
+  costPerOpOrder?: number | null;
+  costPerOpSuccess?: number | null;
   costPerApplication: number | null;
   costPerApproved: number | null;
   cac: number | null;

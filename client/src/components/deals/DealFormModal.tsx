@@ -8,7 +8,7 @@ import { useTranslation } from '../../context/LanguageContext';
 import { useAuth } from '../../context/AuthContext';
 import { formatMoney, todayYmd, toYmdTashkent } from '../../utils/format';
 import type { Agency, Deal, Provider, Role, Store } from '../../types';
-import { DealItemsEditor, isItemRowFilled, newItemRow, type ItemRow } from './DealItemsEditor';
+import { DealItemsEditor, expandItemRows, isItemRowFilled, itemSignature, newItemRow, type ItemRow } from './DealItemsEditor';
 import { AttachmentPicker, uploadDealAttachment, type AttachmentKind } from './DealAttachments';
 import { ACCOUNT_CODES, DEAL_STATUSES, type AccountCode, apiError, cleanText, dealItems, isQodirStore, isRegistratura, isScopedRole } from './dealUtils';
 
@@ -214,7 +214,7 @@ export const DealFormModal: React.FC<Props> = ({ deal, prefill, stores, provider
   const [discountPercent, setDiscountPercent] = useState<number | string>(() => initialDiscount(deal));
   const [rows, setRows] = useState<ItemRow[]>(() => {
     const existing = deal ? dealItems(deal) : [];
-    return existing.length ? existing.map((it) => newItemRow(it)) : [newItemRow()];
+    return existing.length ? expandItemRows(existing) : [newItemRow()];
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -400,6 +400,11 @@ export const DealFormModal: React.FC<Props> = ({ deal, prefill, stores, provider
     const hadNoItems = isEdit && dealItems(deal!).length === 0;
     if (!filled.length && !hadNoItems && !appSelected) return setError(t('dealsPage.err_no_product'));
     if (filled.some((r) => !r.productName.trim())) return setError(t('dealsPage.err_product_name'));
+    // Tovar tanlovi majburiy va to'liq (egasi, 19.12.2026): tur/brend + model (+ telefon uchun xotira, rang)
+    const incomplete = rows.findIndex((r) => isItemRowFilled(r) && r.missing.length > 0 && itemSignature(r) !== r.orig);
+    if (!appSelected && incomplete >= 0) {
+      return setError(t('dealsPage.err_product_incomplete', { n: incomplete + 1, list: rows[incomplete].missing.join(', ') }));
+    }
 
     if (statusChanged && !form.statusChangeReason.trim()) return setError(t('dealsPage.err_status_reason'));
     if (registratura && !isEdit && !form.agencyId) return setError(t('dealsPage.err_agency_required'));

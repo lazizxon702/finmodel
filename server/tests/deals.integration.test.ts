@@ -861,18 +861,18 @@ describe.skipIf(!LOCAL)('Bitimlar API (lokal baza)', () => {
       productName: undefined,
       items: [
         { productName: 'iPhone 15', color: 'Black', storageGb: '256GB', imei1: `${TAG}-A1`, imei2: `${TAG}-A2`, quantity: 1, price: 12_000_000 },
-        { productName: 'Galaxy S25', color: 'Blue', storageGb: '128GB', imeiBarcode: `${TAG}-B1`, quantity: 2 },
+        { productName: 'Galaxy S25', color: 'Blue', storageGb: '128GB', imeiBarcode: `${TAG}-B1`, quantity: 1 }, // 19.12 dan: bitta qator = bitta tovar
       ],
     }));
     expect(r.status).toBe(201);
     const id = r.data.id;
     expect(r.data.items.map((i: any) => [i.position, i.productName, i.quantity])).toEqual([
       [0, 'iPhone 15', 1],
-      [1, 'Galaxy S25', 2],
+      [1, 'Galaxy S25', 1],
     ]);
     expect(r.data.items[0].price).toBe(12_000_000);
     expect(r.data.productName).toBe('iPhone 15 + Galaxy S25');
-    expect(r.data.quantity).toBe(3);
+    expect(r.data.quantity).toBe(2);
     expect(r.data.imeiBarcode).toBe(`${TAG}-A1`);
     expect(r.data.imei2).toBe(`${TAG}-A2`);
     expect(r.data.deviceItems).toHaveLength(2);

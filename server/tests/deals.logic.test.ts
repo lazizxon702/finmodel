@@ -340,22 +340,24 @@ describe("Ko'p mahsulotli bitim", () => {
 
   it("mahsulotlar va eski yagona maydonlar sinxron to'ldiriladi", () => {
     const p = buildDealProducts(two, {});
-    expect(p.items).toHaveLength(2);
-    expect(p.items.map((i) => i.position)).toEqual([0, 1]);
-    expect(p.productName).toBe('iPhone 15 Pro + Samsung S25');
+    expect(p.items).toHaveLength(3);
+    expect(p.items.map((i) => i.position)).toEqual([0, 1, 2]);
+    expect(p.productName).toBe('iPhone 15 Pro + Samsung S25 ×2');
     expect(p.quantity).toBe(3);
     expect(p.imeiBarcode).toBe('111');
     expect(p.imei2).toBe('112');
     expect(p.color).toBe('Black');
     expect(p.storageGb).toBe('256GB');
-    expect(p.items[1]).toMatchObject({ imei1: '222', storageGb: '128', quantity: 2, price: 9_000_000 });
+    expect(p.items[1]).toMatchObject({ imei1: '222', storageGb: '128', quantity: 1, price: 9_000_000 });
+    // nusxada IMEI yo'q — har dona o'z IMEI'si bilan qabul qilinadi
+    expect(p.items[2]).toMatchObject({ productName: 'Samsung S25', imei1: null, quantity: 1, price: 9_000_000 });
   });
 
   it("ro'yxat berilmasa eski yagona maydonlardan bitta mahsulot yasaladi", () => {
     const p = buildDealProducts(undefined, { productName: ' Redmi 13 ', imeiBarcode: '333', quantity: '2', color: 'Green' });
-    expect(p.items).toHaveLength(1);
-    expect(p.items[0]).toMatchObject({ productName: 'Redmi 13', imei1: '333', quantity: 2, color: 'Green' });
-    expect(p.productName).toBe('Redmi 13');
+    expect(p.items).toHaveLength(2);
+    expect(p.items[0]).toMatchObject({ productName: 'Redmi 13', imei1: '333', quantity: 1, color: 'Green' });
+    expect(p.productName).toBe('Redmi 13 ×2');
     expect(p.quantity).toBe(2);
   });
 
@@ -370,7 +372,8 @@ describe("Ko'p mahsulotli bitim", () => {
   it('deviceItems (Json) eski klient kalitlari bilan yoziladi', () => {
     const json = toDeviceItemsJson(buildDealProducts(two, {}).items);
     expect(json[0]).toMatchObject({ id: '1', productName: 'iPhone 15 Pro', imeiBarcode: '111', imei1: '111', imei2: '112' });
-    expect(json[1]).toMatchObject({ id: '2', imeiBarcode: '222', quantity: 2, price: 9_000_000 });
+    expect(json[1]).toMatchObject({ id: '2', imeiBarcode: '222', quantity: 1, price: 9_000_000 });
+    expect(json[2]).toMatchObject({ id: '3', imeiBarcode: '', quantity: 1 });
   });
 
   it("javobdagi items position bo'yicha tartiblanadi", () => {
@@ -390,8 +393,8 @@ describe("Ko'p mahsulotli bitim", () => {
     expect(fromJson[0]).toMatchObject({ id: null, productName: 'Eski', imei1: '9' });
 
     const fromLegacy = dealItemsView({ productName: 'Juda eski', imeiBarcode: '7', quantity: 3 });
-    expect(fromLegacy).toHaveLength(1);
-    expect(fromLegacy[0]).toMatchObject({ productName: 'Juda eski', imei1: '7', quantity: 3 });
+    expect(fromLegacy).toHaveLength(3);
+    expect(fromLegacy[0]).toMatchObject({ productName: 'Juda eski', imei1: '7', quantity: 1 });
 
     expect(dealItemsView({ productName: null })).toEqual([]);
   });

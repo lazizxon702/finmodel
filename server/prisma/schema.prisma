@@ -1086,7 +1086,7 @@ model LeaveRequest {
   employeeId  String
   employee    Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
   ymd         String
-  kind        String // EARLY_LEAVE | PERMIT
+  kind        String // EARLY_LEAVE | PERMIT | SICK (kasal) | LATE (kech kelishga ruxsat) — 16.12.2026
   reason      String
   status      String    @default("PENDING") // PENDING | APPROVED | REJECTED
   decidedById String?

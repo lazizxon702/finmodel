@@ -1,108 +1,90 @@
 /**
- * DDS yozuvlarini MUTLAQ o'chirish (storno yozuvlari bilan birga) — egasi buyrug'i bilan.
- *   tsrun scripts/delete-dds-tx.ts --tx=TX-1980[,TX-...]          — dry-run
- *   tsrun scripts/delete-dds-tx.ts --tx=TX-1980 --apply
- * Yozishdan oldin yozuvlar nusxasi backups/ ga saqlanadi. Sotuv/Trust/do'kon/o'tkazma/chekka bog'langan yozuv o'chirilmaydi.
+ * DDS yozuvini MUTLAQ o'chirish (egasining aniq buyrug'i bilan; kirim saytda faqat storno qilinadi).
+ *   tsrun scripts/delete-dds-tx.ts --tx=TX-1973            — dry-run (faqat ko'rsatadi)
+ *   tsrun scripts/delete-dds-tx.ts --tx=TX-1973 --apply    — nusxa backups/ ga, keyin o'chiradi
+ *
+ * Birga o'chadi: storno yozuvi (bo'lsa), chek bog'lanishlari (DdsLink — qarz kartochkasi ta'siri orqaga qaytariladi),
+ * do'kon/Trust daftaridagi to'lov yozuvi (cascade — do'kon qarzi qaytadi), asos fayllari.
+ * To'xtaydi: sotuv to'lovi, chek chiqimi (dealId), ichki o'tkazma — ular o'z bo'limidan qaytariladi.
  */
 import 'dotenv/config';
 import fs from 'fs';
 import path from 'path';
 import { prisma } from '../src/lib/prisma';
-import { deleteDdsInTx, getAccountBalances, getCashOpening, saveCashOpening } from '../src/services/ledger.service';
+import { deleteDdsInTx, getAccountBalances } from '../src/services/ledger.service';
 import { revertLinksInTx } from '../src/services/incomeLink.service';
 
-const txArg = process.argv.find((a) => a.startsWith('--tx='));
-const TX = txArg ? txArg.slice(5).split(',').map((x) => x.trim().toUpperCase()).filter(Boolean) : [];
-if (!TX.length) throw new Error('--tx=TX-.... bering');
 const APPLY = process.argv.includes('--apply');
-const OPENING_CASH: number | null = null;
-// Yangi "extra" ustuni jonli bazada hali bo'lmasligi mumkin — faqat kerakli ustunlar o'qiladi
-const BASE = {
-  id: true, txNumber: true, dateTime: true, type: true, account: true, amount: true, categoryName: true, description: true,
-  sourcePerson: true, source: true, dealId: true, transferPairId: true, stornoOfId: true, stornedAt: true, incomeType: true,
-  counterpartyId: true, createdAt: true,
-} as const;
-const fmt = (n: number) => Math.round(n).toLocaleString('ru-RU').replace(/,/g, ' ');
+const TX = (process.argv.find((a) => a.startsWith('--tx=')) || '').slice(5).split(',').map((s) => s.trim()).filter(Boolean);
+const fmt = (n: number) => Math.round(n).toLocaleString('ru-RU').replace(/[,\s]/g, ' ');
 
 (async () => {
-  const originals = await prisma.ddsTransaction.findMany({
+  if (!TX.length) throw new Error('--tx=TX-.... kerak');
+  const rows = await prisma.ddsTransaction.findMany({
     where: { txNumber: { in: TX } },
-    select: {
-      ...BASE,
+    include: {
       links: true,
       attachments: { select: { id: true, fileName: true } },
-      trustEntry: { select: { id: true } },
-      storeEntry: { select: { id: true } },
+      trustEntry: true,
+      storeEntry: true,
       salePayment: { select: { id: true } },
     },
   });
-  if (originals.length !== TX.length) throw new Error(`Topildi ${originals.length}/${TX.length}: ${originals.map((o) => o.txNumber).join(', ')}`);
-  const stornos = await prisma.ddsTransaction.findMany({ where: { stornoOfId: { in: originals.map((o) => o.id) } }, select: BASE });
-  for (const o of originals) {
-    if (o.salePayment || o.trustEntry || o.storeEntry || o.transferPairId || (o.dealId && o.source !== 'DEAL_CHECK' && o.source !== 'DEAL_ROUNDING')) {
-      throw new Error(`${o.txNumber} boshqa hujjatga bog'langan (sotuv/Trust/do'kon/o'tkazma/chek) — to'xtatildi`);
-    }
+  if (rows.length !== TX.length) throw new Error(`Topildi ${rows.length}/${TX.length}`);
+  for (const r of rows) {
+    if (r.salePayment) throw new Error(`${r.txNumber}: sotuv to'lovi — Sotuvlar bo'limidan qaytariladi`);
+    if (r.dealId) throw new Error(`${r.txNumber}: chek yozuvi — o'chirilmaydi`);
+    if (r.transferPairId) throw new Error(`${r.txNumber}: ichki o'tkazma`);
   }
+  const stornos = await prisma.ddsTransaction.findMany({ where: { stornoOfId: { in: rows.map((r) => r.id) } } });
+  const dealIds = [...new Set(rows.flatMap((r) => r.links.map((l: any) => l.dealId).filter(Boolean)))];
+  const deals = dealIds.length ? await prisma.deal.findMany({ where: { id: { in: dealIds } }, select: { id: true, dealNumber: true } }) : [];
+  const store = rows.find((r) => r.storeEntry)?.storeEntry as any;
+  const storeName = store?.storeId ? (await prisma.store.findUnique({ where: { id: store.storeId }, select: { name: true } }))?.name : null;
 
-  console.log(APPLY ? '=== YOZISH ===' : '=== DRY-RUN (yozilmaydi) ===');
-  let cashEffect: Record<string, number> = {};
-  const add = (acc: string, type: string, amount: number, sign: number) => {
-    // o'chirish: kirim qoldiqni kamaytiradi, chiqim — oshiradi
-    cashEffect[acc] = (cashEffect[acc] || 0) + sign * (type === 'INCOME' ? -amount : amount);
-  };
-  for (const o of originals) {
-    const st = stornos.find((s) => s.stornoOfId === o.id);
-    console.log(
-      `${o.txNumber}  ${o.dateTime.toISOString().slice(0, 10)}  ${o.type}  ${o.account}  ${fmt(Number(o.amount))}  "${o.categoryName}" — ${o.description || ''}` +
-        `  | bog'lanish: ${o.links.length}, fayl: ${o.attachments.length}` +
-        (st ? `  | storno yozuvi ${st.txNumber} (${st.type} ${fmt(Number(st.amount))}) ham o'chadi` : '  | storno qilinmagan')
-    );
-    add(o.account, o.type, Number(o.amount), 1);
-    if (st) add(st.account, st.type, Number(st.amount), 1);
+  console.log(APPLY ? '=== YOZISH ===' : '=== DRY-RUN (hech narsa yozilmaydi) ===');
+  for (const r of rows) {
+    console.log(`${r.txNumber}  ${r.dateTime.toISOString().slice(0, 16)}  ${r.type}  ${r.account}  ${fmt(Number(r.amount))}  "${r.categoryName}"  ${r.sourcePerson || ''}  ${r.description || ''}`);
+    console.log(`  cheklar: ${r.links.map((l: any) => (l.dealId ? `#${deals.find((d) => d.id === l.dealId)?.dealNumber ?? '?'}` : `${l.kind || 'link'}${l.debtCardId ? ' (qarz kartochkasi)' : ''}`) + ` ${fmt(Number(l.amount || 0))}`).join(', ') || "yo'q"}`);
+    console.log(`  do'kon daftari: ${r.storeEntry ? `${storeName || '?'} ${(r.storeEntry as any).type} ${fmt(Number((r.storeEntry as any).amount))} — o'chadi (do'kon qarzi qaytadi)` : "yo'q"}`);
+    console.log(`  Trust daftari: ${r.trustEntry ? "bor — o'chadi" : "yo'q"};  fayllar: ${r.attachments.map((a) => a.fileName).join(', ') || "yo'q"}`);
+    const st = stornos.find((s) => s.stornoOfId === r.id);
+    console.log(`  storno: ${st ? `${st.txNumber} ${st.type} ${fmt(Number(st.amount))} — birga o'chadi` : "yo'q"}`);
   }
-  console.log("Qoldiqqa ta'siri:", Object.fromEntries(Object.entries(cashEffect).map(([k, v]) => [k, fmt(v)])));
-  const ymds = Array.from(new Set(originals.map((o) => new Date(o.dateTime.getTime() + 5 * 3600_000).toISOString().slice(0, 10))));
-  const closed = await prisma.cashDayClose.findMany({ where: { ymd: { in: ymds } }, select: { ymd: true } });
-  if (closed.length) console.log('DIQQAT: yopilgan kunlar:', closed.map((c) => c.ymd).join(', '));
-  console.log('Oy boshidagi qoldiq hozir:', await getCashOpening(), OPENING_CASH !== null ? `→ naqd ${fmt(OPENING_CASH)}` : '(o\'zgarmaydi)');
-
-  if (!APPLY) {
-    await prisma.$disconnect();
-    return;
-  }
-  if (OPENING_CASH !== null && !(OPENING_CASH >= 0)) throw new Error("--opening-cash noto'g'ri");
+  const before = await getAccountBalances();
+  console.log('Hozirgi qoldiq:', Object.fromEntries(Object.entries(before).map(([k, v]) => [k, fmt(Number(v))])));
+  const eff: Record<string, number> = {};
+  for (const r of [...rows, ...stornos]) eff[r.account] = (eff[r.account] || 0) + (r.type === 'INCOME' ? -1 : 1) * Number(r.amount);
+  console.log("O'chirilgach o'zgarish:", Object.fromEntries(Object.entries(eff).map(([k, v]) => [k, fmt(v)])));
+  if (!APPLY) return;
 
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const file = path.join(__dirname, '..', '..', 'backups', `dds-delete-${TX.join('_')}-before-${stamp}.json`);
-  fs.writeFileSync(file, JSON.stringify({ originals, stornos, opening: await getCashOpening() }, null, 2));
+  const dir = path.join(__dirname, '..', '..', 'backups');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `dds-delete-${TX.join('_')}-${stamp}.json`);
+  fs.writeFileSync(file, JSON.stringify({ rows, stornos, deals }, null, 2));
   console.log('Nusxa:', file);
 
-  await prisma.$transaction(async (tx) => {
-    for (const s of stornos) await deleteDdsInTx(tx, s.id, { role: 'ADMIN', reason: "Egasi buyrug'i: mutlaq o'chirish" });
-    for (const o of originals) {
-      if (!o.stornedAt) await revertLinksInTx(tx, { id: o.id, incomeType: o.incomeType });
-      await deleteDdsInTx(tx, o.id, { role: 'ADMIN', reason: "Egasi buyrug'i: mutlaq o'chirish" });
-    }
-  }, { timeout: 120_000, maxWait: 30_000 });
+  const reason = "Egasi buyrug'i: DDS'dan mutlaq o'chirish";
+  await prisma.$transaction(
+    async (tx) => {
+      for (const s of stornos) await deleteDdsInTx(tx, s.id, { role: 'ADMIN', reason } as any);
+      for (const r of rows) {
+        if (!r.stornedAt) await revertLinksInTx(tx, { id: r.id, incomeType: r.incomeType });
+        await deleteDdsInTx(tx, r.id, { role: 'ADMIN', reason } as any);
+      }
+    },
+    { timeout: 120_000, maxWait: 30_000 }
+  );
   const admin = await prisma.user.findFirst({ where: { role: 'ADMIN', isActive: true }, orderBy: { createdAt: 'asc' }, select: { id: true } });
   await prisma.auditLog.create({
-    data: {
-      userId: admin?.id || null,
-      entity: 'DdsTransaction',
-      entityId: TX.join(','),
-      action: 'DELETE',
-      oldValues: { txNumbers: [...TX, ...stornos.map((s) => s.txNumber)], backup: path.basename(file) },
-      newValues: { reason: "Egasi buyrug'i: DDS'dan mutlaq o'chirish" },
-    },
+    data: { userId: admin?.id || null, entity: 'DdsTransaction', entityId: TX.join(','), action: 'DELETE', oldValues: { txNumbers: [...TX, ...stornos.map((s) => s.txNumber)], backup: path.basename(file) } as any, newValues: { reason } as any },
   });
-  if (OPENING_CASH !== null && admin) {
-    await saveCashOpening({ CASH: OPENING_CASH }, admin.id, "Egasi (15.12.2026): dekabr boshidagi depozit puli");
-  }
-  console.log("O'chirildi. Yangi qoldiqlar:", await getAccountBalances());
-  console.log('Oy boshidagi qoldiq:', await getCashOpening());
-  await prisma.$disconnect();
-})().catch(async (e) => {
-  console.error('XATO:', e.message);
-  await prisma.$disconnect();
-  process.exit(1);
-});
+  const left = await prisma.ddsTransaction.count({ where: { txNumber: { in: TX } } });
+  console.log(`O'chirildi (qolgani: ${left}). Yangi qoldiq:`, Object.fromEntries(Object.entries(await getAccountBalances()).map(([k, v]) => [k, fmt(Number(v))])));
+})()
+  .catch((e) => {
+    console.error('XATO:', e.message);
+    process.exitCode = 1;
+  })
+  .finally(() => prisma.$disconnect());

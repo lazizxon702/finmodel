@@ -157,10 +157,18 @@ async function callAll(path: string, params: Record<string, string>, maxPages = 
 
 const actId = (id: string) => (id.startsWith('act_') ? id : `act_${id}`);
 
-/** Kabinet tuzilmasi: reklamalar + guruh + kampaniya */
+/** Meta standart holatda ARXIVLANGAN va O'CHIRILGAN reklamalarni bermaydi, lekin ularning xarajati
+ *  insights'da keladi — shuning uchun hamma holatlar aniq so'raladi (aks holda reklama nomsiz/agentsiz qoladi). */
+const ALL_AD_STATUSES = [
+  'ACTIVE', 'PAUSED', 'DELETED', 'ARCHIVED', 'PENDING_REVIEW', 'DISAPPROVED', 'PREAPPROVED',
+  'PENDING_BILLING_INFO', 'CAMPAIGN_PAUSED', 'ADSET_PAUSED', 'IN_PROCESS', 'WITH_ISSUES',
+];
+
+/** Kabinet tuzilmasi: reklamalar + guruh + kampaniya (hamma holatlar, arxiv va o'chirilganlar bilan) */
 export async function fetchAds(adAccountId: string) {
   return callAll(`${actId(adAccountId)}/ads`, {
     fields: 'id,name,effective_status,adset{id,name,daily_budget},campaign{id,name,effective_status,daily_budget}',
+    filtering: JSON.stringify([{ field: 'effective_status', operator: 'IN', value: ALL_AD_STATUSES }]),
     limit: '500',
   });
 }
@@ -171,7 +179,7 @@ export async function fetchInsights(adAccountId: string, sinceYmd: string, until
     level: 'ad',
     time_increment: '1',
     time_range: JSON.stringify({ since: sinceYmd, until: untilYmd }),
-    fields: 'ad_id,adset_id,campaign_id,spend,impressions,reach,frequency,clicks,inline_link_clicks,actions,account_currency',
+    fields: 'ad_id,ad_name,adset_id,adset_name,campaign_id,campaign_name,spend,impressions,reach,frequency,clicks,inline_link_clicks,actions,account_currency',
     limit: '500',
   });
 }

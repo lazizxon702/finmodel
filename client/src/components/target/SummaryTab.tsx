@@ -1,8 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp } from 'lucide-react';
-import { Card, CardHeader, LoadingBlock, Table, TableContainer, TableEmpty, Tbody, Td, Th, Thead, Tr, cn } from '../ui';
+import { Card, CardHeader, LoadingBlock, SegmentedControl, Table, TableContainer, TableEmpty, Tbody, Td, Th, Thead, Tr, cn } from '../ui';
 import { formatDateTime } from '../../utils/format';
 import { DailyChart } from './DailyChart';
+import { OperatorCharts } from './OperatorCharts';
 import {
   AgentRow,
   DailyPoint,
@@ -32,7 +33,24 @@ interface SummaryData {
 /** Jadval ustunlari: sarlavha kaliti, qiymat (saralash uchun) va ko'rinish */
 type Col = { key: string; label: string; get: (r: AgentRow) => number | null; show: (r: AgentRow) => React.ReactNode; tone?: (r: AgentRow) => string };
 
-function useCols(t: T): Col[] {
+type Cur = 'UZS' | 'USD';
+
+/** Narx ustuni: so'mda — serverdagi qiymat (xarajat MB kursida so'mga aylantirilgan); $ da — kabinetning $ xarajati / soni */
+function costCell(cur: Cur, uzs: number | null | undefined, usdSpend: number | undefined, count: number | null | undefined) {
+  if (cur === 'UZS') return uzs ?? null;
+  if (usdSpend == null || !count) return null;
+  return Math.round((usdSpend / count) * 100) / 100;
+}
+const fmtCost = (cur: Cur, v: number | null) =>
+  cur === 'USD' ? (v == null ? '—' : `$${v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`) : fmtNum(v);
+
+function useCols(t: T, cur: Cur): Col[] {
+  const cost = (key: string, label: string, uzs: (r: AgentRow) => number | null | undefined, count: (r: AgentRow) => number | null | undefined): Col => ({
+    key,
+    label: `${label}, ${cur === 'USD' ? '$' : t('target.cur_uzs')}`,
+    get: (r) => costCell(cur, uzs(r), r.spendCur.USD, count(r)),
+    show: (r) => fmtCost(cur, costCell(cur, uzs(r), r.spendCur.USD, count(r))),
+  });
   return useMemo(
     () => [
       { key: 'spendUsd', label: t('target.col_spend_usd'), get: (r) => r.spendCur.USD ?? null, show: (r) => fmtUsd(r.spendCur) },
@@ -40,14 +58,22 @@ function useCols(t: T): Col[] {
       { key: 'impressions', label: t('target.col_impressions'), get: (r) => r.counts.impressions, show: (r) => fmtNum(r.counts.impressions) },
       { key: 'clicks', label: t('target.col_clicks'), get: (r) => r.counts.clicks, show: (r) => fmtNum(r.counts.clicks) },
       { key: 'ctr', label: 'CTR', get: (r) => r.metrics.ctr, show: (r) => fmtPct(r.metrics.ctr) },
+      { key: 'metaLeads', label: t('target.col_meta_leads'), get: (r) => r.counts.metaLeads ?? null, show: (r) => fmtNum(r.counts.metaLeads ?? 0) },
+      cost('cpml', t('target.col_cost_meta_lead'), (r) => r.metrics.costPerMetaLead, (r) => r.counts.metaLeads),
+      { key: 'opOrders', label: t('target.col_op_orders'), get: (r) => r.counts.opOrders ?? null, show: (r) => fmtNum(r.counts.opOrders ?? 0) },
+      { key: 'opConv', label: t('target.col_op_conv'), get: (r) => r.metrics.opConv ?? null, show: (r) => fmtPct(r.metrics.opConv ?? null) },
+      cost('opCost', t('target.col_op_cost'), (r) => r.metrics.costPerOpOrder, (r) => r.counts.opOrders),
+      { key: 'opSuccess', label: t('target.col_op_success'), get: (r) => r.counts.opSuccess ?? null, show: (r) => fmtNum(r.counts.opSuccess ?? 0) },
+      { key: 'opSuccessSum', label: t('target.col_op_success_sum'), get: (r) => r.counts.opSuccessSum ?? null, show: (r) => fmtNum(r.counts.opSuccessSum ?? 0) },
+      cost('opSuccessCost', t('target.col_op_success_cost'), (r) => r.metrics.costPerOpSuccess, (r) => r.counts.opSuccess),
       { key: 'leads', label: t('target.col_leads'), get: (r) => r.counts.leads, show: (r) => fmtNum(r.counts.leads) },
-      { key: 'cpl', label: t('target.col_cpl'), get: (r) => r.metrics.cpl, show: (r) => fmtNum(r.metrics.cpl) },
+      cost('cpl', t('target.col_cpl'), (r) => r.metrics.cpl, (r) => r.counts.leads),
       { key: 'applications', label: t('target.col_applications'), get: (r) => r.counts.applications, show: (r) => fmtNum(r.counts.applications) },
       { key: 'approved', label: t('target.col_approved'), get: (r) => r.counts.approved, show: (r) => fmtNum(r.counts.approved) },
       { key: 'success', label: t('target.col_success'), get: (r) => r.counts.success, show: (r) => fmtNum(r.counts.success) },
       { key: 'conv', label: t('target.col_conv'), get: (r) => r.metrics.convLeadClient, show: (r) => fmtPct(r.metrics.convLeadClient) },
-      { key: 'cpa', label: t('target.col_cost_approved'), get: (r) => r.metrics.costPerApproved, show: (r) => fmtNum(r.metrics.costPerApproved) },
-      { key: 'cac', label: t('target.col_cac'), get: (r) => r.metrics.cac, show: (r) => fmtNum(r.metrics.cac) },
+      cost('cpa', t('target.col_cost_approved'), (r) => r.metrics.costPerApproved, (r) => r.counts.approved),
+      cost('cac', t('target.col_cac'), (r) => r.metrics.cac, (r) => r.counts.success),
       { key: 'profit', label: t('target.col_profit'), get: (r) => r.counts.profit, show: (r) => fmtNum(r.counts.profit) },
       { key: 'agentShare', label: t('target.col_agent_share'), get: (r) => r.counts.agentShare, show: (r) => fmtNum(r.counts.agentShare) },
       {
@@ -60,13 +86,19 @@ function useCols(t: T): Col[] {
       { key: 'romi', label: 'ROMI', get: (r) => r.metrics.romi, show: (r) => fmtPct(r.metrics.romi), tone: (r) => cn('font-semibold', romiTone(r.metrics.romi)) },
       { key: 'speed', label: t('target.col_speed'), get: (r) => r.avgResponseHours, show: (r) => fmtHours(r.avgResponseHours) },
     ],
-    [t]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [t, cur]
   );
 }
 
 export const SummaryTab: React.FC<{ params: Params; t: T; onOpenAgent: (agentId: string | null, name: string) => void }> = ({ params, t, onOpenAgent }) => {
   const { data, loading, error } = useMeta<SummaryData>('summary', params, t);
-  const cols = useCols(t);
+  const [cur, setCur] = useState<Cur>(() => (localStorage.getItem('target.cur') === 'USD' ? 'USD' : 'UZS'));
+  const changeCur = (v: Cur) => {
+    setCur(v);
+    localStorage.setItem('target.cur', v);
+  };
+  const cols = useCols(t, cur);
   const [sort, setSort] = useState<{ key: string; dir: 1 | -1 }>({ key: 'romi', dir: -1 });
 
   const rows = useMemo(() => {
@@ -130,7 +162,13 @@ export const SummaryTab: React.FC<{ params: Params; t: T; onOpenAgent: (agentId:
             </div>
           )}
           <Card padding="none" className="mb-4">
-            <CardHeader bordered title={t('target.tab_agents')} description={t('target.agents_note')} actions={<ExcelButton path="summary" params={params} t={t} name="target-agentlar" />} />
+            <CardHeader bordered title={t('target.tab_agents')} description={t('target.agents_note')} actions={
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-fg-muted">{t('target.cur_prices')}</span>
+                <SegmentedControl size="sm" items={[{ value: 'UZS', label: t('target.cur_uzs') }, { value: 'USD', label: '$' }]} value={cur} onChange={(v) => changeCur(v as Cur)} />
+                <ExcelButton path="summary" params={params} t={t} name="target-agentlar" />
+              </div>
+            } />
             <TableContainer bare maxHeightClass="max-h-[65vh]">
               <Table>
                 <Thead>
@@ -154,6 +192,10 @@ export const SummaryTab: React.FC<{ params: Params; t: T; onOpenAgent: (agentId:
                 </Tbody>
               </Table>
             </TableContainer>
+          </Card>
+          <Card className="mb-4">
+            <CardHeader title={t('target.ch_title')} description={t('target.ch_desc')} />
+            <OperatorCharts rows={data.rows} t={t} />
           </Card>
           <Card>
             <CardHeader title={t('target.chart_title')} />

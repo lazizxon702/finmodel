@@ -776,6 +776,19 @@ export interface DealItemInput {
  * Ko'p mahsulotli bitim: mahsulotlar ro'yxatini tozalaydi va Deal'ning eski yagona maydonlari
  * (productName, quantity, imeiBarcode ...) uchun yig'ma qiymatlarni qaytaradi — eski bitimlar buzilmaydi.
  */
+function joinItemNames(names: string[]): string {
+  const order: string[] = [];
+  const count = new Map<string, number>();
+  for (const n of names) {
+    if (!count.has(n)) order.push(n);
+    count.set(n, (count.get(n) || 0) + 1);
+  }
+  return order.map((n) => (count.get(n)! > 1 ? `${n} ×${count.get(n)}` : n)).join(' + ');
+}
+
+/** Bitta qatordagi "soni" shuncha qatorga bo'linadi (ortig'i — xato kiritish) */
+export const MAX_ITEM_COPIES = 50;
+
 export function normalizeDealItems(items: DealItemInput[] | null | undefined) {
   const clean = (items || [])
     .map((it, i) => ({
@@ -789,6 +802,13 @@ export function normalizeDealItems(items: DealItemInput[] | null | undefined) {
       price: Math.max(0, Number(it.price) || 0),
     }))
     .filter((it) => it.productName || it.imei1)
+    // Bitta qator = bitta tovar (egasi, 19.12.2026): "Soni: 2" bo'lsa 2 ta alohida qator (narx — dona narxi, IMEI faqat birinchisida),
+    // aks holda ikki tovar bitta qatorda qoladi — alohida IMEI yozilmaydi va alohida sotilmaydi
+    .flatMap((it) =>
+      Array.from({ length: Math.min(it.quantity, MAX_ITEM_COPIES) }, (_, k) =>
+        k === 0 ? { ...it, quantity: 1 } : { ...it, quantity: 1, imei1: null, imei2: null }
+      )
+    )
     .map((it, i) => ({ ...it, position: i, productName: it.productName || 'Mahsulot' }));
 
   const first = clean[0];
@@ -796,7 +816,8 @@ export function normalizeDealItems(items: DealItemInput[] | null | undefined) {
     items: clean,
     quantity: clean.reduce((s, it) => s + it.quantity, 0) || 1,
     totalPrice: round2(clean.reduce((s, it) => s + it.price * it.quantity, 0)),
-    productName: clean.length ? clean.map((it) => it.productName).join(' + ') : null,
+    // Bir xil tovar bir necha dona — "Redmi 13 ×2" (chek nomi qisqa qoladi)
+    productName: clean.length ? joinItemNames(clean.map((it) => it.productName)) : null,
     imeiBarcode: first?.imei1 || null,
     imei2: first?.imei2 || null,
     color: first?.color || null,
@@ -2479,6 +2500,8 @@ export interface AdFunnelCounts {
   impressions: number;
   reach: number;
   clicks: number;
+  /** Meta o'zi sanagan lid/yozishmalar (Direct: boshlangan suhbatlar) — CRM lididan alohida */
+  metaLeads?: number;
   leads: number;
   qualified: number;
   applications: number;
@@ -2488,6 +2511,11 @@ export interface AdFunnelCounts {
   withdrawn: number; // muvaffaqiyatli cheklar yechilgan limiti
   profit: number; // П — muvaffaqiyatli cheklar foydasi (agent ulushi ayrilgan)
   agentShare: number;
+  /** Operator cheklari (lidga bog'lanmagan ham): davrdagi rad etilmagan cheklar, muvaffaqiyatlilari va ularning yechilgan limiti.
+   *  Mijoz manbai OWN/REFERRAL/OTHER deb belgilangan cheklar kirmaydi. */
+  opOrders?: number;
+  opSuccess?: number;
+  opSuccessSum?: number;
 }
 
 /** TZ "Формулы": nolga bo'linish → null (ekranda "—") */
@@ -2501,6 +2529,10 @@ export function adMetrics(c: AdFunnelCounts) {
     cpc: div(R, c.clicks),
     cpm: c.impressions > 0 ? round2((R / c.impressions) * 1000) : null,
     cpl: div(R, c.leads),
+    costPerMetaLead: div(R, c.metaLeads || 0),
+    opConv: pct(c.opOrders || 0, c.metaLeads || 0),
+    costPerOpOrder: div(R, c.opOrders || 0),
+    costPerOpSuccess: div(R, c.opSuccess || 0),
     costPerApplication: div(R, c.applications),
     costPerApproved: div(R, c.approved),
     cac: div(R, c.success),
@@ -2518,7 +2550,7 @@ export function adMetrics(c: AdFunnelCounts) {
 
 /** Bo'sh voronka hisoblagichi */
 export function emptyAdCounts(): AdFunnelCounts {
-  return { spend: 0, impressions: 0, reach: 0, clicks: 0, leads: 0, qualified: 0, applications: 0, approved: 0, success: 0, profitReceived: 0, withdrawn: 0, profit: 0, agentShare: 0 };
+  return { spend: 0, impressions: 0, reach: 0, clicks: 0, metaLeads: 0, leads: 0, qualified: 0, applications: 0, approved: 0, success: 0, profitReceived: 0, withdrawn: 0, profit: 0, agentShare: 0, opOrders: 0, opSuccess: 0, opSuccessSum: 0 };
 }
 
 /** Kunlik qiymatlar ketma-ketligida oxirgi `days` kun hammasi `threshold` dan yuqorimi (CPL ogohlantirishi) */
@@ -2611,7 +2643,7 @@ export function cleanDdsExtras(
  *  NOTE — boshqa bog'langan yozuv (sotuv, Trust/do'kon to'lovi, cheklarga bog'langan kirim): faqat izoh va mezonlar;
  *  BLOCKED — ichki o'tkazma, storno qilingan yoki storno yozuvi.
  */
-export type DdsEditScope = 'FULL' | 'CHECK' | 'NOTE' | 'BLOCKED';
+export type DdsEditScope = 'FULL' | 'CHECK' | 'LEDGER' | 'NOTE' | 'BLOCKED';
 export function ddsEditScope(row: {
   source: string;
   transferPairId?: string | null;
@@ -2619,21 +2651,30 @@ export function ddsEditScope(row: {
   stornedAt?: Date | string | null;
   linkCount?: number;
   hasLedgerEntry?: boolean;
+  /** Faqat do'kon / Trust daftaridagi to'lov (summa ham birga o'zgaradi) */
+  hasDaftarEntry?: boolean;
+  hasSalePayment?: boolean;
   dealId?: string | null;
 }): { scope: DdsEditScope; reason?: string } {
   if (row.transferPairId) return { scope: 'BLOCKED', reason: "Ichki o'tkazma tahrirlanmaydi — o'chirib, qayta kiriting" };
   if (row.stornoOfId) return { scope: 'BLOCKED', reason: 'Storno yozuvi tahrirlanmaydi' };
   if (row.stornedAt) return { scope: 'BLOCKED', reason: 'Storno qilingan yozuv tahrirlanmaydi' };
+  // Egasi 15.12: chek yozuvida ham hamma maydon o'zgaradi (summa chekdagidan farq qilishi mumkin — admin javobgar)
   if (row.source === 'DEAL_CHECK' || row.source === 'DEAL_ROUNDING') return { scope: 'CHECK' };
-  if ((row.source === 'MANUAL' || row.source === 'SYNC') && !row.dealId && !(row.linkCount || 0) && !row.hasLedgerEntry) return { scope: 'FULL' };
+  const daftar = !!row.hasDaftarEntry;
+  const ledger = !!row.hasLedgerEntry || daftar || !!row.hasSalePayment;
+  if (!row.dealId && !(row.linkCount || 0) && !ledger) return { scope: 'FULL' };
+  // Faqat do'kon/Trust daftari to'lovi — summa ham o'zgaradi, daftar yozuvi birga yangilanadi
+  if (daftar && !row.hasSalePayment && !row.dealId && !(row.linkCount || 0)) return { scope: 'LEDGER' };
+  // Cheklar/qarz kartochkasi/sotuvga taqsimlangan — summadan boshqa hamma narsa
   return { scope: 'NOTE' };
 }
 
 /** Qaysi maydonlar shu doirada o'zgartirilishi mumkin */
 export function ddsEditableFields(scope: DdsEditScope): string[] {
-  if (scope === 'FULL') return ['dateTime', 'account', 'amount', 'categoryName', 'expenseType', 'sourcePerson', 'description', 'extra'];
-  if (scope === 'CHECK') return ['dateTime', 'account', 'description', 'extra'];
-  if (scope === 'NOTE') return ['description', 'extra'];
+  const all = ['dateTime', 'account', 'amount', 'categoryName', 'expenseType', 'sourcePerson', 'description', 'extra'];
+  if (scope === 'FULL' || scope === 'CHECK' || scope === 'LEDGER') return all;
+  if (scope === 'NOTE') return all.filter((f) => f !== 'amount');
   return [];
 }
 
@@ -2687,4 +2728,192 @@ export function formatHours(minutes: number): string {
   const sign = minutes < 0 ? '−' : '';
   const m = Math.abs(Math.round(minutes));
   return `${sign}${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
+}
+
+// ─────────────── Fiksa va davomat jarimalari (egasi, 16.12.2026; 15.12.2026 dan amalda) ───────────────
+// Operator fiksa 3 000 000, registrator 6 000 000 (xodim kartochkasidagi "oklad" — Employee.baseSalary).
+// Kunlik fiksa = oylik fiksa ÷ oyning ish kunlari (oy kunlari − haftalik dam olish kunlari).
+//   • Kelmadi ("Keldim" yo'q, ruxsatsiz)            → kunlik fiksaning 100%
+//   • 15 daqiqadan ortiq kechikdi (ruxsatsiz)          → kunlik fiksaning 25%
+//   • Erta ketdi (ruxsatsiz)                           → yetishmagan vaqt ulushi (yetishmagan daqiqa ÷ ish kuni daqiqasi)
+//   • Kasal / ruxsat (admin tasdiqlagan ariza), dam olish kuni, admin tuzatib "o'z vaqtida" qilgan kun → 0
+// Bir kunlik jarima kunlik fiksadan oshmaydi.
+export const FIX_RULES_START_YMD = '2026-12-15';
+// Registratorlar 16.12 gacha xodim kartochkasiz edi (belgi qo'ya olmagan) — ularga jarima 17.12 dan (egasi, 16.12.2026)
+export const FIX_RULES_START_YMD_REGISTRATOR = '2026-12-17';
+// Fiksa 01.12 dan hisoblanadi (egasi, 16.12.2026): qoida kiritilgan kungacha ishga olingan xodimlarda kartochka sanasi
+// e'tiborga olinmaydi (kartochkalar keyin yaratilgan); keyin ishga kirganlar — ishga kirgan kundan
+export const FIX_ACCRUAL_LEGACY_HIRE_YMD = '2026-12-16';
+export const FIX_LATE_PENALTY_PCT = 25;
+export const FIX_DEFAULTS = { OPERATOR: 3_000_000, REGISTRATOR: 6_000_000 } as const;
+
+export type FixDayKind = 'OFF' | 'BEFORE' | 'FUTURE' | 'PENDING' | 'EXCUSED' | 'OK' | 'LATE' | 'EARLY' | 'LATE_EARLY' | 'ABSENT' | 'NO_CHECKOUT';
+
+/** Oyning ish kunlari: oy kunlari − haftalik dam olish kuni tushgan kunlar (dam olish kuni yo'q — hamma kunlar) */
+export function workingDaysInMonth(ym: string, weeklyDayOff: number | null | undefined): number {
+  const [y, m] = ym.split('-').map(Number);
+  const days = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  if (!weeklyDayOff) return days;
+  let n = 0;
+  for (let d = 1; d <= days; d++) {
+    const wd = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+    if ((wd === 0 ? 7 : wd) !== weeklyDayOff) n++;
+  }
+  return n;
+}
+
+/** Kunlik fiksa (so'm, butun) */
+export function dailyFixAmount(monthlyFix: number, ym: string, weeklyDayOff: number | null | undefined): number {
+  const wd = workingDaysInMonth(ym, weeklyDayOff);
+  return wd > 0 && monthlyFix > 0 ? Math.round(monthlyFix / wd) : 0;
+}
+
+export interface FixDayInput {
+  ymd: string;
+  weekday: number; // 1…7
+  weeklyDayOff: number | null;
+  hireYmd: string | null;
+  now: { ymd: string; minutes: number };
+  rules: WorkRules; // xodimning shaxsiy qoidalari (rulesForEmployee)
+  day: { status: string; checkInMin: number | null; checkOutMin: number | null; corrected: boolean } | null;
+  leaves: string[]; // shu kunning TASDIQLANGAN arizalari turlari: PERMIT | SICK | LATE | EARLY_LEAVE
+  dailyFix: number;
+  startYmd?: string;
+}
+
+export interface FixDayResult {
+  kind: FixDayKind;
+  penalty: number; // so'm
+  lateMinutes: number;
+  missingMinutes: number;
+  note: string | null;
+  /** Erkin ish vaqti (21.12.2026): kunda ishlangan daqiqa va norma bilan farq (normaga kirmaydigan kun — 0/0) */
+  workedMinutes?: number;
+  normMinutes?: number;
+}
+
+/**
+ * Bitta kun jarimasi — ERKIN ISH VAQTI (egasi, 21.12.2026: "Erkin ish vaqti" — kech qolish/erta ketish jarimasi yo'q).
+ * Kun: ishlangan daqiqa (09:00–21:00 oynasida) va norma (7 soat). Jarima kunma-kun emas, OY bo'yicha:
+ * summarizeFix — (norma − ishlangan) yetishmagan soat × kunlik fiksa ÷ kunlik norma. Bir kun kam, ertasi ko'p — tenglashadi.
+ * Kelmagan kun: 0 soat (norma to'liq yetishmaydi = kunlik fiksa). Kasal/ruxsat, dam olish — normaga kirmaydi.
+ */
+export function fixDayPenalty(x: FixDayInput): FixDayResult {
+  const none = (kind: FixDayKind, note: string | null = null): FixDayResult => ({ kind, penalty: 0, lateMinutes: 0, missingMinutes: 0, note, workedMinutes: 0, normMinutes: 0 });
+  const start = x.startYmd || FIX_RULES_START_YMD;
+  if (x.ymd < start || (x.hireYmd && x.ymd < x.hireYmd)) return none('BEFORE');
+  if (x.ymd > x.now.ymd) return none('FUTURE');
+  const st = x.day?.status || null;
+  if (st === 'DAY_OFF' || (!x.day && x.weeklyDayOff && x.weeklyDayOff === x.weekday)) return none('OFF');
+  if (st === 'EXCUSED' || x.leaves.includes('PERMIT') || x.leaves.includes('SICK')) return none('EXCUSED', x.leaves.includes('SICK') ? 'Kasal (ariza)' : 'Ruxsat (ariza)');
+  const w = attendanceWindow(x.rules);
+  const isToday = x.ymd === x.now.ymd;
+  const dayOver = !isToday || x.now.minutes >= w.to;
+  // Kelmadi
+  if (!x.day || st === 'UNEXCUSED' || x.day.checkInMin === null) {
+    if (x.day && st !== 'UNEXCUSED' && x.day.checkInMin === null) return none('PENDING');
+    if (!dayOver) return none('PENDING');
+    return { kind: 'ABSENT', penalty: Math.max(0, Math.round(x.dailyFix)), lateMinutes: 0, missingMinutes: w.normMinutes, note: 'Kelmadi', workedMinutes: 0, normMinutes: w.normMinutes };
+  }
+  const worked = workedMinutes(x.day.checkInMin, x.day.checkOutMin, x.rules, { isToday, nowMinutes: x.now.minutes });
+  // Tasdiqlangan "kech kelish" / "erta ketish" arizasi — shu kun normadan kam bo'lsa ham to'liq hisoblanadi
+  const credited = x.leaves.includes('LATE') || x.leaves.includes('EARLY_LEAVE') ? Math.max(worked, w.normMinutes) : worked;
+  if (!dayOver) return { kind: 'PENDING', penalty: 0, lateMinutes: 0, missingMinutes: 0, note: null, workedMinutes: credited, normMinutes: 0 };
+  const missing = Math.max(0, w.normMinutes - credited);
+  const kind: FixDayKind = x.day.checkOutMin === null ? 'NO_CHECKOUT' : 'OK';
+  const note = [`Ishladi ${formatHours(credited)}`, missing ? `kam ${formatHours(missing)}` : null, kind === 'NO_CHECKOUT' ? '"Ketdim" bosilmagan (21:00 gacha)' : null].filter(Boolean).join(', ');
+  return { kind, penalty: 0, lateMinutes: 0, missingMinutes: missing, note, workedMinutes: credited, normMinutes: w.normMinutes };
+}
+
+/** Eski (16.12.2026) qat'iy qoida: kechikish 25%, erta ketish — yetishmagan vaqt ulushi. Erkin ish vaqtida ishlatilmaydi. */
+export function fixDayPenaltyStrict(x: FixDayInput): FixDayResult {
+  const none = (kind: FixDayKind, note: string | null = null): FixDayResult => ({ kind, penalty: 0, lateMinutes: 0, missingMinutes: 0, note });
+  const start = x.startYmd || FIX_RULES_START_YMD;
+  if (x.ymd < start || (x.hireYmd && x.ymd < x.hireYmd)) return none('BEFORE');
+  if (x.ymd > x.now.ymd) return none('FUTURE');
+  const st = x.day?.status || null;
+  if (st === 'DAY_OFF' || (!x.day && x.weeklyDayOff && x.weeklyDayOff === x.weekday)) return none('OFF');
+  if (st === 'EXCUSED' || x.leaves.includes('PERMIT') || x.leaves.includes('SICK')) return none('EXCUSED', x.leaves.includes('SICK') ? 'Kasal (ariza)' : 'Ruxsat (ariza)');
+
+  const startMin = hmToMinutes(x.rules.attOnTimeUntil);
+  const lateLimit = hmToMinutes(x.rules.attLate50Until); // boshlanish + 15 daqiqa
+  const endMin = hmToMinutes(x.rules.attLeaveFrom);
+  const dayLen = Math.max(60, endMin - startMin);
+  const cap = (v: number) => Math.min(x.dailyFix, Math.max(0, Math.round(v)));
+
+  // Kelmadi
+  if (!x.day || st === 'UNEXCUSED' || x.day.checkInMin === null) {
+    if (x.day && st !== 'UNEXCUSED' && x.day.checkInMin === null) return none('PENDING');
+    if (!x.day && x.ymd === x.now.ymd && x.now.minutes < hmToMinutes(x.rules.attAbsentAfter)) return none('PENDING');
+    return { kind: 'ABSENT', penalty: cap(x.dailyFix), lateMinutes: 0, missingMinutes: dayLen, note: 'Kelmadi' };
+  }
+
+  // Admin qo'lda tuzatgan holat ustun (kechikish bo'yicha)
+  let late = false;
+  let lateMinutes = Math.max(0, x.day.checkInMin - startMin);
+  if (x.day.corrected && (st === 'ON_TIME' || st === 'LATE_50')) late = false;
+  else if (x.day.corrected && st === 'LATE_0') late = true;
+  else late = x.day.checkInMin > lateLimit;
+  if (late && x.leaves.includes('LATE')) late = false;
+  if (!late) lateMinutes = x.day.corrected && (st === 'ON_TIME' || st === 'LATE_50') ? 0 : lateMinutes;
+
+  // Erta ketish
+  let missing = 0;
+  if (x.day.checkOutMin !== null && x.day.checkOutMin < endMin && !x.leaves.includes('EARLY_LEAVE')) {
+    if (!(x.day.corrected && st !== 'EARLY_LEAVE')) missing = endMin - x.day.checkOutMin;
+  }
+  const latePart = late ? (x.dailyFix * FIX_LATE_PENALTY_PCT) / 100 : 0;
+  const earlyPart = missing > 0 ? (x.dailyFix * Math.min(missing, dayLen)) / dayLen : 0;
+  const penalty = cap(latePart + earlyPart);
+  const kind: FixDayKind = late && missing ? 'LATE_EARLY' : late ? 'LATE' : missing ? 'EARLY' : x.day.checkOutMin === null && x.ymd < x.now.ymd ? 'NO_CHECKOUT' : 'OK';
+  const notes = [late ? `Kechikdi ${lateMinutes} daq` : null, missing ? `Erta ketdi ${missing} daq` : null, kind === 'NO_CHECKOUT' ? '"Ketdim" bosilmagan' : null].filter(Boolean);
+  return { kind, penalty, lateMinutes: late ? lateMinutes : 0, missingMinutes: missing, note: notes.join(', ') || null };
+}
+
+/**
+ * Kun fiksaga "ishlangan" hisoblanadimi (egasi, 16.12.2026: "fiksa ish kunlariga bo'lib hisoblanadi — bugun zp bersam,
+ * shu kungacha ishlagan kunlari uchun"): ishga kirgandan keyin, bugungacha (bugun — kelgan bo'lsa), dam olish kuni emas.
+ * Kelmagan kun ham "ishlangan" sanaladi, lekin uning jarimasi kunlik fiksaga teng — natijada 0.
+ */
+export function fixDayEarned(x: { ymd: string; kind: FixDayKind; hireYmd: string | null; nowYmd: string; offDay: boolean }): boolean {
+  if (x.hireYmd && x.ymd < x.hireYmd) return false;
+  if (x.ymd > x.nowYmd || x.offDay) return false;
+  return !['PENDING', 'FUTURE', 'OFF'].includes(x.kind);
+}
+
+/**
+ * Oy bo'yicha jami (sof): shu kungacha hisoblangan fiksa (kunlik fiksa × ishlangan kunlar; oy oxirida — to'liq fiksa),
+ * jarimalar va to'lanadigan summa.
+ */
+export function summarizeFix(
+  monthlyFix: number,
+  days: (FixDayResult & { earned?: boolean })[],
+  opts: { dailyFix: number; workingDays: number; normMinutesPerDay?: number }
+) {
+  const sum = (k: FixDayKind[]) => days.filter((d) => k.includes(d.kind)).length;
+  // Erkin ish vaqti: oy bo'yicha yetishmagan soat (ortiqcha ishlangan kunlar kamini yopadi) × kunlik fiksa ÷ kunlik norma
+  const workedMinutesSum = days.reduce((s, d) => s + (d.normMinutes ? d.workedMinutes || 0 : 0), 0);
+  const normMinutesSum = days.reduce((s, d) => s + (d.normMinutes || 0), 0);
+  const perDay = opts.normMinutesPerDay || 420;
+  const shortMinutes = Math.max(0, normMinutesSum - workedMinutesSum);
+  const penalty = Math.round((shortMinutes / perDay) * opts.dailyFix);
+  const earnedDays = days.filter((d) => d.earned).length;
+  const accrued = earnedDays >= opts.workingDays ? monthlyFix : Math.min(monthlyFix, Math.round(opts.dailyFix * earnedDays));
+  return {
+    monthlyFix,
+    earnedDays,
+    workingDays: opts.workingDays,
+    accrued,
+    penalty,
+    payable: Math.max(0, accrued - penalty),
+    absentDays: sum(['ABSENT']),
+    lateDays: sum(['LATE', 'LATE_EARLY']),
+    earlyDays: sum(['EARLY', 'LATE_EARLY']),
+    excusedDays: sum(['EXCUSED']),
+    okDays: sum(['OK', 'NO_CHECKOUT']),
+    noCheckoutDays: sum(['NO_CHECKOUT']),
+    workedMinutes: workedMinutesSum,
+    normMinutes: normMinutesSum,
+    balanceMinutes: workedMinutesSum - normMinutesSum,
+  };
 }

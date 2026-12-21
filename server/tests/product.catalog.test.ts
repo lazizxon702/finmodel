@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PHONE_CATALOG, PRODUCT_CATEGORIES, needsImei, productEntryProblem, productItemProblem } from '../src/services/productCatalog';
+import { PHONE_CATALOG, PRODUCT_CATEGORIES, needsImei, productEntryProblem, productItemProblem, productModelProblem, productCategoryProblem, setExtraCategories, needsImei as needsImei2 } from '../src/services/productCatalog';
 import { PHONE_CATALOG as CLIENT_PHONES, PRODUCT_CATEGORIES as CLIENT_CATEGORIES } from '../../client/src/constants/phoneModels';
 
 describe('tovar katalogi (3-vazifa)', () => {
@@ -59,5 +59,51 @@ describe("maishiy texnika IMEI'siz (egasi, 15.12.2026)", () => {
       expect(needsImei(n), n).toBe(false);
     for (const n of ['Samsung Galaxy A57 5G 128GB Awesome Navy', 'хонор 600 лайт', 'A07S 128GB Black', 'Telefon Honor 256GB Black', 'iPhone 17 256GB Silver', ''])
       expect(needsImei(n), n).toBe(true);
+  });
+});
+
+describe("Boshqa tovar — faqat tugmalar (19.12.2026)", () => {
+  const models = [
+    { category: 'Kir mashina', name: 'LG F2V5HS2S' },
+    { category: 'Noutbuk', name: 'HP' },
+    { category: 'Telefon', name: 'Redmi Note 13 Pro' },
+  ];
+  it("ro'yxatdagi model o'tadi, rang/xotira qo'shilgan nom ham", () => {
+    expect(productItemProblem({ productName: 'Kir mashina LG F2V5HS2S' }, models)).toBeNull();
+    expect(productItemProblem({ productName: 'Noutbuk HP 256GB Black', storageGb: '256GB', color: 'Black' }, models)).toBeNull();
+    expect(productItemProblem({ productName: 'Telefon Redmi Note 13 Pro 256GB Black', storageGb: '256GB', color: 'Black' }, models)).toBeNull();
+  });
+  it("qo'lda yozilgan nom va ro'yxatda yo'q model rad etiladi", () => {
+    expect(productItemProblem({ productName: 'Noutbuk Black', color: 'Black' }, models)).toMatch(/ro'yxatida/);
+    expect(productItemProblem({ productName: 'Pilesos' }, models)).toMatch(/ro'yxatdan tanlang/);
+    expect(productItemProblem({ productName: 'Telefon Redmi Note 13 Pro' }, models)).toMatch(/xotira va rang/);
+  });
+  it('katalog telefoni tugmasiz ham o\'tadi', () => {
+    expect(productItemProblem({ productName: 'iPhone 16 Pro 256GB Black', storageGb: '256GB', color: 'Black' }, models)).toBeNull();
+  });
+  it("yangi tugma tekshiruvi", () => {
+    expect(productModelProblem('Kir mashina', 'Samsung', models)).toBeNull();
+    expect(productModelProblem('Kir mashina', 'lg  f2v5hs2s', models)).toMatch(/bor/);
+    expect(productModelProblem('Kir mashina', '-', models)).toMatch(/to'liq/);
+    expect(productModelProblem('Kir mashina', 'Kir mashina LG', models)).toMatch(/Tur nomini/);
+    expect(productModelProblem('Pilesos', 'Dyson', models)).toMatch(/turini/);
+  });
+});
+
+describe("Yangi tovar turi (19.12.2026)", () => {
+  it('tur tekshiruvi', () => {
+    expect(productCategoryProblem("Mikroto'lqinli pech", [])).toBeNull();
+    expect(productCategoryProblem('kir  mashina', [])).toMatch(/bor/);
+    expect(productCategoryProblem('Blender', ['blender'])).toMatch(/bor/);
+    expect(productCategoryProblem('-', [])).toMatch(/to'liq/);
+  });
+  it("qo'shilgan tur: model tugmasi bilan o'tadi, telefon emas", () => {
+    setExtraCategories(["Mikroto'lqinli pech"]);
+    const models = [{ category: "Mikroto'lqinli pech", name: 'Samsung MS23' }];
+    expect(productModelProblem("Mikroto'lqinli pech", 'LG', models)).toBeNull();
+    expect(productItemProblem({ productName: "Mikroto'lqinli pech Samsung MS23" }, models)).toBeNull();
+    expect(needsImei2("Mikroto'lqinli pech Samsung MS23")).toBe(false);
+    setExtraCategories([]);
+    expect(productModelProblem("Mikroto'lqinli pech", 'LG', models)).toMatch(/turini/);
   });
 });

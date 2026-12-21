@@ -178,9 +178,34 @@ export const PRODUCT_CATEGORIES: ProductCategory[] = [
   { label: 'Konditsioner' },
   { label: 'Kofe mashinka' },
   { label: 'Atir' },
+  // 19.12.2026: cheklarda tez-tez uchraydi (pilesos, dazmol)
+  { label: 'Changyutgich' },
+  { label: 'Dazmol' },
 ];
 
 const norm = (s: unknown) => String(s ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+
+/**
+ * Foydalanuvchi qo'shgan tovar turlari (egasi, 19.12.2026: "Yangi tur" tugmasi). Serverda AppSetting `product_categories`;
+ * productModels.service yuklaganda shu yerga yozadi. Telefon emas (rang/xotira/IMEI majburiy emas).
+ */
+let EXTRA_CATEGORIES: ProductCategory[] = [];
+export function setExtraCategories(labels: string[]) {
+  EXTRA_CATEGORIES = labels.filter((l) => !PRODUCT_CATEGORIES.some((c) => norm(c.label) === norm(l))).map((label) => ({ label }));
+}
+export function allCategories(): ProductCategory[] {
+  return [...PRODUCT_CATEGORIES, ...EXTRA_CATEGORIES];
+}
+
+/** Yangi tur tugmasi qo'shishdan oldingi tekshiruv */
+export function productCategoryProblem(label: string, existing: string[]): string | null {
+  const clean = String(label ?? '').trim().replace(/\s+/g, ' ');
+  const text = clean.replace(/[^\p{L}\p{N}]/gu, '');
+  if (text.length < 3 || !/\p{L}/u.test(text)) return "Tur nomini to'liq yozing (masalan \"Mikroto'lqinli pech\")";
+  if (clean.length > 30) return 'Tur nomi juda uzun (30 belgigacha)';
+  if ([...PRODUCT_CATEGORIES.map((c) => c.label), ...existing].some((l) => norm(l) === norm(clean))) return `"${clean}" turi bor — tugmasini tanlang`;
+  return null;
+}
 
 /** Nom boshidagi katalog modeli (eng uzun mos keladigani) yoki null */
 export function catalogPhoneOf(productName: string): PhoneModelItem | null {
@@ -197,7 +222,7 @@ export function catalogPhoneOf(productName: string): PhoneModelItem | null {
 export function productCategoryOf(productName: string): { category: ProductCategory; rest: string } | null {
   const raw = String(productName ?? '').trim().replace(/\s+/g, ' ');
   const n = raw.toLowerCase();
-  for (const c of [...PRODUCT_CATEGORIES].sort((a, b) => b.label.length - a.label.length)) {
+  for (const c of allCategories().sort((a, b) => b.label.length - a.label.length)) {
     const l = c.label.toLowerCase();
     if (n === l || n.startsWith(l + ' ')) return { category: c, rest: raw.slice(c.label.length).trim() };
   }
@@ -210,7 +235,46 @@ export function productCategoryOf(productName: string): { category: ProductCateg
  *   • tovar turi ("Noutbuk ...") — turidan keyin model/brend yozilishi shart ("Telefon" turida rang va xotira ham);
  *   • boshqa nom — qo'lda yozilgan tovar: to'ldirgich ("-", ".") rad etiladi; telefonga o'xshasa rang va xotira majburiy.
  */
-export function productItemProblem(it: { productName?: string | null; color?: string | null; storageGb?: string | null }): string | null {
+export interface ProductModelRef {
+  category: string;
+  name: string;
+}
+
+/**
+ * "Boshqa tovar" nomi ro'yxatdagi tugmadan tanlanganmi (egasi, 19.12.2026: nom qo'lda yozilmaydi — faqat tugmalar,
+ * yangi tovar tugma qilib qo'shiladi). Nom "<Tur> <model> [xotira] [rang]" ko'rinishida.
+ */
+export function productModelOf(
+  it: { productName?: string | null; color?: string | null; storageGb?: string | null },
+  models: ProductModelRef[]
+): ProductModelRef | null {
+  const cat = productCategoryOf(String(it.productName ?? ''));
+  if (!cat) return null;
+  let rest = norm(cat.rest);
+  for (const suffix of [it.color, it.storageGb]) {
+    const s = norm(suffix);
+    if (s && (rest === s || rest.endsWith(' ' + s))) rest = rest.slice(0, rest.length - s.length).trim();
+  }
+  return models.find((m) => norm(m.category) === norm(cat.category.label) && norm(m.name) === rest) || null;
+}
+
+/** Yangi tovar tugmasi qo'shishdan oldingi tekshiruv (xato matni yoki null) */
+export function productModelProblem(category: string, name: string, existing: ProductModelRef[]): string | null {
+  const cat = allCategories().find((c) => norm(c.label) === norm(category));
+  if (!cat) return "Tovar turini tanlang";
+  const clean = String(name ?? '').trim().replace(/\s+/g, ' ');
+  const text = clean.replace(/[^\p{L}\p{N}]/gu, '');
+  if (text.length < 2 || !/\p{L}/u.test(text)) return "Tovar nomini to'liq yozing (masalan \"LG F2V5HS2S\")";
+  if (clean.length > 60) return 'Tovar nomi juda uzun (60 belgigacha)';
+  if (norm(clean) === norm(cat.label) || productCategoryOf(clean)) return "Tur nomini qayta yozmang — faqat brend va modelni yozing";
+  if (existing.some((m) => norm(m.category) === norm(cat.label) && norm(m.name) === norm(clean))) return `"${cat.label} ${clean}" ro'yxatda bor — tugmasini tanlang`;
+  return null;
+}
+
+export function productItemProblem(
+  it: { productName?: string | null; color?: string | null; storageGb?: string | null },
+  models?: ProductModelRef[] | null
+): string | null {
   const name = String(it.productName ?? '').trim();
   const color = String(it.color ?? '').trim();
   const storage = String(it.storageGb ?? '').trim();
@@ -221,6 +285,12 @@ export function productItemProblem(it: { productName?: string | null; color?: st
   };
   if (catalogPhoneOf(name)) return needsSpecs();
   const cat = productCategoryOf(name);
+  if (models) {
+    // 19.12.2026 dan: "Boshqa tovar" faqat ro'yxatdagi tugmadan (tur + model); qo'lda yozilgan nom yo'q
+    if (!cat) return `"${label}" — tovarni ro'yxatdan tanlang (Boshqa tovar → tur → model) yoki "Yangi tovar" tugmasi bilan qo'shing`;
+    if (!productModelOf(it, models)) return `"${label}" — ${cat.category.label} ro'yxatida bunday model yo'q: tugmadan tanlang yoki "Yangi tovar" bilan qo'shing`;
+    return cat.category.phone ? needsSpecs() : null;
+  }
   if (cat) {
     // Model matni: kamida 2 belgi va kamida bitta harf (".", "-", "12" kabi to'ldirgich emas)
     const model = cat.rest.replace(/[^\p{L}\p{N}]/gu, '');
@@ -250,7 +320,7 @@ const NON_PHONE_WORDS = [
 export function looksLikePhone(productName: string): boolean {
   const n = norm(productName);
   // "Samsung muzlatgich", "Xiaomi televizor" — brend telefonniki, lekin tovar turi boshqa: telefon emas
-  if (PRODUCT_CATEGORIES.some((c) => !c.phone && n.includes(c.label.toLowerCase()))) return false;
+  if (allCategories().some((c) => !c.phone && n.includes(c.label.toLowerCase()))) return false;
   if (NON_PHONE_WORDS.some((w) => (' ' + n).includes(w))) return false;
   // "A07S 128GB", "S26 Ultra" — Samsung model kodi
   return PHONE_WORDS.some((w) => n.includes(w)) || /(^|[\s,(])[asас]\d{2}[a-z]?(\s|$|,)/.test(n);
@@ -276,14 +346,15 @@ export function needsImei(productName: string | null | undefined): boolean {
  */
 export function productEntryProblem(
   items: { productName?: string | null; color?: string | null; storageGb?: string | null }[],
-  previous: { productName?: string | null; color?: string | null; storageGb?: string | null }[] = []
+  previous: { productName?: string | null; color?: string | null; storageGb?: string | null }[] = [],
+  models?: ProductModelRef[] | null
 ): string | null {
   const key = (x: { productName?: string | null; color?: string | null; storageGb?: string | null }) =>
     [norm(x.productName), norm(x.color), norm(x.storageGb)].join('|');
   const old = new Set(previous.map(key));
   for (const it of items) {
     if (old.has(key(it))) continue;
-    const p = productItemProblem(it);
+    const p = productItemProblem(it, models);
     if (p) return p;
   }
   return null;
