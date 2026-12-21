@@ -42,6 +42,7 @@ import {
   SlidersHorizontal,
   Target,
   Gauge,
+  Banknote,
   type LucideIcon,
 } from 'lucide-react';
 import { useRealtime, useSocket } from '../context/SocketContext';
@@ -132,6 +133,8 @@ for (const role of ['ADMIN', 'COO']) ROLE_PERMISSIONS[role].push('/settings');
 for (const role of ['ADMIN', 'COO', 'CFO', 'MANAGER', 'VIEWER', 'AGENT', 'OPERATOR']) ROLE_PERMISSIONS[role].push('/target');
 // Samaradorlik (16.12.2026): rahbarlar — umumiy dashbord; operator va registrator — faqat o'z dashbordi (server cheklaydi)
 for (const role of ['ADMIN', 'COO', 'CFO', 'MANAGER', 'VIEWER', 'OPERATOR', 'REGISTRATURA']) ROLE_PERMISSIONS[role].push('/performance');
+// Registratorlar ish haqi KPI (TZ 21.12.2026): registrator — o'zi, moliyachi va admin — hammasi
+for (const role of ['ADMIN', 'CFO', 'REGISTRATURA']) ROLE_PERMISSIONS[role].push('/payroll');
 
 /** Berilgan yo'l rol uchun ochiqmi. `/agents` ruxsati `/agents-swot` ni OCHMAYDI (aniq yoki ichki yo'l). */
 export function isPathAllowed(role: string | undefined, pathname: string): boolean {
@@ -188,6 +191,7 @@ export const MENU: MenuItem[] = [
 
   { to: '/staff', key: 'staff', icon: Network, group: 'team' },
   { to: '/performance', key: 'performance', icon: Gauge, group: 'team' },
+  { to: '/payroll', key: 'payroll', icon: Banknote, group: 'team' },
   { to: '/agents', key: 'agents', icon: Users, group: 'team' },
   { to: '/agents-swot', key: 'agents_swot', icon: TrendingUp, group: 'team' },
   { to: '/team', key: 'team', icon: UsersRound, group: 'team' },

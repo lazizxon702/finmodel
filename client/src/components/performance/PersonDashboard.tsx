@@ -1,7 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 import { Award, ArrowLeft, Ban, Clock, Megaphone, TrendingDown, Trophy, Wallet } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { Badge, Button, Card, CardHeader, LoadingBlock, StatCard } from '../ui';
+import { useAuth } from '../../context/AuthContext';
+import { isPathAllowed } from '../Sidebar';
+import { CapProgress } from '../payroll/KpiPersonView';
 import { FixDaysTable } from './FixTab';
 import { DailyBars, FixRulesHelp, dayLabel, hours, money, num, pct, type DailyRow, type FixDay, type FixSummary, type MetaStats, type StaleRow, type T } from './shared';
 
@@ -77,6 +81,67 @@ const SalaryBlock: React.FC<{ s: Salary; t: T }> = ({ s, t }) => {
   );
 };
 
+/** Registrator KPI ish haqi (server: performance.service RegKpiBrief, TZ 21.12.2026) */
+interface RegKpi {
+  status: 'DRAFT' | 'APPROVED' | 'PAID';
+  fix: number;
+  bonusRaw: number;
+  bonusCapped: number;
+  bonusCap: number;
+  capLeft: number;
+  penalties: number;
+  adjustments: number;
+  total: number;
+  pendingBonus: number;
+  approved: number;
+  pending: number;
+  rejected: number;
+  errors: number;
+  aboveThreshold: number;
+  today: { ymd: string; topDeals: number; threshold: number; leftToBoost: number } | null;
+  byPriority: { priority: number; label: string; deals: number; rate: number; bonus: number }[];
+}
+
+const RegKpiBlock: React.FC<{ k: RegKpi; t: T }> = ({ k, t }) => {
+  const { user } = useAuth();
+  const canOpen = isPathAllowed(user?.role, '/payroll');
+  return (
+    <Card>
+      <CardHeader
+        title={t('pay.kpi_block')}
+        description={t('pay.kpi_block_hint')}
+        icon={<Wallet className="h-5 w-5" />}
+        actions={canOpen ? <Link to="/payroll" className="text-sm font-medium text-accent hover:underline">{t('pay.open_payroll')}</Link> : undefined}
+      />
+      {k.today && (
+        <p className="mb-3 rounded-control bg-brand-soft px-3 py-2 text-sm text-accent">
+          {t('pay.today_title', { p: 5, n: k.today.topDeals, th: k.today.threshold })}
+          {k.today.leftToBoost > 0 ? ` · ${t('pay.today_left_short', { n: k.today.leftToBoost })}` : ` · ${t('pay.today_boosted_short')}`}
+        </p>
+      )}
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+        <StatCard title={t('pay.total')} value={money(k.total)} tone="success" hint={t(`pay.status_${k.status}`)} />
+        <StatCard title={t('pay.fix')} value={money(k.fix)} />
+        <StatCard title={t('pay.bonus_accrued')} value={money(k.bonusRaw)} hint={t('pay.above_n', { n: k.aboveThreshold })} />
+        <StatCard title={t('pay.penalties')} value={k.penalties ? `−${money(k.penalties)}` : money(0)} tone={k.penalties ? 'danger' : 'neutral'} hint={t('pay.errors_n', { n: k.errors })} />
+        <StatCard title={t('pay.deals_title')} value={`${num(k.approved)} / ${num(k.pending)} / ${num(k.rejected)}`} hint={k.pendingBonus ? t('pay.pending_bonus', { v: money(k.pendingBonus) }) : undefined} />
+      </div>
+      <div className="mt-3">
+        <CapProgress value={k.bonusRaw} cap={k.bonusCap} t={t} />
+      </div>
+      {k.byPriority.length > 0 && (
+        <div className="mt-3 flex flex-wrap gap-2 text-xs">
+          {k.byPriority.map((r) => (
+            <span key={r.priority} className="rounded-full bg-surface-2 px-2.5 py-1 text-fg-secondary">
+              {r.priority}. {r.label}: <b className="text-fg">{r.deals}</b> · {money(r.bonus)}
+            </span>
+          ))}
+        </div>
+      )}
+    </Card>
+  );
+};
+
 interface PersonData {
   ym: string;
   person: {
@@ -103,6 +168,7 @@ interface PersonData {
     meta: MetaStats | null;
     fix: FixSummary | null;
     salary: Salary | null;
+    kpi: RegKpi | null;
     bestDay: { ymd: string; deals: number } | null;
     recordDeal: { dealNumber: number; withdrawn: number } | null;
     onTimeStreak: number;
@@ -216,7 +282,7 @@ export const PersonDashboard: React.FC<Props> = ({ ym, from, to, t, userId, onBa
       </Card>
 
       {/* Ish haqi */}
-      {p.salary && <SalaryBlock s={p.salary} t={t} />}
+      {p.kpi ? <RegKpiBlock k={p.kpi} t={t} /> : p.salary && <SalaryBlock s={p.salary} t={t} />}
 
       {/* Natijalar */}
       <Section title={t('perf.results')} icon={<Trophy className="h-5 w-5" />}>

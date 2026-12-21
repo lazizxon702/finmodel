@@ -49,6 +49,7 @@ import { StaffPage } from './pages/StaffPage';
 import { RulesPage } from './pages/RulesPage';
 import { AttendancePage } from './pages/AttendancePage';
 import { PerformancePage } from './pages/PerformancePage';
+import { PayrollPage } from './pages/PayrollPage';
 import { installPeriodReasonRetry } from './services/periods';
 import { AttendanceCard } from './components/attendance/AttendanceCard';
 import { StoreDetailPage } from './pages/StoreDetailPage';
@@ -99,6 +100,7 @@ const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     '/settings': 'title.rules',
     '/attendance': 'title.attendance',
     '/performance': 'title.performance',
+    '/payroll': 'title.payroll',
     '/team': 'title.team',
     '/registratura': 'title.registratura',
     '/balance': 'title.balance',
@@ -253,6 +255,7 @@ export const App: React.FC = () => {
                 <Route path="/settings" element={<ProtectedRoute><RulesPage /></ProtectedRoute>} />
                 <Route path="/attendance" element={<ProtectedRoute><AttendancePage /></ProtectedRoute>} />
                 <Route path="/performance" element={<ProtectedRoute><PerformancePage /></ProtectedRoute>} />
+                <Route path="/payroll" element={<ProtectedRoute><PayrollPage /></ProtectedRoute>} />
                 <Route path="/team" element={<ProtectedRoute><TeamPage /></ProtectedRoute>} />
                 <Route path="/registratura" element={<ProtectedRoute><RegistraturaPage /></ProtectedRoute>} />
                 <Route path="/balance" element={<ProtectedRoute><BalancePage /></ProtectedRoute>} />

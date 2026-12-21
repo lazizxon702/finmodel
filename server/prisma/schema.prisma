@@ -311,6 +311,11 @@ model Deal {
   // Chekni rasmiylashtirgan registrator (REGISTRATURA foydalanuvchisi) — eski "sotuvchi" maydonining o'rniga
   registratorId        String?
   registrator          User?             @relation("DealRegistrator", fields: [registratorId], references: [id])
+  // KPI registratorlar (egasi TZ, 21.12.2026): moliyachi "registrator xatosi" deb belgilagan chek — bonus yo'q, stavka jarima
+  registratorError     Boolean           @default(false)
+  registratorErrorNote String?
+  registratorErrorAt   DateTime?
+  registratorErrorById String?
   approvedAt           DateTime?
   rejectReason         String?
   // Trust / Trust 1 bitimlari: Trust bizga qarzdor bo'lgan summa (yechilgan limit x 16%)
@@ -1362,4 +1367,78 @@ model AdLeadStatusLog {
   at         DateTime @default(now())
 
   @@index([leadId])
+}
+
+// ---------------------------------------------------------------------------
+// Registratorlar ish haqi KPI (egasi TZ, 21.12.2026). Stavka: provayder (yoki do'kon — Alif RB) → ustuvorlik → chek uchun so'm.
+// providerId ham storeId ham bo'sh — "boshqalar" (standart). Yangi stavka — yangi qator (validFrom), eskisi validTo bilan yopiladi.
+model KpiRate {
+  id          String   @id @default(uuid())
+  providerId  String?
+  storeId     String?
+  label       String
+  priority    Int
+  rate        Int
+  validFrom   String // YYYY-MM-DD
+  validTo     String? // YYYY-MM-DD (shu kun ham kiradi)
+  createdById String?
+  createdAt   DateTime @default(now())
+
+  @@index([providerId])
+  @@index([storeId])
+}
+
+// Fiksa, bonus chegarasi, kunlik reja (ustuvorlik 1–dailyMaxPriority: dailyThreshold tagacha −dailyMinus, undan keyin +dailyPlus)
+model KpiSettings {
+  id               String   @id @default(uuid())
+  fixAmount        Int
+  bonusCap         Int
+  dailyThreshold   Int
+  dailyMaxPriority Int
+  dailyMinus       Int
+  dailyPlus        Int
+  validFrom        String // YYYY-MM-DD
+  createdById      String?
+  createdAt        DateTime @default(now())
+}
+
+// Oy vedomosti: DRAFT (jonli hisob) → APPROVED (summalar muhrlanadi) → PAID
+model PayrollPeriod {
+  id           String        @id @default(uuid())
+  ym           String        @unique
+  status       String        @default("DRAFT")
+  approvedById String?
+  approvedAt   DateTime?
+  paidById     String?
+  paidAt       DateTime?
+  lines        PayrollLine[]
+}
+
+model PayrollLine {
+  id          String        @id @default(uuid())
+  periodId    String
+  period      PayrollPeriod @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  userId      String
+  fullName    String
+  fix         Int
+  dealsCount  Int
+  bonusRaw    Int
+  bonusCapped Int
+  penalties   Int
+  details     Json
+
+  @@unique([periodId, userId])
+}
+
+// Tuzatish (+/−, sabab majburiy) — oy + registrator bo'yicha; muhrlangan oyda ham qo'shiladi, to'langan oyda — yo'q
+model PayrollAdjustment {
+  id          String   @id @default(uuid())
+  ym          String
+  userId      String
+  amount      Int
+  reason      String
+  createdById String?
+  createdAt   DateTime @default(now())
+
+  @@index([ym, userId])
 }

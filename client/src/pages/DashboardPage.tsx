@@ -35,6 +35,7 @@ import { DailyTable, SegmentTable } from '../components/dashboard/DashboardTable
 import { KpiDetailsModal, type KpiMetric } from '../components/dashboard/KpiDetailsModal';
 import { apiErrorMessage, periodLabel, rangeParams } from '../components/dashboard/period';
 import { useTranslation } from '../context/LanguageContext';
+import { PayrollWidget } from '../components/payroll/PayrollWidget';
 import { monthLabel, usePeriods } from '../services/periods';
 import { useRealtime } from '../context/SocketContext';
 import { formatDate, formatMoney, formatNumber, todayYmd } from '../utils/format';
@@ -310,6 +311,8 @@ export const DashboardPage: React.FC = () => {
               )}
             </Card>
           </div>
+
+          <PayrollWidget />
 
           <Tabs<SegmentTab>
             ariaLabel={t('dashboardPage.tabs_label')}

@@ -2812,3 +2812,220 @@ export function summarizeFix(monthlyFix: number, days: (FixDayResult & { earned?
     noCheckoutDays: sum(['NO_CHECKOUT']),
   };
 }
+
+// ---------------------------------------------------------------------------
+// Registratorlar ish haqi KPI (egasi TZ "зарплата регистраторов по KPI", 21.12.2026)
+//   Bonus — faqat TASDIQLANGAN chek uchun (rad etilgan — 0, kutayotgan — "kutilmoqda", jamiga kirmaydi).
+//   Stavka chek sanasidagi KpiRate: avval provayder, keyin do'kon (Alif RB), bo'lmasa — standart ("boshqalar").
+//   Kunlik reja: ustuvorlik 1–dailyMaxPriority cheklari kun ichida tasdiq tartibida sanaladi —
+//     1..dailyThreshold: stavka − dailyMinus, undan keyingilar: stavka + dailyPlus. 6–8 — oddiy stavka.
+//   Xato chek (moliyachi belgisi): bonus yo'q, asosiy stavka jarima; kunlik hisobga kirmaydi.
+//   Jami = fiksa + min(bonus, chegara) − jarimalar + tuzatishlar (jarima chegaradan KEYIN ayriladi).
+// ---------------------------------------------------------------------------
+export interface KpiRateRow {
+  id: string;
+  providerId: string | null;
+  storeId: string | null;
+  label: string;
+  priority: number;
+  rate: number;
+  validFrom: string;
+  validTo: string | null;
+}
+export interface KpiSettingsRow {
+  fixAmount: number;
+  bonusCap: number;
+  dailyThreshold: number;
+  dailyMaxPriority: number;
+  dailyMinus: number;
+  dailyPlus: number;
+  validFrom: string;
+}
+export const KPI_SETTINGS_DEFAULT: KpiSettingsRow = {
+  fixAmount: 3_000_000,
+  bonusCap: 4_000_000,
+  dailyThreshold: 5,
+  dailyMaxPriority: 5,
+  dailyMinus: 10_000,
+  dailyPlus: 10_000,
+  validFrom: '2026-12-01',
+};
+/** Umumiy "registrator" logini cheklari hech kimga hisoblanmaydi */
+export const KPI_SHARED_LOGINS = ['registrator'];
+export const isKpiSharedLogin = (username: string | null | undefined) => KPI_SHARED_LOGINS.includes(String(username || '').trim().toLowerCase());
+
+export interface KpiDealInput {
+  id: string;
+  dealNumber: number;
+  ymd: string;
+  /** kunlik tartib uchun: tasdiq vaqti (yo'q bo'lsa — kiritilgan vaqt), ms */
+  orderTs: number;
+  approvalStatus: string;
+  providerId: string | null;
+  providerName: string;
+  storeId: string | null;
+  storeName: string;
+  withdrawnLimit: number;
+  registratorError: boolean;
+  registratorErrorNote?: string | null;
+}
+export type KpiDealState = 'BONUS' | 'PENDING' | 'REJECTED' | 'ERROR';
+export interface KpiDealResult {
+  id: string;
+  dealNumber: number;
+  ymd: string;
+  storeName: string;
+  providerName: string;
+  withdrawnLimit: number;
+  approvalStatus: string;
+  state: KpiDealState;
+  priority: number;
+  rateLabel: string;
+  baseRate: number;
+  /** kunlik hisobdagi tartib raqami (faqat ustuvorlik 1–5, tasdiqlangan, xatosiz) */
+  dayIndex: number | null;
+  bonus: number;
+  penalty: number;
+  /** kutayotgan chek: tasdiqlansa taxminiy bonus (asosiy stavka) */
+  expected: number;
+  errorNote: string | null;
+}
+export interface KpiResult {
+  settings: KpiSettingsRow;
+  fix: number;
+  bonusRaw: number;
+  bonusCapped: number;
+  capLeft: number;
+  penalties: number;
+  adjustments: number;
+  total: number;
+  counts: { approved: number; pending: number; rejected: number; errors: number; aboveThreshold: number };
+  pendingBonus: number;
+  byPriority: { priority: number; label: string; deals: number; rate: number; bonus: number }[];
+  byDay: { ymd: string; deals: number; topDeals: number; bonus: number; penalty: number }[];
+  today: { ymd: string; topDeals: number; threshold: number; leftToBoost: number } | null;
+  deals: KpiDealResult[];
+}
+
+const validOn = (r: KpiRateRow, ymd: string) => r.validFrom <= ymd && (!r.validTo || r.validTo >= ymd);
+
+/** Chek sanasidagi stavka: provayder → do'kon → standart */
+export function resolveKpiRate(rates: KpiRateRow[], d: { providerId: string | null; storeId: string | null; ymd: string }): KpiRateRow | null {
+  const live = rates.filter((r) => validOn(r, d.ymd)).sort((a, b) => b.validFrom.localeCompare(a.validFrom));
+  return (
+    (d.providerId && live.find((r) => r.providerId === d.providerId)) ||
+    (d.storeId && live.find((r) => !r.providerId && r.storeId === d.storeId)) ||
+    live.find((r) => !r.providerId && !r.storeId) ||
+    null
+  );
+}
+
+/** Kunlik reja bo'yicha stavka (n — shu kundagi tartib raqami, 1 dan) */
+export function kpiDailyRate(baseRate: number, n: number, s: Pick<KpiSettingsRow, 'dailyThreshold' | 'dailyMinus' | 'dailyPlus'>): number {
+  return Math.max(0, n <= s.dailyThreshold ? baseRate - s.dailyMinus : baseRate + s.dailyPlus);
+}
+
+export function computeRegistratorKpi(input: {
+  deals: KpiDealInput[];
+  rates: KpiRateRow[];
+  settings: KpiSettingsRow;
+  adjustments?: number;
+  todayYmd?: string | null;
+}): KpiResult {
+  const s = input.settings;
+  const sorted = [...input.deals].sort((a, b) => a.ymd.localeCompare(b.ymd) || a.orderTs - b.orderTs || a.dealNumber - b.dealNumber);
+  const dayCount = new Map<string, number>();
+  const out: KpiDealResult[] = [];
+  for (const d of sorted) {
+    const r = resolveKpiRate(input.rates, d);
+    const priority = r?.priority ?? 8;
+    const baseRate = r?.rate ?? 0;
+    let state: KpiDealState;
+    if (d.registratorError) state = 'ERROR';
+    else if (d.approvalStatus === 'APPROVED') state = 'BONUS';
+    else if (d.approvalStatus === 'REJECTED') state = 'REJECTED';
+    else state = 'PENDING';
+    let bonus = 0;
+    let dayIndex: number | null = null;
+    if (state === 'BONUS') {
+      if (priority <= s.dailyMaxPriority) {
+        dayIndex = (dayCount.get(d.ymd) || 0) + 1;
+        dayCount.set(d.ymd, dayIndex);
+        bonus = kpiDailyRate(baseRate, dayIndex, s);
+      } else bonus = baseRate;
+    }
+    out.push({
+      id: d.id,
+      dealNumber: d.dealNumber,
+      ymd: d.ymd,
+      storeName: d.storeName,
+      providerName: d.providerName,
+      withdrawnLimit: d.withdrawnLimit,
+      approvalStatus: d.approvalStatus,
+      state,
+      priority,
+      rateLabel: r?.label || '—',
+      baseRate,
+      dayIndex,
+      bonus,
+      penalty: state === 'ERROR' ? baseRate : 0,
+      expected: state === 'PENDING' ? baseRate : 0,
+      errorNote: d.registratorErrorNote || null,
+    });
+  }
+  const bonusRaw = out.reduce((a, d) => a + d.bonus, 0);
+  const bonusCapped = Math.min(bonusRaw, s.bonusCap);
+  const penalties = out.reduce((a, d) => a + d.penalty, 0);
+  const adjustments = input.adjustments || 0;
+
+  const pMap = new Map<number, { priority: number; label: string; deals: number; rate: number; bonus: number }>();
+  for (const d of out.filter((x) => x.state === 'BONUS')) {
+    const p = pMap.get(d.priority) || { priority: d.priority, label: d.rateLabel, deals: 0, rate: d.baseRate, bonus: 0 };
+    p.deals++;
+    p.bonus += d.bonus;
+    pMap.set(d.priority, p);
+  }
+  const dMap = new Map<string, { ymd: string; deals: number; topDeals: number; bonus: number; penalty: number }>();
+  for (const d of out.filter((x) => x.state === 'BONUS' || x.state === 'ERROR')) {
+    const b = dMap.get(d.ymd) || { ymd: d.ymd, deals: 0, topDeals: 0, bonus: 0, penalty: 0 };
+    if (d.state === 'BONUS') {
+      b.deals++;
+      if (d.dayIndex) b.topDeals++;
+    }
+    b.bonus += d.bonus;
+    b.penalty += d.penalty;
+    dMap.set(d.ymd, b);
+  }
+  const todayYmd = input.todayYmd || null;
+  const todayTop = todayYmd ? dayCount.get(todayYmd) || 0 : 0;
+  return {
+    settings: s,
+    fix: s.fixAmount,
+    bonusRaw,
+    bonusCapped,
+    capLeft: Math.max(0, s.bonusCap - bonusRaw),
+    penalties,
+    adjustments,
+    total: s.fixAmount + bonusCapped - penalties + adjustments,
+    counts: {
+      approved: out.filter((d) => d.state === 'BONUS').length,
+      pending: out.filter((d) => d.state === 'PENDING').length,
+      rejected: out.filter((d) => d.state === 'REJECTED').length,
+      errors: out.filter((d) => d.state === 'ERROR').length,
+      aboveThreshold: out.filter((d) => d.dayIndex !== null && d.dayIndex > s.dailyThreshold).length,
+    },
+    pendingBonus: out.reduce((a, d) => a + d.expected, 0),
+    byPriority: [...pMap.values()].sort((a, b) => a.priority - b.priority),
+    byDay: [...dMap.values()].sort((a, b) => a.ymd.localeCompare(b.ymd)),
+    today: todayYmd
+      ? { ymd: todayYmd, topDeals: todayTop, threshold: s.dailyThreshold, leftToBoost: Math.max(0, s.dailyThreshold + 1 - todayTop) }
+      : null,
+    deals: out,
+  };
+}
+
+/** Oy uchun amaldagi sozlamalar: oy oxirigacha kuchga kirganlarning eng yangisi */
+export function kpiSettingsFor(rows: KpiSettingsRow[], lastYmd: string): KpiSettingsRow {
+  const ok = rows.filter((r) => r.validFrom <= lastYmd).sort((a, b) => b.validFrom.localeCompare(a.validFrom));
+  return ok[0] || KPI_SETTINGS_DEFAULT;
+}

@@ -44,6 +44,7 @@ export interface OverviewData {
   stores: GroupRow[];
   providers: GroupRow[];
   fix: { employees: number; monthlyFix: number; accrued: number; penalty: number; payable: number; absentDays: number; lateDays: number; earlyDays: number };
+  registratorPay?: { status: string; fix: number; bonusCapped: number; penalties: number; adjustments: number; total: number; pendingBonus: number } | null;
 }
 
 /** Top ro'yxati: 5 ta qator, qiymati o'ngda */
@@ -169,6 +170,31 @@ export const OverviewTab: React.FC<{ data: OverviewData; t: T; onOpen: (b: Brief
         <GroupTable title={t('perf.stores')} rows={data.stores} t={t} />
         <GroupTable title={t('perf.providers')} rows={data.providers} t={t} />
       </div>
+
+      {data.registratorPay && (
+        <Card>
+          <CardHeader title={t('pay.overview_title')} description={t('pay.overview_hint', { status: t(`pay.status_${data.registratorPay.status}`) })} />
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+            <StatCard variant="plain" title={t('pay.total')} value={money(data.registratorPay.total)} tone="success" />
+            <StatCard variant="plain" title={t('pay.fix')} value={money(data.registratorPay.fix)} />
+            <StatCard variant="plain" title={t('pay.bonus_capped')} value={money(data.registratorPay.bonusCapped)} />
+            <StatCard variant="plain" title={t('pay.penalties')} value={data.registratorPay.penalties ? `−${money(data.registratorPay.penalties)}` : money(0)} tone={data.registratorPay.penalties ? 'danger' : 'neutral'} />
+            <StatCard variant="plain" title={t('pay.pending_title')} value={money(data.registratorPay.pendingBonus)} hint={t('pay.pending_title_hint')} />
+          </div>
+          <ul className="mt-3 divide-y divide-line text-sm">
+            {data.registrators.filter((r) => r.kpi).map((r) => (
+              <li key={r.userId} className="flex cursor-pointer items-center gap-3 py-2 hover:bg-surface-2" onClick={() => onOpen(r)}>
+                <span className="w-32 truncate font-medium">{r.fullName}</span>
+                <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface-2">
+                  <span className="block h-full rounded-full bg-brand" style={{ width: `${Math.min(100, ((r.kpi!.bonusCapped) / Math.max(1, r.kpi!.bonusCap)) * 100)}%` }} />
+                </span>
+                {r.kpi!.errors > 0 && <span className="text-xs text-danger">−{money(r.kpi!.penalties)}</span>}
+                <span className="w-32 text-right font-semibold">{money(r.kpi!.total)}</span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>

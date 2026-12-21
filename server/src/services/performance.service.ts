@@ -11,6 +11,7 @@ import {
 } from './calculation.service';
 import { computeFix, type FixEmployeeRow } from './fix.service';
 import { buildAdReport } from './metaReport.service';
+import { payrollMonth } from './payroll.service';
 
 /**
  * Samaradorlik dashbordlari (egasi, 16.12.2026):
@@ -71,6 +72,8 @@ export interface PersonStats {
   meta: { spendUzs: number; conversations: number; costPerConversation: number | null; conv: number | null; costPerSuccess: number | null } | null;
   fix: FixEmployeeRow['summary'] | null;
   salary: Salary | null;
+  /** Registrator KPI ish haqi (TZ 21.12.2026) — butun oy bo'yicha */
+  kpi: RegKpiBrief | null;
   bestDay: { ymd: string; deals: number } | null;
   recordDeal: { dealNumber: number; withdrawn: number } | null;
   onTimeStreak: number;
@@ -85,6 +88,27 @@ export interface PersonStats {
  *   Jahongir (dekabrdan): oylik tasdiqlangan limitga qarab 0.5 / 0.7 / 1% — butun oy cheklariga bir xil foiz.
  *   Tasdiq kutayotgan cheklar — "kutilmoqda" (jamiga kirmaydi). Registratorga — faqat fiksa.
  */
+export interface RegKpiBrief {
+  status: string;
+  fix: number;
+  bonusRaw: number;
+  bonusCapped: number;
+  bonusCap: number;
+  capLeft: number;
+  penalties: number;
+  adjustments: number;
+  total: number;
+  pendingBonus: number;
+  approved: number;
+  pending: number;
+  rejected: number;
+  errors: number;
+  aboveThreshold: number;
+  today: { ymd: string; topDeals: number; threshold: number; leftToBoost: number } | null;
+  byPriority: { priority: number; label: string; deals: number; rate: number; bonus: number }[];
+  byDay: { ymd: string; deals: number; topDeals: number; bonus: number; penalty: number }[];
+}
+
 export interface Salary {
   fixMonthly: number;
   fixAccrued: number;
@@ -134,6 +158,14 @@ function salaryOf(kind: PersonKind, agencyName: string | null, list: DealRow[], 
     sharePending,
     total: fixPayable + shareTotal,
     deals: rule ? deals : [],
+  };
+}
+
+/** Registrator ish haqi = KPI: fiksa + bonus (chegarali) − jarimalar + tuzatishlar */
+function kpiSalary(k: RegKpiBrief): Salary {
+  return {
+    fixMonthly: k.fix, fixAccrued: k.fix, fixEarnedDays: 0, fixWorkingDays: 0, fixPenalty: 0, fixPayable: k.fix,
+    sharePct: null, shareTotal: k.bonusCapped - k.penalties + k.adjustments, sharePending: k.pendingBonus, total: k.total, deals: [],
   };
 }
 
@@ -257,6 +289,24 @@ export async function buildPeople(period: string | PerfPeriod): Promise<{ people
     /* Meta ma'lumoti bo'lmasa dashbord baribir ishlaydi */
   }
 
+  // Registratorlar KPI ish haqi (oy bo'yicha)
+  const kpiByUser = new Map<string, RegKpiBrief>();
+  if (users.some((u) => u.role === 'REGISTRATURA')) {
+    try {
+      const pm = await payrollMonth(ym);
+      for (const p of pm.people) {
+        const k = p.kpi;
+        kpiByUser.set(p.userId, {
+          status: pm.status, fix: k.fix, bonusRaw: k.bonusRaw, bonusCapped: k.bonusCapped, bonusCap: k.settings.bonusCap, capLeft: k.capLeft,
+          penalties: k.penalties, adjustments: k.adjustments, total: k.total, pendingBonus: k.pendingBonus, ...k.counts,
+          today: k.today, byPriority: k.byPriority, byDay: k.byDay,
+        });
+      }
+    } catch (e) {
+      console.error('KPI (performance)', e);
+    }
+  }
+
   const empByUser = new Map(employees.map((e) => [e.userId!, e]));
   const fixByEmp = new Map(fixRows.map((f) => [f.employeeId, f]));
   const people: PersonStats[] = [];
@@ -294,7 +344,10 @@ export async function buildPeople(period: string | PerfPeriod): Promise<{ people
           }
         : null,
       fix: fix && fix.monthlyFix > 0 ? fix.summary : null,
-      salary: salaryOf(kind, u.agentRecord?.agency?.name || null, list, fix && fix.monthlyFix > 0 ? fix.summary : null, ym, mine(monthDeals)),
+      kpi: kind === 'REGISTRATOR' ? kpiByUser.get(u.id) || null : null,
+      salary: kind === 'REGISTRATOR' && kpiByUser.has(u.id)
+        ? kpiSalary(kpiByUser.get(u.id)!)
+        : salaryOf(kind, u.agentRecord?.agency?.name || null, list, fix && fix.monthlyFix > 0 ? fix.summary : null, ym, mine(monthDeals)),
       onTimeStreak: onTimeStreak(fix),
     });
   }
@@ -377,6 +430,7 @@ export async function overviewDashboard(period: string | PerfPeriod) {
     profit: p.profit, successRate: p.successRate, approvalRate: p.approvalRate, stale: p.stale, fixedByAdmin: p.fixedByAdmin,
     penalty: p.fix?.penalty || 0, meta: p.meta,
     salary: p.salary ? { fixPayable: p.salary.fixPayable, shareTotal: p.salary.shareTotal, total: p.salary.total } : null,
+    kpi: p.kpi ? { bonusCapped: p.kpi.bonusCapped, bonusCap: p.kpi.bonusCap, penalties: p.kpi.penalties, errors: p.kpi.errors, total: p.kpi.total } : null,
   });
   const top = (list: PersonStats[], key: (p: PersonStats) => number | null, n = 10) =>
     [...list].filter((p) => key(p) !== null).sort((a, b) => (key(b) as number) - (key(a) as number)).slice(0, n).map(brief);
@@ -404,6 +458,17 @@ export async function overviewDashboard(period: string | PerfPeriod) {
     },
     operators: ops.map(brief).sort((a, b) => b.withdrawn - a.withdrawn),
     registrators: regs.map(brief).sort((a, b) => b.deals - a.deals),
+    registratorPay: regs.some((p) => p.kpi)
+      ? {
+          status: regs.find((p) => p.kpi)?.kpi?.status || 'DRAFT',
+          fix: regs.reduce((a, p) => a + (p.kpi?.fix || 0), 0),
+          bonusCapped: regs.reduce((a, p) => a + (p.kpi?.bonusCapped || 0), 0),
+          penalties: regs.reduce((a, p) => a + (p.kpi?.penalties || 0), 0),
+          adjustments: regs.reduce((a, p) => a + (p.kpi?.adjustments || 0), 0),
+          total: regs.reduce((a, p) => a + (p.kpi?.total || 0), 0),
+          pendingBonus: regs.reduce((a, p) => a + (p.kpi?.pendingBonus || 0), 0),
+        }
+      : null,
     stores: group((d) => d.storeName).slice(0, 15),
     providers: group((d) => d.providerName).slice(0, 15),
     fix: {

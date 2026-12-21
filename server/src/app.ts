@@ -50,6 +50,7 @@ import attendanceRoutes from './routes/attendance.routes';
 import metaRoutes from './routes/meta.routes';
 import performanceRoutes from './routes/performance.routes';
 import productModelsRoutes from './routes/productModels.routes';
+import payrollRoutes, { dealErrorRouter } from './routes/payroll.routes';
 
 const app = express();
 
@@ -69,6 +70,7 @@ app.use('/uploads', express.static(uploadDir));
 
 // Attach routes
 app.use('/api/auth', authRoutes);
+app.use('/api/deals', dealErrorRouter);
 app.use('/api/deals', dealsRoutes);
 app.use('/api/inventory', inventoryRoutes);
 app.use('/api/agents', agentsRoutes);
@@ -105,6 +107,7 @@ app.use('/api/attendance', attendanceRoutes);
 app.use('/api/meta', metaRoutes);
 app.use('/api/performance', performanceRoutes);
 app.use('/api/product-models', productModelsRoutes);
+app.use('/api/payroll', payrollRoutes);
 
 // Health check
 app.get('/api/health', (req, res) => {

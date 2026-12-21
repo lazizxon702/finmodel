@@ -35,6 +35,8 @@ export interface Brief {
   penalty: number;
   meta: MetaStats | null;
   salary: { fixPayable: number; shareTotal: number; total: number } | null;
+  /** Registrator KPI (TZ 21.12.2026) */
+  kpi?: { bonusCapped: number; bonusCap: number; penalties: number; errors: number; total: number } | null;
 }
 
 export interface DailyRow {
