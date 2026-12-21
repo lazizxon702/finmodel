@@ -174,4 +174,19 @@ describe.skipIf(!LOCAL)('DDS tahrir yo\'llari (faqat lokal baza)', () => {
     expect((await call('PUT', `/api/dds/criteria/${critId}`, 'ADMIN', { isActive: false })).status).toBe(200);
     expect((await call('POST', '/api/dds', 'ADMIN', { ...body, amount: 20_000 })).status).toBe(201);
   });
+  it("storno qilingan kirim jami kirimdan ham, jami chiqimdan ham chiqadi (egasi, 21.12.2026)", async () => {
+    const day = '2001-06-09';
+    const q = `/api/dds/summary?startDate=${day}&endDate=${day}`;
+    const before = (await call('GET', q, 'ADMIN')).json;
+    const inc = await call('POST', '/api/dds', 'ADMIN', { type: 'INCOME', account: 'CASH', amount: 3_000_000, categoryName: `${TAG} kirim`, dateTime: day });
+    expect(inc.status).toBe(201);
+    const mid = (await call('GET', q, 'ADMIN')).json;
+    expect(mid.totalIncome - before.totalIncome).toBe(3_000_000);
+    const st = await call('POST', `/api/dds/${inc.json.id}/storno`, 'ADMIN', { reason: 'xato kiritilgan' });
+    expect(st.status).toBe(201);
+    made.push(st.json.storno.id);
+    const after = (await call('GET', q, 'ADMIN')).json;
+    expect(after.totalIncome).toBe(before.totalIncome);
+    expect(after.totalExpense).toBe(before.totalExpense);
+  });
 });

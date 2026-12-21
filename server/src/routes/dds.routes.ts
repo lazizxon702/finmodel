@@ -44,6 +44,7 @@ import {
   splitSubtypes,
   incomeTypeOf,
 } from '../services/calculation.service';
+import { LIVE_DDS } from '../services/ledger.service';
 import { createDdsInTx, createTransfer, deleteTransferPair, ddsEditScopeOf, stornoDds, updateDds } from '../services/ledger.service';
 import { cleanDdsCriterion, cleanDdsExtras, ddsEditableFields, type DdsCriterionDef } from '../services/calculation.service';
 import {
@@ -405,7 +406,8 @@ router.get('/summary', authenticateToken, denyScopedRoles, async (req: AuthReque
     const { startDate, endDate } = req.query as any;
     const range = queryDayRange(startDate, endDate);
 
-    const where: Prisma.DdsTransactionWhereInput = { amount: { gt: 0 } };
+    // Storno juftlari jami kirim/chiqimga kirmaydi (o'chirilgan kirim "Kirim"dan kamayadi)
+    const where: Prisma.DdsTransactionWhereInput = { amount: { gt: 0 }, ...LIVE_DDS };
     if (range.start || range.end) {
       where.dateTime = { ...(range.start ? { gte: range.start } : {}), ...(range.end ? { lte: range.end } : {}) };
     }

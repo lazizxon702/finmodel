@@ -1,3 +1,4 @@
+import { LIVE_DDS } from '../services/ledger.service';
 import { Router, Response, NextFunction } from 'express';
 import { prisma } from '../lib/prisma';
 import { AuthRequest, authenticateToken } from '../middleware/auth.middleware';
@@ -51,6 +52,7 @@ router.get('/matrix', authenticateToken, denyScopedRoles, async (req: AuthReques
     const ddsTransactions = await prisma.ddsTransaction.findMany({
       where: {
         amount: { gt: 0 },
+        ...LIVE_DDS,
         dateTime: { gte: ddsRange.start, lte: ddsRange.end },
       },
     });

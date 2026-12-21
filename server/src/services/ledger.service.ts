@@ -56,6 +56,13 @@ import { assertPeriodWritable, type PeriodActor } from './period.service';
 export { LedgerError };
 
 const ACCOUNTS = Object.values(AccountType) as string[];
+
+/**
+ * Aylanma hisobotlari uchun filtr (egasi, 21.12.2026: "kirim o'chirilsa jamidan kamaymayapti"): storno qilingan yozuv
+ * va uning teskari (storno) yozuvi jami kirim/chiqim, P&L, kategoriya va oy yig'indilariga KIRMAYDI — xuddi o'chirilgandek.
+ * Kassa qoldig'iga ta'siri yo'q: juftlik bir hisobda, bir summada bir-birini yopadi.
+ */
+export const LIVE_DDS = { stornedAt: null, stornoOfId: null } as const;
 const TYPES = Object.values(TransactionType) as string[];
 const EXPENSE_TYPES = Object.values(ExpenseCategoryType) as string[];
 

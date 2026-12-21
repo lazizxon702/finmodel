@@ -4,7 +4,7 @@ import { prisma } from '../lib/prisma';
 import { AuthRequest, authenticateToken } from '../middleware/auth.middleware';
 import { APPROVED_ONLY, isScopedRole } from '../services/access.service';
 import { TRUST_RATE } from '../services/calculation.service';
-import { getTrustLedger } from '../services/ledger.service';
+import { LIVE_DDS, getTrustLedger } from '../services/ledger.service';
 import { decomposeDealProfit } from './finances.routes';
 
 const router = Router();
@@ -73,6 +73,7 @@ async function loadActuals() {
     prisma.ddsTransaction.findMany({
       where: {
         amount: { gt: 0 },
+        ...LIVE_DDS,
         OR: [
           { type: TransactionType.EXPENSE, expenseType: ExpenseCategoryType.OPEX },
           { type: TransactionType.INCOME, source: DdsSource.TRUST_PAYMENT },
