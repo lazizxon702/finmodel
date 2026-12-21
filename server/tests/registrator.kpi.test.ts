@@ -83,3 +83,11 @@ describe('registrator KPI', () => {
     expect(isKpiSharedLogin('ganixoja')).toBe(false);
   });
 });
+
+import { limitSanityProblem } from '../src/services/calculation.service';
+describe('limitSanityProblem (#9076 — ortiqcha nol)', () => {
+  it('oddiy chek o\'tadi', () => expect(limitSanityProblem(18_432_000, 18_432_000)).toBeNull());
+  it('mijoz limiti 0 — faqat chegara', () => expect(limitSanityProblem(0, 30_000_000)).toBeNull());
+  it('1000 marta katta — blok', () => expect(limitSanityProblem(18_432_000, 18_432_000_000)).toMatch(/juda katta/));
+  it('yechilgan > mijoz limiti — blok', () => expect(limitSanityProblem(10_000_000, 12_000_000)).toMatch(/mijoz limitidan/));
+});

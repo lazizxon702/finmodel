@@ -712,6 +712,12 @@ export const DealFormModal: React.FC<Props> = ({ deal, prefill, stores, provider
               </div>
             </Field>
           </div>
+          {/* Ortiqcha nol (21.12.2026, #9076): server ham shu qoidani tekshiradi — LIMIT_RULE */}
+          {(Number(form.withdrawnLimit) > 100_000_000 || Number(form.customerLimit) > 100_000_000) ? (
+            <p className="rounded-control bg-danger-soft px-3 py-2 text-sm font-medium text-danger">{t('dealsPage.limit_too_big')}</p>
+          ) : Number(form.customerLimit) > 0 && Number(form.withdrawnLimit) > Number(form.customerLimit) ? (
+            <p className="rounded-control bg-danger-soft px-3 py-2 text-sm font-medium text-danger">{t('dealsPage.limit_over_customer')}</p>
+          ) : null}
 
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="mr-1 text-xs text-fg-muted">{t('dealsPage.discount_label')}</span>

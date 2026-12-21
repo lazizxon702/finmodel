@@ -26,6 +26,7 @@ import {
   isAppProvider,
   isNoGoodsAppDeal,
   isNoAgentProvider,
+  limitSanityProblem,
   YANDEX_AGENCY_NAME,
   normalizeUzPhone,
   type CommissionRuleItem,
@@ -1806,6 +1807,13 @@ router.post('/', authenticateToken, denyViewer, async (req: AuthRequest, res: Re
       if (!reason) return res.status(400).json({ error: pairErr, code: 'STORE_PROVIDER', overridable: user.role === Role.ADMIN });
       overrides.push({ rule: pairErr, reason });
     }
+    // Limit summasi xatosi (ortiqcha nol — #9076, 21.12.2026)
+    const limitErr = limitSanityProblem(customerLimit, withdrawnLimit);
+    if (limitErr) {
+      const reason = overrideReasonOf(user.role, body);
+      if (!reason) return res.status(400).json({ error: limitErr, code: 'LIMIT_RULE', overridable: user.role === Role.ADMIN });
+      overrides.push({ rule: limitErr, reason });
+    }
     if (contractNumber) {
       const dup = await prisma.deal.findUnique({ where: { contractNumber }, select: { dealNumber: true } });
       if (dup) return res.status(400).json({ error: `Shartnoma raqami ${contractNumber} #${dup.dealNumber} chekda allaqachon bor`, code: 'CONTRACT_DUPLICATE' });
@@ -2141,6 +2149,14 @@ router.put('/:id', authenticateToken, denyViewer, async (req: AuthRequest, res: 
       return res.status(400).json({ error: discountCheck.error, code: 'DISCOUNT_RULE', overridable: discountCheck.overridable });
     }
     const putOverrides: { rule: string; reason: string }[] = discountCheck.override ? [discountCheck.override] : [];
+    if (Number(withdrawnLimit) !== Number(existing.withdrawnLimit) || Number(customerLimit) !== Number(existing.customerLimit)) {
+      const limitErr = limitSanityProblem(customerLimit, withdrawnLimit);
+      if (limitErr) {
+        const reason = overrideReasonOf(user.role, body);
+        if (!reason) return res.status(400).json({ error: limitErr, code: 'LIMIT_RULE', overridable: user.role === Role.ADMIN });
+        putOverrides.push({ rule: limitErr, reason });
+      }
+    }
     if (storeId !== existing.storeId || providerId !== existing.providerId) {
       const pairErr = await storeProviderProblem(prisma, store, provider);
       if (pairErr) {

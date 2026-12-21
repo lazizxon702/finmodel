@@ -3135,3 +3135,21 @@ export function kpiSettingsFor(rows: KpiSettingsRow[], lastYmd: string): KpiSett
   const ok = rows.filter((r) => r.validFrom <= lastYmd).sort((a, b) => b.validFrom.localeCompare(a.validFrom));
   return ok[0] || KPI_SETTINGS_DEFAULT;
 }
+
+// ---------------------------------------------------------------------------
+// Limit summasi xatosi (egasi, 21.12.2026: #9076 da yechilgan limit 1000 marta katta kiritilgan — 18 432 000 000)
+//   1) Yechilgan limit mijoz limitidan katta bo'lmaydi (mijoz limiti kiritilgan bo'lsa).
+//   2) Bitta chekda limit LIMIT_SANITY_MAX dan oshmaydi (noyabr–dekabr eng kattasi 33 000 000).
+//   Admin sabab bilan o'tkazadi.
+// ---------------------------------------------------------------------------
+export const LIMIT_SANITY_MAX = 100_000_000;
+export function limitSanityProblem(customerLimit: unknown, withdrawnLimit: unknown): string | null {
+  const c = Number(customerLimit) || 0;
+  const w = Number(withdrawnLimit) || 0;
+  const fmt = (v: number) => Math.round(v).toLocaleString('ru-RU').replace(/\u00a0/g, ' ');
+  if (w > LIMIT_SANITY_MAX || c > LIMIT_SANITY_MAX) {
+    return `Limit juda katta (${fmt(Math.max(w, c))} so'm) — bitta chekda ${fmt(LIMIT_SANITY_MAX)} dan oshmaydi. Ortiqcha nol yozilmaganini tekshiring`;
+  }
+  if (c > 0 && w > c) return `Yechilgan limit (${fmt(w)}) mijoz limitidan (${fmt(c)}) katta bo'lishi mumkin emas — summalarni tekshiring`;
+  return null;
+}
