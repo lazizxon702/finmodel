@@ -18,10 +18,13 @@ interface FixRow {
   weeklyDayOff: number | null;
   days: FixDay[];
   summary: FixSummary;
+  /** Registrator: KPI ish haqi (oy bo'yicha, "Ish haqi" sahifasi bilan bir xil) */
+  kpi?: { fix: number; bonusCapped: number; bonusCap: number; penalties: number; adjustments: number; total: number; status: string } | null;
 }
 interface FixData {
   ym: string;
   rows: FixRow[];
+  kpiTotal?: number;
   total: { monthlyFix: number; accrued: number; penalty: number; payable: number };
 }
 
@@ -116,10 +119,12 @@ export const FixTab: React.FC<{ ym: string; from?: string; to?: string; t: T }> 
                 <Th align="center">{t('perf.early_days')}</Th>
                 <Th align="right">{t('perf.penalty')}</Th>
                 <Th align="right">{t('perf.payable')}</Th>
+                <Th align="right">{t('perf.kpi_bonus')}</Th>
+                <Th align="right">{t('perf.kpi_salary')}</Th>
               </Tr>
             </Thead>
             <Tbody>
-              {rows.length === 0 && <TableEmpty colSpan={11} title={t('perf.fix_empty')} />}
+              {rows.length === 0 && <TableEmpty colSpan={13} title={t('perf.fix_empty')} />}
               {rows.map((r) => {
                 const isOpen = open === r.employeeId;
                 return (
@@ -159,10 +164,19 @@ export const FixTab: React.FC<{ ym: string; from?: string; to?: string; t: T }> 
                       <Td align="right" numeric className="font-semibold">
                         {money(r.summary.payable)}
                       </Td>
+                      <Td align="right" numeric>
+                        {r.kpi ? money(r.kpi.bonusCapped) : '—'}
+                        {r.kpi && <p className="text-xs text-fg-muted">{t('perf.kpi_cap', { cap: money(r.kpi.bonusCap) })}</p>}
+                        {!!r.kpi?.penalties && <p className="text-xs text-danger">−{money(r.kpi.penalties)}</p>}
+                      </Td>
+                      <Td align="right" numeric className="font-semibold text-success">
+                        {r.kpi ? money(r.kpi.total) : '—'}
+                        {r.kpi && <p className="text-xs font-normal text-fg-muted">{t('perf.kpi_salary_hint', { fix: money(r.kpi.fix) })}</p>}
+                      </Td>
                     </Tr>
                     {isOpen && (
                       <tr>
-                        <td colSpan={11} className="border-b border-line bg-surface-2/60 p-3">
+                        <td colSpan={13} className="border-b border-line bg-surface-2/60 p-3">
                           <FixDaysTable days={r.days} t={t} />
                         </td>
                       </tr>
@@ -196,6 +210,12 @@ export const FixTab: React.FC<{ ym: string; from?: string; to?: string; t: T }> 
                   </Td>
                   <Td align="right" numeric>
                     {money(data.total.payable)}
+                  </Td>
+                  <Td align="right" numeric>
+                    {money(rows.reduce((s, r) => s + (r.kpi?.bonusCapped || 0), 0))}
+                  </Td>
+                  <Td align="right" numeric className="text-success">
+                    {money(data.kpiTotal || 0)}
                   </Td>
                 </Tr>
               )}

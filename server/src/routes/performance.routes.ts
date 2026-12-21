@@ -2,6 +2,7 @@ import { Router, Response } from 'express';
 import { AuthRequest, authenticateToken } from '../middleware/auth.middleware';
 import { tashkentClock } from '../services/calculation.service';
 import { computeFix } from '../services/fix.service';
+import { payrollMonth } from '../services/payroll.service';
 import { overviewDashboard, personalDashboard, wholeMonth, type PerfPeriod } from '../services/performance.service';
 import { loadOrg, visibleUserIds } from '../services/staff.service';
 
@@ -75,12 +76,24 @@ router.get('/fix', async (req: AuthRequest, res: Response) => {
     if (!FIX_ROLES.includes(req.user!.role)) return res.status(403).json({ error: "Ruxsat yo'q" });
     const P = periodOf(req.query);
     const ym = P.ym;
-    const rows = await computeFix(ym, { from: P.from, to: P.to });
+    const fixRows = await computeFix(ym, { from: P.from, to: P.to });
+    // Registratorlar: KPI ish haqi (fiksa + bonus − xato jarimalari + tuzatishlar) — "Ish haqi" sahifasi bilan bir xil (oy bo'yicha)
+    const kpiByUser = new Map<string, { fix: number; bonusCapped: number; bonusCap: number; penalties: number; adjustments: number; total: number; status: string }>();
+    try {
+      const pm = await payrollMonth(ym);
+      for (const p of pm.people) {
+        kpiByUser.set(p.userId, { fix: p.kpi.fix, bonusCapped: p.kpi.bonusCapped, bonusCap: p.kpi.settings.bonusCap, penalties: p.kpi.penalties, adjustments: p.kpi.adjustments, total: p.kpi.total, status: pm.status });
+      }
+    } catch (e) {
+      console.error('KPI (fix)', e);
+    }
+    const rows = fixRows.map((r) => ({ ...r, kpi: (r.userId && kpiByUser.get(r.userId)) || null }));
     return res.json({
       ym,
       from: P.from,
       to: P.to,
       rows,
+      kpiTotal: rows.reduce((s, r) => s + (r.kpi?.total || 0), 0),
       total: {
         monthlyFix: rows.reduce((s, r) => s + r.monthlyFix, 0),
         accrued: rows.reduce((s, r) => s + r.summary.accrued, 0),
