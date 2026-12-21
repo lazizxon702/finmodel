@@ -42,9 +42,11 @@ interface Row {
   cells: Cell[];
   avgShare: number | null;
   absent: number;
-  workedMinutes: number;
-  normMinutes: number;
-  balanceMinutes: number;
+  workedMinutes?: number;
+  normMinutes?: number;
+  balanceMinutes?: number;
+  /** true — erkin ish vaqti (registrator, soat bilan); false — eski qoida (holat va ulush) */
+  flex?: boolean;
 }
 interface Grid {
   ym: string;
@@ -81,7 +83,9 @@ const CELL: Record<string, string> = {
 const CELL_MARK: Record<string, string> = {
   PRESENT: '✓', ON_TIME: '✓', LATE_50: '½', LATE_0: '0', EARLY_LEAVE: '↩', UNEXCUSED: '✕', ABSENT: '?', EXCUSED: 'R', DAY_OFF: '·', PENDING: '…', NONE: '',
 };
-const FIX_STATUSES = ['PRESENT', 'EXCUSED', 'UNEXCUSED', 'DAY_OFF'];
+const FIX_STATUSES_FLEX = ['PRESENT', 'EXCUSED', 'UNEXCUSED', 'DAY_OFF'];
+const FIX_STATUSES_STRICT = ['ON_TIME', 'LATE_50', 'LATE_0', 'EARLY_LEAVE', 'EXCUSED', 'UNEXCUSED', 'DAY_OFF'];
+const fixStatusesOf = (row: Row) => (row.flex === false ? FIX_STATUSES_STRICT : FIX_STATUSES_FLEX);
 /** Katakdagi soat: 6.5 */
 const cellHours = (m?: number) => (m && m > 0 ? String(Math.round((m / 60) * 10) / 10) : '');
 /** Ariza sanasi: server 7 kungacha orqaga ruxsat beradi (kasal bo'lgan / kech kelgan kun keyin yoziladi) */
@@ -174,7 +178,8 @@ export const AttendancePage: React.FC = () => {
   const openCell = (row: Row, cell: Cell) => {
     if (cell.status === 'NONE' || cell.status === 'PENDING') return;
     setPicked({ row, cell });
-    setFixStatus(cell.status === 'ABSENT' ? 'EXCUSED' : FIX_STATUSES.includes(cell.status) ? cell.status : 'PRESENT');
+    const list = fixStatusesOf(row);
+    setFixStatus(cell.status === 'ABSENT' ? 'EXCUSED' : list.includes(cell.status) ? cell.status : list[0]);
     setFixIn(cell.checkIn || '');
     setFixOut(cell.checkOut || '');
     setFixReason('');
@@ -305,7 +310,7 @@ export const AttendancePage: React.FC = () => {
               </div>
             )}
             <div className="flex flex-1 flex-wrap items-center justify-end gap-x-3 gap-y-1 text-xs text-fg-muted">
-              {['PRESENT', 'ABSENT', 'EXCUSED', 'UNEXCUSED', 'DAY_OFF'].map((s) => (
+              {['PRESENT', 'ON_TIME', 'LATE_50', 'LATE_0', 'EARLY_LEAVE', 'ABSENT', 'EXCUSED', 'UNEXCUSED', 'DAY_OFF'].map((s) => (
                 <span key={s} className="inline-flex items-center gap-1">
                   <span className={cn('inline-flex h-5 w-5 items-center justify-center rounded text-[10px] font-bold', CELL[s])}>{CELL_MARK[s]}</span>
                   {t(`att.status.${s}`)}
@@ -355,21 +360,27 @@ export const AttendancePage: React.FC = () => {
                             className={cn(
                               'relative inline-flex h-7 min-w-[1.75rem] items-center justify-center rounded-md px-0.5 text-[11px] font-bold tabular-nums',
                               // kelgan kun — eski "kech" belgilari ham erkin rejimda oddiy "Keldi" rangida
-                              CELL[c.checkIn ? 'PRESENT' : c.status],
+                              CELL[c.checkIn && row.flex !== false ? 'PRESENT' : c.status],
                               (c.status === 'NONE' || c.status === 'PENDING') && 'cursor-default'
                             )}
                           >
-                            {c.checkIn ? cellHours(c.minutes) || CELL_MARK[c.status] : CELL_MARK[c.status]}
+                            {c.checkIn && row.flex !== false ? cellHours(c.minutes) || CELL_MARK[c.status] : CELL_MARK[c.status]}
                             {c.geo && <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-violet-solid" aria-label={t('att.geo_mark')} />}
                             {c.corrected && <span className="absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full bg-warning-solid" aria-label={t('att.corrected')} />}
                           </button>
                         </td>
                       ))}
-                      <td className="border-b border-line px-2 py-1.5 text-right fm-num text-[13px] font-semibold text-fg">{fmtHours(row.workedMinutes || 0)}</td>
-                      <td className="border-b border-line px-2 py-1.5 text-right fm-num text-[13px] text-fg-secondary">{fmtHours(row.normMinutes || 0)}</td>
-                      <td className={cn('border-b border-line px-2 py-1.5 text-right fm-num text-[13px] font-semibold', (row.balanceMinutes || 0) < 0 ? 'text-danger' : 'text-success')}>
-                        {(row.balanceMinutes || 0) > 0 ? '+' : ''}{fmtHours(row.balanceMinutes || 0)}
-                      </td>
+                      {row.flex === false ? (
+                        <td colSpan={3} className="border-b border-line px-2 py-1.5 text-right text-[13px] text-fg-muted">—</td>
+                      ) : (
+                        <>
+                          <td className="border-b border-line px-2 py-1.5 text-right fm-num text-[13px] font-semibold text-fg">{fmtHours(row.workedMinutes || 0)}</td>
+                          <td className="border-b border-line px-2 py-1.5 text-right fm-num text-[13px] text-fg-secondary">{fmtHours(row.normMinutes || 0)}</td>
+                          <td className={cn('border-b border-line px-2 py-1.5 text-right fm-num text-[13px] font-semibold', (row.balanceMinutes || 0) < 0 ? 'text-danger' : 'text-success')}>
+                            {(row.balanceMinutes || 0) > 0 ? '+' : ''}{fmtHours(row.balanceMinutes || 0)}
+                          </td>
+                        </>
+                      )}
                       <td className="border-b border-line px-2 py-1.5 text-right fm-num text-[13px] text-fg">{row.avgShare === null ? '—' : `${row.avgShare}%`}</td>
                     </tr>
                   ))}
@@ -460,7 +471,7 @@ export const AttendancePage: React.FC = () => {
                 {picked.cell.status === 'ABSENT' && <p className="text-sm text-fg-muted">{t('att.resolve_hint')}</p>}
                 <Field label={t('att.fix')}>
                   <Select value={fixStatus} onChange={(e) => setFixStatus(e.target.value)}>
-                    {FIX_STATUSES.map((s) => (
+                    {fixStatusesOf(picked.row).map((s) => (
                       <option key={s} value={s}>
                         {t(`att.status.${s}`)}
                       </option>

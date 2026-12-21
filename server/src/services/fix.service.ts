@@ -7,6 +7,8 @@ import {
   dailyFixAmount,
   fixDayEarned,
   fixDayPenalty,
+  fixDayPenaltyStrict,
+  rulesForEmployee,
   monthRangeOf,
   summarizeFix,
   tashkentClock,
@@ -84,15 +86,17 @@ export async function computeFix(
 
   return employees.map((e) => {
     const monthlyFix = Number(e.baseSalary) || 0;
-    // Erkin ish vaqti (21.12.2026): hammaga bir xil oyna va norma — shaxsiy grafik ishlatilmaydi
-    const er = rules;
+    // Erkin ish vaqti (21.12.2026) — FAQAT registratorlar; qolganlar (operatorlar) — eski qat'iy qoida va shaxsiy grafik
+    const isReg = !!e.userId && regUsers.has(e.userId);
+    const er = isReg ? rules : rulesForEmployee(rules, e);
+    const dayRule = isReg ? fixDayPenalty : fixDayPenaltyStrict;
     const dailyFix = dailyFixAmount(monthlyFix, ym, e.weeklyDayOff);
     const hireYmd = tashkentClock(e.hireDate).ymd;
     const out = days.map((ymd) => {
       const d = dayMap.get(`${e.id}|${ymd}`);
       const checkInMin = d?.checkInAt ? tashkentClock(d.checkInAt).minutes : null;
       const checkOutMin = d?.checkOutAt ? tashkentClock(d.checkOutAt).minutes : null;
-      const r = fixDayPenalty({
+      const r = dayRule({
         ymd,
         weekday: weekdayOf(ymd),
         weeklyDayOff: e.weeklyDayOff,
@@ -119,11 +123,11 @@ export async function computeFix(
       monthlyFix,
       workingDays: workingDaysInMonth(ym, e.weeklyDayOff),
       dailyFix,
-      workStart: er.attWindowFrom,
-      workEnd: er.attWindowTo,
+      workStart: isReg ? er.attWindowFrom : er.attOnTimeUntil,
+      workEnd: isReg ? er.attWindowTo : er.attLeaveFrom,
       weeklyDayOff: e.weeklyDayOff,
       days: inRange,
-      summary: summarizeFix(monthlyFix, inRange, { dailyFix, workingDays: workingDaysInMonth(ym, e.weeklyDayOff), normMinutesPerDay: attendanceWindow(rules).normMinutes }),
+      summary: summarizeFix(monthlyFix, inRange, { dailyFix, workingDays: workingDaysInMonth(ym, e.weeklyDayOff), normMinutesPerDay: attendanceWindow(rules).normMinutes, strict: !isReg }),
     };
   });
 }

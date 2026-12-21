@@ -2888,7 +2888,7 @@ export function fixDayEarned(x: { ymd: string; kind: FixDayKind; hireYmd: string
 export function summarizeFix(
   monthlyFix: number,
   days: (FixDayResult & { earned?: boolean })[],
-  opts: { dailyFix: number; workingDays: number; normMinutesPerDay?: number }
+  opts: { dailyFix: number; workingDays: number; normMinutesPerDay?: number; strict?: boolean }
 ) {
   const sum = (k: FixDayKind[]) => days.filter((d) => k.includes(d.kind)).length;
   // Erkin ish vaqti: oy bo'yicha yetishmagan soat (ortiqcha ishlangan kunlar kamini yopadi) × kunlik fiksa ÷ kunlik norma
@@ -2896,7 +2896,8 @@ export function summarizeFix(
   const normMinutesSum = days.reduce((s, d) => s + (d.normMinutes || 0), 0);
   const perDay = opts.normMinutesPerDay || 420;
   const shortMinutes = Math.max(0, normMinutesSum - workedMinutesSum);
-  const penalty = Math.round((shortMinutes / perDay) * opts.dailyFix);
+  // strict — eski qoida (operatorlar, 16.12): kunlik jarimalar yig'indisi; aks holda (registratorlar) — oy bo'yicha yetishmagan soat
+  const penalty = opts.strict ? days.reduce((s, d) => s + d.penalty, 0) : Math.round((shortMinutes / perDay) * opts.dailyFix);
   const earnedDays = days.filter((d) => d.earned).length;
   const accrued = earnedDays >= opts.workingDays ? monthlyFix : Math.min(monthlyFix, Math.round(opts.dailyFix * earnedDays));
   return {

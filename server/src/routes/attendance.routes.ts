@@ -56,10 +56,30 @@ const weekdayOf = (ymd: string) => {
 };
 
 async function myEmployee(userId: string) {
-  return prisma.employee.findUnique({
+  const emp = await prisma.employee.findUnique({
     where: { userId },
     select: { id: true, fullName: true, position: true, weeklyDayOff: true, workStart: true, workEnd: true, hireDate: true, isActive: true, status: true },
   });
+  return emp ? { ...emp, flex: (await flexUserIds([userId])).has(userId) } : null;
+}
+
+/**
+ * Erkin ish vaqti (09:00–21:00, kunlik norma) — FAQAT registratorlar (egasi 21.12.2026: "operatorlarda hech narsa
+ * o'zgarmasligi kerak edi"). Qolganlar (operatorlar va h.k.) — eski qat'iy qoida: shaxsiy grafik, kech/erta ketish.
+ */
+async function flexUserIds(userIds: (string | null)[]): Promise<Set<string>> {
+  const ids = userIds.filter(Boolean) as string[];
+  if (!ids.length) return new Set();
+  const users = await prisma.user.findMany({ where: { id: { in: ids }, role: 'REGISTRATURA' as any }, select: { id: true } });
+  return new Set(users.map((u) => u.id));
+}
+
+/** Qat'iy rejimdagi xodimning erkin rejimda saqlangan "Keldi" (PRESENT) belgisi — kelish/ketish vaqtidan qayta baholanadi */
+function strictStatusOf(r: { status: string; share: number | null; checkInAt: Date | null; checkOutAt: Date | null; correctedAt: Date | null }, rules: WorkRules) {
+  if (r.status !== 'PRESENT' || !r.checkInAt) return { status: r.status, share: r.share };
+  let st: { status: string; share: number | null } = checkInStatus(tashkentClock(r.checkInAt).minutes, rules);
+  if (r.checkOutAt) st = checkOutStatus(st, tashkentClock(r.checkOutAt).minutes, false, rules) as typeof st;
+  return st;
 }
 
 function parseSelfie(b: any): { mimeType: string; data: Buffer } {
@@ -108,13 +128,14 @@ async function dailyJob(rules: WorkRules) {
     const now = tashkentClock();
     const employees = await prisma.employee.findMany({
       where: { isActive: true, userId: { not: null } },
-      select: { id: true, fullName: true, weeklyDayOff: true, workStart: true, workEnd: true },
+      select: { id: true, fullName: true, weeklyDayOff: true, workStart: true, workEnd: true, userId: true },
     });
-    // Erkin ish vaqti (19.12.2026): kech qolish yo'q — xabar ish oynasi tugagach (21:00), kun bo'yi kelmaganlar ro'yxati
+    // Registratorlar (erkin ish vaqti) — xabar ish oynasi tugagach (21:00); qolganlar — shaxsiy grafik bo'yicha (eski qoida)
     const windowEnd = attendanceWindow(rules).to;
-    const notifyAt = (_e: (typeof employees)[number]) => windowEnd;
+    const flex = await flexUserIds(employees.map((e) => e.userId));
+    const notifyAt = (e: (typeof employees)[number]) => (e.userId && flex.has(e.userId) ? windowEnd : hmToMinutes(rulesForEmployee(rules, e).attNotifyAt));
     const due = employees.filter((e) => e.weeklyDayOff !== now.weekday && notifyAt(e) <= now.minutes);
-    const slot = windowEnd <= now.minutes ? windowEnd : -1;
+    const slot = Math.max(hmToMinutes(rules.attNotifyAt) <= now.minutes ? hmToMinutes(rules.attNotifyAt) : -1, ...due.map(notifyAt));
     if (slot < 0) return;
     const stamp = `${now.ymd}|${String(Math.floor(slot / 60)).padStart(2, '0')}:${String(slot % 60).padStart(2, '0')}`;
     const key = 'att_notify_ymd';
@@ -159,7 +180,7 @@ router.get('/today', async (req: AuthRequest, res: Response) => {
     const now = tashkentClock();
     const emp = await myEmployee(req.user!.id);
     if (!emp || !emp.isActive) return res.json({ employee: null, ymd: now.ymd });
-    const rules = common; // erkin ish vaqti — hammaga bir xil oyna (shaxsiy grafik ishlatilmaydi)
+    const rules = emp.flex ? common : rulesForEmployee(common, emp); // erkin ish vaqti — faqat registratorlar
     const win = attendanceWindow(rules);
     const [day, leaves] = await Promise.all([
       prisma.workDay.findUnique({ where: { employeeId_ymd: { employeeId: emp.id, ymd: now.ymd } } }),
@@ -170,9 +191,13 @@ router.get('/today', async (req: AuthRequest, res: Response) => {
       ymd: now.ymd,
       isDayOff: emp.weeklyDayOff === now.weekday,
       day: day ? { status: day.status, share: day.share, checkIn: hm(day.checkInAt), checkOut: hm(day.checkOutAt), inMethod: day.inMethod } : null,
-      canCheckIn: !day?.checkInAt && now.minutes >= hmToMinutes(rules.attOpenFrom) && now.minutes < win.to,
+      canCheckIn: !day?.checkInAt && now.minutes >= hmToMinutes(rules.attOpenFrom) && (!emp.flex || now.minutes < win.to),
       canCheckOut: !!day?.checkInAt && !day.checkOutAt,
-      times: { openFrom: rules.attOpenFrom, windowFrom: rules.attWindowFrom, windowTo: rules.attWindowTo, dailyHours: Number(rules.attDailyHours) || 7 },
+      flex: emp.flex,
+      times: {
+        openFrom: rules.attOpenFrom, windowFrom: rules.attWindowFrom, windowTo: rules.attWindowTo, dailyHours: Number(rules.attDailyHours) || 7,
+        onTimeUntil: rules.attOnTimeUntil, late50Until: rules.attLate50Until, leaveFrom: rules.attLeaveFrom,
+      },
       // Bugun ishlagan daqiqa (Ketdim bosilmagan bo'lsa — hozirgacha)
       workedMinutes: day?.checkInAt
         ? workedMinutes(tashkentClock(day.checkInAt).minutes, day.checkOutAt ? tashkentClock(day.checkOutAt).minutes : null, rules, { isToday: true, nowMinutes: now.minutes })
@@ -189,11 +214,12 @@ router.post('/check-in', async (req: AuthRequest, res: Response) => {
   try {
     const emp = await myEmployee(req.user!.id);
     if (!emp || !emp.isActive) throw bad("Loginingiz xodimga biriktirilmagan — admin \"Xodimlar\" sahifasida biriktirsin", 403, 'NO_EMPLOYEE');
-    const rules = await getWorkRules();
+    const common = await getWorkRules();
+    const rules = emp.flex ? common : rulesForEmployee(common, emp);
     const nowDate = new Date();
     const now = tashkentClock(nowDate);
     if (now.minutes < hmToMinutes(rules.attOpenFrom)) throw bad(`"Keldim" ${rules.attOpenFrom} dan ishlaydi`);
-    if (now.minutes >= attendanceWindow(rules).to) throw bad(`Bugungi ish vaqti tugagan (${rules.attWindowTo}) — "Keldim" belgilanmaydi`);
+    if (emp.flex && now.minutes >= attendanceWindow(rules).to) throw bad(`Bugungi ish vaqti tugagan (${rules.attWindowTo}) — "Keldim" belgilanmaydi`);
     const existing = await prisma.workDay.findUnique({ where: { employeeId_ymd: { employeeId: emp.id, ymd: now.ymd } } });
     if (existing?.checkInAt) throw bad('Bugun "Keldim" allaqachon belgilangan', 409);
     if (existing && !existing.checkInAt) throw bad("Bu kun rahbar tomonidan belgilangan — o'zgartirish uchun operatsion menejerga murojaat qiling", 409);
@@ -202,8 +228,8 @@ router.post('/check-in', async (req: AuthRequest, res: Response) => {
     const geo = parseGeo(req.body);
     const method = requirePlace(ip, geo, rules);
     const selfie = parseSelfie(req.body);
-    // Erkin ish vaqti: kech qolish yo'q — faqat ishlagan soat sanaladi (ulush oy oxirida soatdan)
-    const st = { status: 'PRESENT', share: null as number | null };
+    // Registrator (erkin ish vaqti): kech qolish yo'q — faqat ishlagan soat; qolganlar — o'z vaqtida / kech (eski qoida)
+    const st = emp.flex ? { status: 'PRESENT', share: null as number | null } : checkInStatus(now.minutes, rules);
 
     const day = await prisma.workDay.create({
       data: {
@@ -224,7 +250,8 @@ router.post('/check-out', async (req: AuthRequest, res: Response) => {
   try {
     const emp = await myEmployee(req.user!.id);
     if (!emp || !emp.isActive) throw bad('Loginingiz xodimga biriktirilmagan', 403, 'NO_EMPLOYEE');
-    const rules = await getWorkRules();
+    const common = await getWorkRules();
+    const rules = emp.flex ? common : rulesForEmployee(common, emp);
     const nowDate = new Date();
     const now = tashkentClock(nowDate);
     const day = await prisma.workDay.findUnique({ where: { employeeId_ymd: { employeeId: emp.id, ymd: now.ymd } } });
@@ -235,8 +262,12 @@ router.post('/check-out', async (req: AuthRequest, res: Response) => {
     const geo = parseGeo(req.body);
     const method = requirePlace(ip, geo, rules);
     const selfie = parseSelfie(req.body);
-    // Erkin ish vaqti: "Erta ketdi" yo'q — holat o'zgarmaydi, ishlagan soat hisoblanadi
-    const st = { status: day.status, share: day.share };
+    // Registrator (erkin ish vaqti): "Erta ketdi" yo'q; qolganlar — eski qoida (tasdiqlangan arizasiz erta ketish)
+    let st = { status: day.status, share: day.share };
+    if (!emp.flex) {
+      const approved = await prisma.leaveRequest.count({ where: { employeeId: emp.id, ymd: now.ymd, status: 'APPROVED' } });
+      st = checkOutStatus(strictStatusOf({ ...day, correctedAt: day.correctedAt }, rules), now.minutes, approved > 0, rules);
+    }
 
     const updated = await prisma.workDay.update({
       where: { id: day.id },
@@ -268,17 +299,38 @@ async function monthGrid(me: { id: string; role: string }, ym: string, onlyEmplo
   });
   const byKey = new Map(rows.map((r) => [`${r.employeeId}|${r.ymd}`, r]));
   const now = tashkentClock();
+  const flex = await flexUserIds(employees.map((e) => e.userId));
   return {
     ym,
     days,
     canManage: MANAGE_ROLES.includes(me.role),
     dailyHours: attendanceWindow(rules).normMinutes / 60,
     employees: employees.map((e) => {
+      const isFlex = !!e.userId && flex.has(e.userId);
+      const er = isFlex ? rules : rulesForEmployee(rules, e);
       let workedSum = 0;
       let normSum = 0;
+      let shareSum = 0;
+      let shareN = 0;
       const norm = attendanceWindow(rules).normMinutes;
       const cells = days.map((ymd) => {
         const r = byKey.get(`${e.id}|${ymd}`);
+        if (r && !isFlex) {
+          // Eski qat'iy qoida (operatorlar): holat va ulush, o'rtacha ulush
+          const st = r.correctedAt ? { status: r.status, share: r.share } : strictStatusOf(r, er);
+          if (st.share !== null) {
+            shareSum += st.share;
+            shareN++;
+          }
+          return {
+            ymd, id: r.id, status: st.status, share: st.share, checkIn: hm(r.checkInAt), checkOut: hm(r.checkOutAt),
+            geo: r.inMethod === 'GEO' || r.outMethod === 'GEO', corrected: !!r.correctedAt, correctReason: r.correctReason,
+            selfies: r.selfies,
+          };
+        }
+        if (!r && !isFlex) {
+          return { ymd, id: null, status: unmarkedDayState(ymd, weekdayOf(ymd), { weeklyDayOff: e.weeklyDayOff, hireYmd: tashkentClock(e.hireDate).ymd }, now, er), share: null };
+        }
         if (r) {
           const minutes = r.checkInAt
             ? workedMinutes(tashkentClock(r.checkInAt).minutes, r.checkOutAt ? tashkentClock(r.checkOutAt).minutes : null, rules, { isToday: ymd === now.ymd, nowMinutes: now.minutes })
@@ -297,9 +349,16 @@ async function monthGrid(me: { id: string; role: string }, ym: string, onlyEmplo
         if (dayCountsForNorm(state, ymd, now, rules)) normSum += norm;
         return { ymd, id: null, status: state, share: null, minutes: 0 };
       });
+      if (!isFlex) {
+        return {
+          id: e.id, fullName: e.fullName, position: e.position, cells, flex: false,
+          avgShare: shareN ? Math.round(shareSum / shareN) : null,
+          absent: cells.filter((c) => c.status === 'ABSENT').length,
+        };
+      }
       const bal = attendanceBalance(workedSum, normSum);
       return {
-        id: e.id, fullName: e.fullName, position: e.position, cells,
+        id: e.id, fullName: e.fullName, position: e.position, cells, flex: true,
         // Oy bo'yicha: ishlagan, norma, farq (daqiqa) va foiz = ishlagan / norma (KPI ulushi)
         workedMinutes: workedSum,
         normMinutes: normSum,
@@ -436,6 +495,8 @@ router.post('/leave/:id/decide', async (req: AuthRequest, res: Response) => {
     const me = req.user!;
     if (!MANAGE_ROLES.includes(me.role)) throw bad('Arizani faqat operatsion menejer yoki admin tasdiqlaydi', 403);
     const leave = await prisma.leaveRequest.findUnique({ where: { id: req.params.id }, include: { employee: { select: { userId: true, fullName: true, workStart: true, workEnd: true } } } });
+    const leaveFlex = !!leave?.employee.userId && (await flexUserIds([leave.employee.userId])).has(leave.employee.userId);
+    const leaveRules = leave ? rulesForEmployee(await getWorkRules(), leave.employee) : null;
     if (!leave) throw bad('Ariza topilmadi', 404);
     if (leave.status !== 'PENDING') throw bad("Bu ariza allaqachon ko'rib chiqilgan", 409);
     const approve = req.body?.approve === true;
@@ -451,8 +512,9 @@ router.post('/leave/:id/decide', async (req: AuthRequest, res: Response) => {
         if (!day) await tx.workDay.create({ data: { employeeId: leave.employeeId, ymd: leave.ymd, status: 'EXCUSED', share: null } });
         else if (!day.checkInAt) await tx.workDay.update({ where: { id: day.id }, data: { status: 'EXCUSED', share: null } });
       } else if (day?.status === 'EARLY_LEAVE' && day.checkInAt) {
-        // Eski "Erta ketdi" belgisi — erkin rejimda oddiy kelgan kun
-        await tx.workDay.update({ where: { id: day.id }, data: { status: 'PRESENT', share: null } });
+        // Erta ketib bo'lgan: registrator (erkin) — oddiy kelgan kun; qolganlar — holat kelish vaqti bo'yicha qayta tiklanadi
+        const st = leaveFlex || !leaveRules ? { status: 'PRESENT', share: null as number | null } : checkInStatus(tashkentClock(day.checkInAt).minutes, leaveRules);
+        await tx.workDay.update({ where: { id: day.id }, data: { status: st.status, share: st.share } });
       }
     });
     await prisma.auditLog.create({
