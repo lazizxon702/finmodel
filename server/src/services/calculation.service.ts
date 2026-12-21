@@ -2996,9 +2996,33 @@ export interface KpiDealResult {
   expected: number;
   errorNote: string | null;
 }
+/**
+ * KPI kuchga kirish sanasi (egasi, 21.12.2026: "KPI ish haqi va fiksa ertangi kundan"):
+ *   shu kundan oldingi cheklarga bonus yo'q; oldingi kunlar fiksasi — eski qoida (Xodim kartochkasidagi fiksa, davomat bo'yicha),
+ *   shu kundan — KPI fiksasi FAKT ishlagan kunlar bo'yicha: fiksa ÷ oy ish kunlari × "Keldim" bosilgan kunlar.
+ */
+export const KPI_START_YMD = '2026-12-22';
+
+/** KPI fiksasi faktga: fiksa ÷ oy ish kunlari × ishlagan kunlar (ish kunlaridan oshmaydi) */
+export function kpiFixByFact(fixAmount: number, workingDays: number, workedDays: number): number {
+  if (!(fixAmount > 0) || !(workingDays > 0) || !(workedDays > 0)) return 0;
+  return Math.round((fixAmount / workingDays) * Math.min(workedDays, workingDays));
+}
+
+export interface KpiFixBreakdown {
+  /** KPI dan oldingi kunlar: eski qoida bo'yicha to'lanadigan fiksa */
+  legacyFix: number;
+  /** KPI kunlari: fakt ishlagan kunlar bo'yicha fiksa */
+  kpiFix: number;
+  workedDays: number;
+  workingDays: number;
+  startYmd: string;
+}
+
 export interface KpiResult {
   settings: KpiSettingsRow;
   fix: number;
+  fixBreakdown?: KpiFixBreakdown | null;
   bonusRaw: number;
   bonusCapped: number;
   capLeft: number;
@@ -3037,9 +3061,15 @@ export function computeRegistratorKpi(input: {
   settings: KpiSettingsRow;
   adjustments?: number;
   todayYmd?: string | null;
+  /** KPI kuchga kirgan sana — undan oldingi cheklar hisobga olinmaydi */
+  startYmd?: string | null;
+  /** Fiksa (berilmasa — sozlamalardagi to'liq fiksa) */
+  fixBreakdown?: KpiFixBreakdown | null;
 }): KpiResult {
   const s = input.settings;
-  const sorted = [...input.deals].sort((a, b) => a.ymd.localeCompare(b.ymd) || a.orderTs - b.orderTs || a.dealNumber - b.dealNumber);
+  const start = input.startYmd || null;
+  const fixTotal = input.fixBreakdown ? input.fixBreakdown.legacyFix + input.fixBreakdown.kpiFix : s.fixAmount;
+  const sorted = [...input.deals].filter((d) => !start || d.ymd >= start).sort((a, b) => a.ymd.localeCompare(b.ymd) || a.orderTs - b.orderTs || a.dealNumber - b.dealNumber);
   const dayCount = new Map<string, number>();
   const out: KpiDealResult[] = [];
   for (const d of sorted) {
@@ -3106,13 +3136,14 @@ export function computeRegistratorKpi(input: {
   const todayTop = todayYmd ? dayCount.get(todayYmd) || 0 : 0;
   return {
     settings: s,
-    fix: s.fixAmount,
+    fix: fixTotal,
+    fixBreakdown: input.fixBreakdown || null,
     bonusRaw,
     bonusCapped,
     capLeft: Math.max(0, s.bonusCap - bonusRaw),
     penalties,
     adjustments,
-    total: s.fixAmount + bonusCapped - penalties + adjustments,
+    total: fixTotal + bonusCapped - penalties + adjustments,
     counts: {
       approved: out.filter((d) => d.state === 'BONUS').length,
       pending: out.filter((d) => d.state === 'PENDING').length,

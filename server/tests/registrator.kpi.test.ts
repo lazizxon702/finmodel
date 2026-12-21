@@ -91,3 +91,24 @@ describe('limitSanityProblem (#9076 — ortiqcha nol)', () => {
   it('1000 marta katta — blok', () => expect(limitSanityProblem(18_432_000, 18_432_000_000)).toMatch(/juda katta/));
   it('yechilgan > mijoz limiti — blok', () => expect(limitSanityProblem(10_000_000, 12_000_000)).toMatch(/mijoz limitidan/));
 });
+
+import { kpiFixByFact } from '../src/services/calculation.service';
+describe('KPI 22.12 dan, fiksa faktga', () => {
+  it('fiksa ÷ ish kunlari × ishlagan kunlar', () => {
+    expect(kpiFixByFact(3_000_000, 27, 9)).toBe(1_000_000);
+    expect(kpiFixByFact(3_000_000, 27, 0)).toBe(0);
+    expect(kpiFixByFact(3_000_000, 27, 40)).toBe(3_000_000);
+  });
+  it('KPI dan oldingi cheklar bonus bermaydi, jami = eski fiksa + KPI fiksa + bonus', () => {
+    const rates = [R({ priority: 8, rate: 12_000 })];
+    const mk = (ymd: string, n: number): KpiDealInput => ({ id: String(n), dealNumber: n, ymd, orderTs: n, approvalStatus: 'APPROVED', providerId: null, providerName: '', storeId: null, storeName: '', withdrawnLimit: 1, registratorError: false, registratorErrorNote: null });
+    const k = computeRegistratorKpi({
+      deals: [mk('2026-12-21', 1), mk('2026-12-22', 2)], rates, settings: KPI_SETTINGS_DEFAULT as any, startYmd: '2026-12-22',
+      fixBreakdown: { legacyFix: 2_000_000, kpiFix: 500_000, workedDays: 5, workingDays: 30, startYmd: '2026-12-22' },
+    });
+    expect(k.counts.approved).toBe(1);
+    expect(k.bonusRaw).toBe(12_000);
+    expect(k.fix).toBe(2_500_000);
+    expect(k.total).toBe(2_512_000);
+  });
+});

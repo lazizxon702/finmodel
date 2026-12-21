@@ -2,6 +2,7 @@ import { prisma } from '../lib/prisma';
 import {
   calcOperatorShares,
   isAdSuccessDeal,
+  isKpiSharedLogin,
   isTieredMonth,
   monthRangeOf,
   operatorShareRuleFor,
@@ -12,6 +13,7 @@ import {
 import { computeFix, type FixEmployeeRow } from './fix.service';
 import { buildAdReport } from './metaReport.service';
 import { payrollMonth } from './payroll.service';
+import { loadOrg, visibleEmployeeIds } from './staff.service';
 
 /**
  * Samaradorlik dashbordlari (egasi, 16.12.2026):
@@ -107,6 +109,7 @@ export interface RegKpiBrief {
   today: { ymd: string; topDeals: number; threshold: number; leftToBoost: number } | null;
   byPriority: { priority: number; label: string; deals: number; rate: number; bonus: number }[];
   byDay: { ymd: string; deals: number; topDeals: number; bonus: number; penalty: number }[];
+  fixBreakdown: { legacyFix: number; kpiFix: number; workedDays: number; workingDays: number; startYmd: string } | null;
 }
 
 export interface Salary {
@@ -299,7 +302,7 @@ export async function buildPeople(period: string | PerfPeriod): Promise<{ people
         kpiByUser.set(p.userId, {
           status: pm.status, fix: k.fix, bonusRaw: k.bonusRaw, bonusCapped: k.bonusCapped, bonusCap: k.settings.bonusCap, capLeft: k.capLeft,
           penalties: k.penalties, adjustments: k.adjustments, total: k.total, pendingBonus: k.pendingBonus, ...k.counts,
-          today: k.today, byPriority: k.byPriority, byDay: k.byDay,
+          today: k.today, byPriority: k.byPriority, byDay: k.byDay, fixBreakdown: k.fixBreakdown || null,
         });
       }
     } catch (e) {
@@ -481,5 +484,123 @@ export async function overviewDashboard(period: string | PerfPeriod) {
       lateDays: fixWith.reduce((s, f) => s + f.summary.lateDays, 0),
       earlyDays: fixWith.reduce((s, f) => s + f.summary.earlyDays, 0),
     },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Ish haqi — hamma xodimlar (egasi, 21.12.2026: "hamma xodimlar — operatorlar, registratorlar va h.k.;
+// hammasini faqat ma'muriyat ko'radi, qolganlar — o'z jamoasini, masalan operatorlarga operatorlar")
+//   ADMIN, CFO — hammasi; REGISTRATURA — registratorlar; OPERATOR — o'z agentligi operatorlari; AGENT — o'z agentligi;
+//   boshqalar — xodimlar daraxtidagi o'zi va bo'ysunuvchilari (COO — hammasi).
+// ---------------------------------------------------------------------------
+export type StaffPayKind = PersonKind | 'STAFF';
+export interface StaffPayRow {
+  userId: string | null;
+  employeeId: string | null;
+  fullName: string;
+  kind: StaffPayKind;
+  team: string | null;
+  position: string | null;
+  deals: number;
+  withdrawn: number;
+  fixMonthly: number;
+  fixPayable: number;
+  /** Operator — chekdan ulush; registrator — KPI bonus (jarima va tuzatish bilan) */
+  variable: number;
+  variablePending: number;
+  total: number;
+  fixNote: string | null;
+}
+
+export async function staffPayroll(ym: string, viewer: { id: string; role: string }) {
+  const { people, fixRows } = await buildPeople(wholeMonth(ym));
+  const users = await prisma.user.findMany({
+    where: { id: { in: [viewer.id, ...people.map((p) => p.userId)] } },
+    select: { id: true, role: true, agencyId: true, agency: { select: { name: true } }, agentRecord: { select: { agency: { select: { id: true, name: true } } } } } as any,
+  });
+  const agencyOf = new Map<string, { id: string; name: string } | null>(
+    (users as any[]).map((u) => [u.id, u.agentRecord?.agency || (u.agencyId ? { id: u.agencyId, name: u.agency?.name || '' } : null)])
+  );
+  const rows: StaffPayRow[] = [];
+  const covered = new Set<string>();
+  for (const p of people) {
+    if (p.employeeId) covered.add(p.employeeId);
+    const s = p.salary;
+    const k = p.kpi;
+    rows.push({
+      userId: p.userId,
+      employeeId: p.employeeId,
+      fullName: p.fullName,
+      kind: p.kind,
+      team: p.kind === 'OPERATOR' ? agencyOf.get(p.userId)?.name || p.team : p.team,
+      position: null,
+      deals: p.approved,
+      withdrawn: p.withdrawn,
+      fixMonthly: s?.fixMonthly || 0,
+      fixPayable: s?.fixPayable || 0,
+      variable: s?.shareTotal || 0,
+      variablePending: s?.sharePending || 0,
+      total: s?.total || 0,
+      fixNote: k?.fixBreakdown ? `${k.fixBreakdown.workedDays}/${k.fixBreakdown.workingDays}` : null,
+    });
+  }
+  for (const f of fixRows) {
+    if (covered.has(f.employeeId) || !(f.monthlyFix > 0)) continue;
+    rows.push({
+      userId: f.userId,
+      employeeId: f.employeeId,
+      fullName: f.fullName,
+      kind: 'STAFF',
+      team: f.department || null,
+      position: f.position || null,
+      deals: 0,
+      withdrawn: 0,
+      fixMonthly: f.monthlyFix,
+      fixPayable: f.summary.payable,
+      variable: 0,
+      variablePending: 0,
+      total: f.summary.payable,
+      fixNote: null,
+    });
+  }
+
+  // Bo'sh qatorlar (fiksa yo'q, chek yo'q, summa 0) va umumiy "registrator" logini ko'rsatilmaydi
+  const shared = new Set(
+    (await prisma.user.findMany({ where: { id: { in: rows.map((r) => r.userId).filter(Boolean) as string[] } }, select: { id: true, username: true } }))
+      .filter((u) => isKpiSharedLogin(u.username))
+      .map((u) => u.id)
+  );
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const r = rows[i];
+    const empty = !r.fixMonthly && !r.total && !r.deals && !r.variablePending && r.kind !== 'REGISTRATOR';
+    if (empty || (r.userId && shared.has(r.userId))) rows.splice(i, 1);
+  }
+
+  // Kim nimani ko'radi
+  let visible: StaffPayRow[];
+  let scope: 'ALL' | 'REGISTRATORS' | 'AGENCY' | 'TREE';
+  if (['ADMIN', 'CFO'].includes(viewer.role)) {
+    visible = rows;
+    scope = 'ALL';
+  } else if (viewer.role === 'REGISTRATURA') {
+    visible = rows.filter((r) => r.kind === 'REGISTRATOR');
+    scope = 'REGISTRATORS';
+  } else if (viewer.role === 'OPERATOR' || viewer.role === 'AGENT') {
+    const my = agencyOf.get(viewer.id);
+    visible = my ? rows.filter((r) => r.kind === 'OPERATOR' && r.userId && agencyOf.get(r.userId)?.id === my.id) : rows.filter((r) => r.userId === viewer.id);
+    scope = 'AGENCY';
+  } else {
+    const ids = visibleEmployeeIds(await loadOrg(), viewer);
+    visible = ids === null ? rows : rows.filter((r) => (r.employeeId && ids.includes(r.employeeId)) || r.userId === viewer.id);
+    scope = ids === null ? 'ALL' : 'TREE';
+  }
+  const KIND_ORDER: Record<string, number> = { REGISTRATOR: 0, OPERATOR: 1, STAFF: 2 };
+  visible.sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || (a.team || '').localeCompare(b.team || '') || b.total - a.total);
+  const sum = (f: (r: StaffPayRow) => number) => visible.reduce((s, r) => s + f(r), 0);
+  return {
+    ym,
+    scope,
+    rows: visible,
+    totals: { people: visible.length, fixPayable: sum((r) => r.fixPayable), variable: sum((r) => r.variable), variablePending: sum((r) => r.variablePending), total: sum((r) => r.total) },
   };
 }

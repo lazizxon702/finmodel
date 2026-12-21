@@ -8,9 +8,11 @@ import { MonthSwitcher, currentYm } from '../components/performance/shared';
 import { KpiPersonView, type PayrollPerson, type PayrollStatus } from '../components/payroll/KpiPersonView';
 import { PayrollTeam, type PayrollMonthData } from '../components/payroll/PayrollTeam';
 import { KpiSettings } from '../components/payroll/KpiSettings';
+import { StaffPayroll, type StaffPayData } from '../components/payroll/StaffPayroll';
 
-// Registratorlar ish haqi KPI (egasi TZ, 21.12.2026).
-//   REGISTRATURA — "Mening ish haqim" (/api/payroll/me); CFO/ADMIN — hamma registratorlar, tasdiq, to'lov, sozlamalar.
+// Ish haqi (egasi, 21.12.2026).
+//   "Xodimlar" (/api/payroll/staff) — hamma xodimlar ish haqi; ADMIN/CFO — hammasi, qolganlar — o'z jamoasi (server cheklaydi).
+//   REGISTRATURA — yana "Mening ish haqim" (/api/payroll/me); CFO/ADMIN — registratorlar KPI vedomosti, tasdiq, to'lov, sozlamalar.
 const FIN_ROLES = ['ADMIN', 'CFO'];
 const REFRESH_MS = 60_000;
 
@@ -22,7 +24,10 @@ export const PayrollPage: React.FC = () => {
   const role = user?.role || '';
   const isFin = FIN_ROLES.includes(role);
   const [ym, setYm] = useState(currentYm());
-  const [tab, setTab] = useState<'team' | 'settings'>('team');
+  const isReg = role === 'REGISTRATURA';
+  type Tab = 'staff' | 'me' | 'team' | 'settings';
+  const [tab, setTab] = useState<Tab>(isReg ? 'me' : 'staff');
+  const [staff, setStaff] = useState<StaffPayData | null>(null);
   const [me, setMe] = useState<MeData | null>(null);
   const [team, setTeam] = useState<PayrollMonthData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -33,15 +38,16 @@ export const PayrollPage: React.FC = () => {
       if (!quiet) setLoading(true);
       setError('');
       try {
-        if (isFin) setTeam((await axios.get('/api/payroll', { params: { month: ym } })).data);
-        else setMe((await axios.get('/api/payroll/me', { params: { month: ym } })).data);
+        if (tab === 'staff') setStaff((await axios.get('/api/payroll/staff', { params: { month: ym } })).data);
+        else if (tab === 'team' && isFin) setTeam((await axios.get('/api/payroll', { params: { month: ym } })).data);
+        else if (tab === 'me' && isReg) setMe((await axios.get('/api/payroll/me', { params: { month: ym } })).data);
       } catch (e: any) {
         setError(e?.response?.data?.error || t('pay.load_error'));
       } finally {
         setLoading(false);
       }
     },
-    [isFin, ym, t]
+    [isFin, isReg, tab, ym, t]
   );
 
   useEffect(() => {
@@ -57,21 +63,30 @@ export const PayrollPage: React.FC = () => {
   if (isFin && tab === 'settings') body = <KpiSettings t={t} canEdit={role === 'ADMIN'} />;
   else if (loading) body = <LoadingBlock />;
   else if (error) body = <p className="rounded-control bg-danger-soft px-4 py-2.5 text-sm font-medium text-danger">{error}</p>;
-  else if (isFin && team) body = <PayrollTeam data={team} t={t} isAdmin={role === 'ADMIN'} reload={() => load(true)} />;
+  else if (tab === 'staff') body = staff ? <StaffPayroll data={staff} t={t} myUserId={user?.id} /> : <LoadingBlock />;
+  else if (tab === 'team' && isFin && team) body = <PayrollTeam data={team} t={t} isAdmin={role === 'ADMIN'} reload={() => load(true)} />;
   else if (me?.person) body = <KpiPersonView ym={me.ym} status={me.status} frozen={me.frozen} person={me.person} t={t} />;
   else body = <p className="py-10 text-center text-sm text-fg-muted">{t('pay.no_data_me')}</p>;
 
   return (
     <div>
-      <PageHeader icon={<Banknote />} title={isFin ? t('title.payroll') : t('pay.my_title')} description={isFin ? t('pay.subtitle') : t('pay.subtitle_me')} />
+      <PageHeader icon={<Banknote />} title={isReg && tab === 'me' ? t('pay.my_title') : t('title.payroll')} description={isReg && tab === 'me' ? t('pay.subtitle_me') : t('pay.staff_desc')} />
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <MonthSwitcher ym={ym} onChange={setYm} t={t} language={language} />
-        {isFin && (
+        {(isFin || isReg) && (
           <SegmentedControl
-            items={[
-              { value: 'team' as const, label: t('pay.tab_team') },
-              { value: 'settings' as const, label: t('pay.tab_settings') },
-            ]}
+            items={
+              isFin
+                ? [
+                    { value: 'staff' as Tab, label: t('pay.tab_staff') },
+                    { value: 'team' as Tab, label: t('pay.tab_team') },
+                    { value: 'settings' as Tab, label: t('pay.tab_settings') },
+                  ]
+                : [
+                    { value: 'me' as Tab, label: t('pay.tab_me') },
+                    { value: 'staff' as Tab, label: t('pay.tab_staff') },
+                  ]
+            }
             value={tab}
             onChange={setTab}
           />

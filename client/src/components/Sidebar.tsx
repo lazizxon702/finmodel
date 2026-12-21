@@ -134,7 +134,8 @@ for (const role of ['ADMIN', 'COO', 'CFO', 'MANAGER', 'VIEWER', 'AGENT', 'OPERAT
 // Samaradorlik (16.12.2026): rahbarlar — umumiy dashbord; operator va registrator — faqat o'z dashbordi (server cheklaydi)
 for (const role of ['ADMIN', 'COO', 'CFO', 'MANAGER', 'VIEWER', 'OPERATOR', 'REGISTRATURA']) ROLE_PERMISSIONS[role].push('/performance');
 // Registratorlar ish haqi KPI (TZ 21.12.2026): registrator — o'zi, moliyachi va admin — hammasi
-for (const role of ['ADMIN', 'CFO', 'REGISTRATURA']) ROLE_PERMISSIONS[role].push('/payroll');
+// Ish haqi (21.12.2026): HAMMA rol — ADMIN/CFO hamma xodimlarni, qolganlar o'z jamoasini ko'radi (server cheklaydi)
+for (const list of Object.values(ROLE_PERMISSIONS)) if (!list.includes('/payroll')) list.push('/payroll');
 
 /** Berilgan yo'l rol uchun ochiqmi. `/agents` ruxsati `/agents-swot` ni OCHMAYDI (aniq yoki ichki yo'l). */
 export function isPathAllowed(role: string | undefined, pathname: string): boolean {

@@ -3,6 +3,7 @@ import {
   FIX_ACCRUAL_LEGACY_HIRE_YMD,
   FIX_RULES_START_YMD,
   FIX_RULES_START_YMD_REGISTRATOR,
+  KPI_START_YMD,
   attendanceWindow,
   dailyFixAmount,
   fixDayEarned,
@@ -127,7 +128,8 @@ export async function computeFix(
       workEnd: isReg ? er.attWindowTo : er.attLeaveFrom,
       weeklyDayOff: e.weeklyDayOff,
       days: inRange,
-      summary: summarizeFix(monthlyFix, inRange, { dailyFix, workingDays: workingDaysInMonth(ym, e.weeklyDayOff), normMinutesPerDay: attendanceWindow(rules).normMinutes, strict: !isReg }),
+      // Registrator: KPI_START_YMD dan boshlab fiksa KPI bo'yicha (payroll) — bu yerda faqat oldingi kunlar (eski qoida)
+      summary: summarizeFix(monthlyFix, isReg ? inRange.filter((x) => x.ymd < KPI_START_YMD) : inRange, { dailyFix, workingDays: workingDaysInMonth(ym, e.weeklyDayOff), normMinutesPerDay: attendanceWindow(rules).normMinutes, strict: !isReg }),
     };
   });
 }

@@ -3,6 +3,7 @@ import ExcelJS from 'exceljs';
 import { AuthRequest, authenticateToken } from '../middleware/auth.middleware';
 import { prisma } from '../lib/prisma';
 import { tashkentClock } from '../services/calculation.service';
+import { staffPayroll } from '../services/performance.service';
 import {
   PayrollError,
   addAdjustment,
@@ -52,6 +53,15 @@ router.get('/me', async (req: AuthRequest, res: Response) => {
     return res.json({ ym: m.ym, status: m.status, approvedAt: m.approvedAt, paidAt: m.paidAt, frozen: m.frozen, person: me });
   } catch (e) {
     return fail(res, e, "Ish haqini olishda xatolik");
+  }
+});
+
+// Hamma xodimlar ish haqi (ko'rish doirasi — rolga qarab, performance.staffPayroll)
+router.get('/staff', async (req: AuthRequest, res: Response) => {
+  try {
+    return res.json(await staffPayroll(monthOf(req.query), req.user!));
+  } catch (e) {
+    return fail(res, e, "Xodimlar ish haqini olishda xatolik");
   }
 });
 

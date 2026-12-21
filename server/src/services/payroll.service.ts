@@ -1,7 +1,11 @@
 import { prisma } from '../lib/prisma';
+import { computeFix } from './fix.service';
 import {
   KPI_SETTINGS_DEFAULT,
+  KPI_START_YMD,
   computeRegistratorKpi,
+  kpiFixByFact,
+  type KpiFixBreakdown,
   isKpiSharedLogin,
   kpiSettingsFor,
   monthRangeOf,
@@ -150,9 +154,21 @@ async function liveKpi(ym: string, userIds?: string[]): Promise<{ user: { id: st
   const settings = kpiSettingsFor(settingsRows, lastYmdOf(ym));
   const deals = await loadKpiDeals(ym, users.map((u) => u.id));
   const today = tashkentClock().ymd;
+  // Fiksa: KPI dan oldingi kunlar — eski qoida (fix.service), KPI kunlari — fakt ishlagan kunlar ("Keldim" bosilgan)
+  const fixRows = await computeFix(ym, { onlyWithFix: false });
+  const fixByUser = new Map(fixRows.filter((r) => r.userId).map((r) => [r.userId!, r]));
+  const fixOf = (uid: string): KpiFixBreakdown => {
+    const r = fixByUser.get(uid);
+    const workingDays = r?.workingDays || 0;
+    const workedDays = r ? r.days.filter((d) => d.ymd >= KPI_START_YMD && !!d.checkIn).length : 0;
+    return { legacyFix: r ? r.summary.payable : 0, kpiFix: kpiFixByFact(settings.fixAmount, workingDays, workedDays), workedDays, workingDays, startYmd: KPI_START_YMD };
+  };
   return users
     .filter((u) => u.isActive || (deals.get(u.id) || []).length > 0)
-    .map((u) => ({ user: { id: u.id, fullName: u.fullName }, kpi: computeRegistratorKpi({ deals: deals.get(u.id) || [], rates, settings, todayYmd: today.startsWith(ym) ? today : null }) }));
+    .map((u) => ({
+      user: { id: u.id, fullName: u.fullName },
+      kpi: computeRegistratorKpi({ deals: deals.get(u.id) || [], rates, settings, todayYmd: today.startsWith(ym) ? today : null, startYmd: KPI_START_YMD, fixBreakdown: fixOf(u.id) }),
+    }));
 }
 
 export async function payrollMonth(ym: string, onlyUserId?: string): Promise<PayrollMonth> {

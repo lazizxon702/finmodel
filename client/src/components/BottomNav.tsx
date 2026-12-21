@@ -69,7 +69,7 @@ function tabsForRole(role?: string): TabDef[] {
     case 'HR_MANAGER':
       return [TAB.hr, TAB.daily];
     case 'OPERATOR':
-      return [TAB.deals, TAB.performance];
+      return [TAB.deals, TAB.payroll, TAB.performance];
     case 'REGISTRATURA':
       return [TAB.deals, TAB.payroll, TAB.performance];
     case 'AGENT':
