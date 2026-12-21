@@ -11,7 +11,8 @@ import {
   type WorkRules,
 } from '../src/services/calculation.service';
 
-const R = rulesForEmployee({ ...WORK_RULE_DEFAULTS } as WorkRules, { workStart: '13:00', workEnd: '20:00' });
+// Erkin ish vaqti (21.12.2026): oyna 09:00–21:00, norma 7 soat — shaxsiy grafik ishlatilmaydi
+const R = { ...WORK_RULE_DEFAULTS } as WorkRules;
 const m = (hm: string) => Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3));
 const DAILY = dailyFixAmount(3_000_000, '2026-12', 7); // yakshanba dam — 27 ish kuni
 const base = (over: Partial<FixDayInput> = {}): FixDayInput => ({
@@ -51,11 +52,11 @@ describe('Fiksa: kunlik jarima (15.12.2026 dan)', () => {
   it('15 daqiqagacha kechikish — jarima yo\'q', () => {
     expect(fixDayPenalty(base({ day: day('13:15', '20:00', 'LATE_50') })).penalty).toBe(0);
   });
-  it("15 daqiqadan ortiq kechikish — kunlik fiksaning 25%", () => {
-    const r = fixDayPenalty(base({ day: day('13:16', '20:00', 'LATE_0') }));
-    expect(r.kind).toBe('LATE');
-    expect(r.penalty).toBe(Math.round(DAILY * 0.25));
-    expect(r.lateMinutes).toBe(16);
+  it("erkin ish vaqti: kech kelish jarimasi yo'q — kun bo'yi soat sanaladi", () => {
+    const r = fixDayPenalty(base({ day: day('13:16', '20:16', 'PRESENT') }));
+    expect(r.kind).toBe('OK');
+    expect(r.penalty).toBe(0);
+    expect(r).toMatchObject({ workedMinutes: 420, normMinutes: 420, missingMinutes: 0 });
   });
   it('kelmadi — kunlik fiksa to\'liq', () => {
     const r = fixDayPenalty(base());
@@ -75,12 +76,17 @@ describe('Fiksa: kunlik jarima (15.12.2026 dan)', () => {
     expect(fixDayPenalty(base({ ymd: '2026-12-14' })).kind).toBe('BEFORE');
     expect(fixDayPenalty(base({ hireYmd: '2026-12-18' })).kind).toBe('BEFORE');
   });
-  it('erta ketdi ruxsatsiz — yetishmagan vaqt ulushi', () => {
-    // 13:00–20:00 = 420 daq; 19:00 da ketdi → 60 daq
-    const r = fixDayPenalty(base({ day: day('12:50', '19:00', 'EARLY_LEAVE') }));
-    expect(r.kind).toBe('EARLY');
+  it('kam ishlagan kun — kunlik jarima yo\'q, yetishmagan daqiqa oy jamiga o\'tadi', () => {
+    // 13:00–19:00 = 360 daq; norma 420 → 60 daq kam
+    const r = fixDayPenalty(base({ day: day('13:00', '19:00', 'PRESENT') }));
+    expect(r.kind).toBe('OK');
     expect(r.missingMinutes).toBe(60);
-    expect(r.penalty).toBe(Math.round((DAILY * 60) / 420));
+    expect(r.penalty).toBe(0);
+  });
+  it('09:00 dan oldin kelgan vaqt sanalmaydi; "Ketdim" bosilmasa 21:00 gacha', () => {
+    expect(fixDayPenalty(base({ day: day('08:00', '12:00', 'PRESENT') })).workedMinutes).toBe(180);
+    const r = fixDayPenalty(base({ day: day('16:00', null, 'PRESENT') }));
+    expect(r).toMatchObject({ kind: 'NO_CHECKOUT', workedMinutes: 300 });
   });
   it('erta ketish arizasi tasdiqlangan — 0', () => {
     expect(fixDayPenalty(base({ day: day('12:50', '17:00', 'EARLY_LEAVE'), leaves: ['EARLY_LEAVE'] })).penalty).toBe(0);
@@ -88,11 +94,11 @@ describe('Fiksa: kunlik jarima (15.12.2026 dan)', () => {
   it('kech kelish arizasi tasdiqlangan — 25% olinmaydi', () => {
     expect(fixDayPenalty(base({ day: day('14:30', '20:00', 'LATE_0'), leaves: ['LATE'] })).penalty).toBe(0);
   });
-  it("kechikdi + erta ketdi — ikkalasi, lekin kunlik fiksadan oshmaydi", () => {
-    const r = fixDayPenalty(base({ day: day('13:30', '19:00', 'EARLY_LEAVE') }));
-    expect(r.kind).toBe('LATE_EARLY');
-    expect(r.penalty).toBe(Math.round(DAILY * 0.25 + (DAILY * 60) / 420));
-    expect(fixDayPenalty(base({ day: day('13:30', '13:40', 'EARLY_LEAVE') })).penalty).toBe(DAILY);
+  it("bir kun kam, ertasi ko'p — oy oxirida tenglashadi, jarima 0", () => {
+    const d1 = fixDayPenalty(base({ day: day('10:00', '16:00', 'PRESENT') })); // 6 soat
+    const d2 = fixDayPenalty(base({ ymd: '2026-12-17', day: day('10:00', '18:00', 'PRESENT') })); // 8 soat
+    const s = summarizeFix(3_000_000, [d1, d2].map((d) => ({ ...d, earned: true })), { dailyFix: DAILY, workingDays: 27, normMinutesPerDay: 420 });
+    expect(s).toMatchObject({ workedMinutes: 840, normMinutes: 840, balanceMinutes: 0, penalty: 0 });
   });
   it("admin tuzatib o'z vaqtida qilgan kun — jarima yo'q", () => {
     expect(fixDayPenalty(base({ day: day('14:00', '20:00', 'ON_TIME', true) })).penalty).toBe(0);
@@ -100,15 +106,16 @@ describe('Fiksa: kunlik jarima (15.12.2026 dan)', () => {
   it('admin "Sababsiz" deb belgilagan kun — to\'liq', () => {
     expect(fixDayPenalty(base({ day: day(null, null, 'UNEXCUSED', true) })).penalty).toBe(DAILY);
   });
-  it('oy jami: to\'lanadigan fiksa = fiksa − jarimalar', () => {
-    const days = [fixDayPenalty(base()), fixDayPenalty(base({ day: day('13:20', '20:00', 'LATE_0') })), fixDayPenalty(base({ day: day('12:59', '20:00') }))];
-    const s = summarizeFix(3_000_000, days.map((d) => ({ ...d, earned: true })), { dailyFix: DAILY, workingDays: 27 });
-    expect(s.penalty).toBe(DAILY + Math.round(DAILY * 0.25));
+  it('oy jami: to\'lanadigan fiksa = fiksa − yetishmagan soat jarimasi', () => {
+    // kelmadi (7 soat kam) + 6 soat ishladi (1 soat kam) + 7 soat ishladi → 8 soat kam
+    const days = [fixDayPenalty(base()), fixDayPenalty(base({ day: day('13:00', '19:00', 'PRESENT') })), fixDayPenalty(base({ day: day('12:59', '19:59') }))];
+    const s = summarizeFix(3_000_000, days.map((d) => ({ ...d, earned: true })), { dailyFix: DAILY, workingDays: 27, normMinutesPerDay: 420 });
+    expect(s.penalty).toBe(Math.round((480 / 420) * DAILY));
     // 3 kun ishlangan → hisoblangan fiksa 3 × 111 111, to'liq oy emas
     expect(s.accrued).toBe(DAILY * 3);
     expect(s.payable).toBe(DAILY * 3 - s.penalty);
     expect(s.absentDays).toBe(1);
-    expect(s.lateDays).toBe(1);
+    expect(s.lateDays).toBe(0);
   });
   it("fiksa ishlangan kunlarga bo'linadi; oy oxirida — to'liq", () => {
     const ok = fixDayPenalty(base({ day: day('12:59', '20:00') }));

@@ -4,7 +4,12 @@ import { prisma } from '../lib/prisma';
 import { AuthRequest, authenticateToken } from '../middleware/auth.middleware';
 import { clientIp } from '../lib/clientIp';
 import {
+  attendanceBalance,
   attendancePlace,
+  attendanceWindow,
+  dayCountsForNorm,
+  formatHours,
+  workedMinutes,
   checkInStatus,
   checkOutStatus,
   hmToMinutes,
@@ -105,9 +110,11 @@ async function dailyJob(rules: WorkRules) {
       where: { isActive: true, userId: { not: null } },
       select: { id: true, fullName: true, weeklyDayOff: true, workStart: true, workEnd: true },
     });
-    const notifyAt = (e: (typeof employees)[number]) => hmToMinutes(rulesForEmployee(rules, e).attNotifyAt);
+    // Erkin ish vaqti (19.12.2026): kech qolish yo'q — xabar ish oynasi tugagach (21:00), kun bo'yi kelmaganlar ro'yxati
+    const windowEnd = attendanceWindow(rules).to;
+    const notifyAt = (_e: (typeof employees)[number]) => windowEnd;
     const due = employees.filter((e) => e.weeklyDayOff !== now.weekday && notifyAt(e) <= now.minutes);
-    const slot = Math.max(hmToMinutes(rules.attNotifyAt) <= now.minutes ? hmToMinutes(rules.attNotifyAt) : -1, ...due.map(notifyAt));
+    const slot = windowEnd <= now.minutes ? windowEnd : -1;
     if (slot < 0) return;
     const stamp = `${now.ymd}|${String(Math.floor(slot / 60)).padStart(2, '0')}:${String(slot % 60).padStart(2, '0')}`;
     const key = 'att_notify_ymd';
@@ -126,7 +133,7 @@ async function dailyJob(rules: WorkRules) {
     const [prevYmd, prevHm] = String(prev?.value || '').split('|');
     const sameDay = prevYmd === now.ymd;
     // eski yozuv (faqat sana) — o'sha kuni umumiy xabar allaqachon ketgan
-    const prevSlot = !sameDay ? -1 : prevHm ? hmToMinutes(prevHm) : hmToMinutes(rules.attNotifyAt);
+    const prevSlot = !sameDay ? -1 : prevHm ? hmToMinutes(prevHm) : -1;
     const marked = await prisma.workDay.findMany({ where: { ymd: now.ymd }, select: { employeeId: true } });
     const has = new Set(marked.map((m) => m.employeeId));
     const missing = due.filter((e) => !has.has(e.id) && notifyAt(e) > prevSlot);
@@ -152,7 +159,8 @@ router.get('/today', async (req: AuthRequest, res: Response) => {
     const now = tashkentClock();
     const emp = await myEmployee(req.user!.id);
     if (!emp || !emp.isActive) return res.json({ employee: null, ymd: now.ymd });
-    const rules = rulesForEmployee(common, emp);
+    const rules = common; // erkin ish vaqti — hammaga bir xil oyna (shaxsiy grafik ishlatilmaydi)
+    const win = attendanceWindow(rules);
     const [day, leaves] = await Promise.all([
       prisma.workDay.findUnique({ where: { employeeId_ymd: { employeeId: emp.id, ymd: now.ymd } } }),
       prisma.leaveRequest.findMany({ where: { employeeId: emp.id, ymd: { gte: now.ymd } }, orderBy: { createdAt: 'desc' }, take: 10 }),
@@ -162,9 +170,13 @@ router.get('/today', async (req: AuthRequest, res: Response) => {
       ymd: now.ymd,
       isDayOff: emp.weeklyDayOff === now.weekday,
       day: day ? { status: day.status, share: day.share, checkIn: hm(day.checkInAt), checkOut: hm(day.checkOutAt), inMethod: day.inMethod } : null,
-      canCheckIn: !day?.checkInAt && now.minutes >= hmToMinutes(rules.attOpenFrom),
+      canCheckIn: !day?.checkInAt && now.minutes >= hmToMinutes(rules.attOpenFrom) && now.minutes < win.to,
       canCheckOut: !!day?.checkInAt && !day.checkOutAt,
-      times: { openFrom: rules.attOpenFrom, onTimeUntil: rules.attOnTimeUntil, late50Until: rules.attLate50Until, leaveFrom: rules.attLeaveFrom, workStart: emp.workStart, workEnd: emp.workEnd },
+      times: { openFrom: rules.attOpenFrom, windowFrom: rules.attWindowFrom, windowTo: rules.attWindowTo, dailyHours: Number(rules.attDailyHours) || 7 },
+      // Bugun ishlagan daqiqa (Ketdim bosilmagan bo'lsa — hozirgacha)
+      workedMinutes: day?.checkInAt
+        ? workedMinutes(tashkentClock(day.checkInAt).minutes, day.checkOutAt ? tashkentClock(day.checkOutAt).minutes : null, rules, { isToday: true, nowMinutes: now.minutes })
+        : 0,
       leaves: leaves.map((l) => ({ id: l.id, ymd: l.ymd, kind: l.kind, reason: l.reason, status: l.status, decideNote: l.decideNote })),
     });
   } catch (e) {
@@ -177,10 +189,11 @@ router.post('/check-in', async (req: AuthRequest, res: Response) => {
   try {
     const emp = await myEmployee(req.user!.id);
     if (!emp || !emp.isActive) throw bad("Loginingiz xodimga biriktirilmagan — admin \"Xodimlar\" sahifasida biriktirsin", 403, 'NO_EMPLOYEE');
-    const rules = rulesForEmployee(await getWorkRules(), emp);
+    const rules = await getWorkRules();
     const nowDate = new Date();
     const now = tashkentClock(nowDate);
     if (now.minutes < hmToMinutes(rules.attOpenFrom)) throw bad(`"Keldim" ${rules.attOpenFrom} dan ishlaydi`);
+    if (now.minutes >= attendanceWindow(rules).to) throw bad(`Bugungi ish vaqti tugagan (${rules.attWindowTo}) — "Keldim" belgilanmaydi`);
     const existing = await prisma.workDay.findUnique({ where: { employeeId_ymd: { employeeId: emp.id, ymd: now.ymd } } });
     if (existing?.checkInAt) throw bad('Bugun "Keldim" allaqachon belgilangan', 409);
     if (existing && !existing.checkInAt) throw bad("Bu kun rahbar tomonidan belgilangan — o'zgartirish uchun operatsion menejerga murojaat qiling", 409);
@@ -189,7 +202,8 @@ router.post('/check-in', async (req: AuthRequest, res: Response) => {
     const geo = parseGeo(req.body);
     const method = requirePlace(ip, geo, rules);
     const selfie = parseSelfie(req.body);
-    const st = checkInStatus(now.minutes, rules);
+    // Erkin ish vaqti: kech qolish yo'q — faqat ishlagan soat sanaladi (ulush oy oxirida soatdan)
+    const st = { status: 'PRESENT', share: null as number | null };
 
     const day = await prisma.workDay.create({
       data: {
@@ -210,7 +224,7 @@ router.post('/check-out', async (req: AuthRequest, res: Response) => {
   try {
     const emp = await myEmployee(req.user!.id);
     if (!emp || !emp.isActive) throw bad('Loginingiz xodimga biriktirilmagan', 403, 'NO_EMPLOYEE');
-    const rules = rulesForEmployee(await getWorkRules(), emp);
+    const rules = await getWorkRules();
     const nowDate = new Date();
     const now = tashkentClock(nowDate);
     const day = await prisma.workDay.findUnique({ where: { employeeId_ymd: { employeeId: emp.id, ymd: now.ymd } } });
@@ -221,8 +235,8 @@ router.post('/check-out', async (req: AuthRequest, res: Response) => {
     const geo = parseGeo(req.body);
     const method = requirePlace(ip, geo, rules);
     const selfie = parseSelfie(req.body);
-    const approved = await prisma.leaveRequest.count({ where: { employeeId: emp.id, ymd: now.ymd, status: 'APPROVED' } });
-    const st = checkOutStatus({ status: day.status, share: day.share }, now.minutes, approved > 0, rules);
+    // Erkin ish vaqti: "Erta ketdi" yo'q — holat o'zgarmaydi, ishlagan soat hisoblanadi
+    const st = { status: day.status, share: day.share };
 
     const updated = await prisma.workDay.update({
       where: { id: day.id },
@@ -258,29 +272,39 @@ async function monthGrid(me: { id: string; role: string }, ym: string, onlyEmplo
     ym,
     days,
     canManage: MANAGE_ROLES.includes(me.role),
+    dailyHours: attendanceWindow(rules).normMinutes / 60,
     employees: employees.map((e) => {
-      let shareSum = 0;
-      let counted = 0;
+      let workedSum = 0;
+      let normSum = 0;
+      const norm = attendanceWindow(rules).normMinutes;
       const cells = days.map((ymd) => {
         const r = byKey.get(`${e.id}|${ymd}`);
         if (r) {
-          if (r.share !== null) {
-            shareSum += r.share;
-            counted++;
-          }
+          const minutes = r.checkInAt
+            ? workedMinutes(tashkentClock(r.checkInAt).minutes, r.checkOutAt ? tashkentClock(r.checkOutAt).minutes : null, rules, { isToday: ymd === now.ymd, nowMinutes: now.minutes })
+            : 0;
+          workedSum += minutes;
+          if (dayCountsForNorm(r.status, ymd, now, rules)) normSum += norm;
           return {
-            ymd, id: r.id, status: r.status, share: r.share, checkIn: hm(r.checkInAt), checkOut: hm(r.checkOutAt),
+            ymd, id: r.id, status: r.status, share: r.share, checkIn: hm(r.checkInAt), checkOut: hm(r.checkOutAt), minutes,
             geo: r.inMethod === 'GEO' || r.outMethod === 'GEO', corrected: !!r.correctedAt, correctReason: r.correctReason,
             selfies: r.selfies,
           };
         }
-        const state = unmarkedDayState(ymd, weekdayOf(ymd), { weeklyDayOff: e.weeklyDayOff, hireYmd: tashkentClock(e.hireDate).ymd }, now, rulesForEmployee(rules, e));
-        return { ymd, id: null, status: state, share: null };
+        // Erkin rejim: bugun ish oynasi tugaguncha "Kelmadi" chiqmaydi
+        const flexRules = { ...rules, attAbsentAfter: rules.attWindowTo };
+        const state = unmarkedDayState(ymd, weekdayOf(ymd), { weeklyDayOff: e.weeklyDayOff, hireYmd: tashkentClock(e.hireDate).ymd }, now, flexRules);
+        if (dayCountsForNorm(state, ymd, now, rules)) normSum += norm;
+        return { ymd, id: null, status: state, share: null, minutes: 0 };
       });
+      const bal = attendanceBalance(workedSum, normSum);
       return {
         id: e.id, fullName: e.fullName, position: e.position, cells,
-        // Oylik o'rtacha ulush (hisobga olinadigan kunlar bo'yicha) — KPI keyingi bosqichda shundan hisoblanadi
-        avgShare: counted ? Math.round(shareSum / counted) : null,
+        // Oy bo'yicha: ishlagan, norma, farq (daqiqa) va foiz = ishlagan / norma (KPI ulushi)
+        workedMinutes: workedSum,
+        normMinutes: normSum,
+        balanceMinutes: bal.balanceMinutes,
+        avgShare: bal.percent,
         absent: cells.filter((c) => c.status === 'ABSENT').length,
       };
     }),
@@ -298,7 +322,7 @@ router.get('/month', async (req: AuthRequest, res: Response) => {
 });
 
 const STATUS_UZ: Record<string, string> = {
-  ON_TIME: "O'z vaqtida", LATE_50: 'Kech (50%)', LATE_0: 'Kech (0%)', EARLY_LEAVE: 'Erta ketdi', EXCUSED: 'Ruxsatli',
+  PRESENT: 'Keldi', ON_TIME: "O'z vaqtida", LATE_50: 'Kech (50%)', LATE_0: 'Kech (0%)', EARLY_LEAVE: 'Erta ketdi', EXCUSED: 'Ruxsatli',
   UNEXCUSED: 'Sababsiz', DAY_OFF: 'Dam olish', ABSENT: 'Kelmadi', PENDING: '', NONE: '',
 };
 
@@ -309,12 +333,12 @@ router.get('/export', async (req: AuthRequest, res: Response) => {
     const grid = await monthGrid(req.user!, ym);
     const wb = new ExcelJS.Workbook();
     const ws = wb.addWorksheet(`Davomat ${ym}`);
-    ws.addRow(['Xodim', 'Lavozim', ...grid.days.map((d) => d.slice(8)), "O'rtacha ulush %", 'Kelmadi']);
+    ws.addRow(['Xodim', 'Lavozim', ...grid.days.map((d) => d.slice(8)), 'Ishladi (soat)', 'Norma (soat)', 'Farq', 'Foiz %', 'Kelmadi']);
     for (const e of grid.employees) {
       ws.addRow([
         e.fullName, e.position,
-        ...e.cells.map((c: any) => (c.checkIn ? `${STATUS_UZ[c.status] || c.status} ${c.checkIn}${c.checkOut ? '–' + c.checkOut : ''}` : STATUS_UZ[c.status] || '')),
-        e.avgShare ?? '', e.absent,
+        ...e.cells.map((c: any) => (c.checkIn ? `${c.checkIn}${c.checkOut ? '–' + c.checkOut : ''} (${formatHours(c.minutes || 0)})` : STATUS_UZ[c.status] || '')),
+        formatHours(e.workedMinutes), formatHours(e.normMinutes), formatHours(e.balanceMinutes), e.avgShare ?? '', e.absent,
       ]);
     }
     ws.getRow(1).font = { bold: true };
@@ -417,7 +441,6 @@ router.post('/leave/:id/decide', async (req: AuthRequest, res: Response) => {
     const approve = req.body?.approve === true;
     const note = String(req.body?.note || '').trim().slice(0, 500) || null;
     if (!approve && !note) throw bad('Rad etish sababini yozing');
-    const rules = rulesForEmployee(await getWorkRules(), leave.employee);
 
     await prisma.$transaction(async (tx) => {
       await tx.leaveRequest.update({ where: { id: leave.id }, data: { status: approve ? 'APPROVED' : 'REJECTED', decidedById: me.id, decidedAt: new Date(), decideNote: note } });
@@ -428,9 +451,8 @@ router.post('/leave/:id/decide', async (req: AuthRequest, res: Response) => {
         if (!day) await tx.workDay.create({ data: { employeeId: leave.employeeId, ymd: leave.ymd, status: 'EXCUSED', share: null } });
         else if (!day.checkInAt) await tx.workDay.update({ where: { id: day.id }, data: { status: 'EXCUSED', share: null } });
       } else if (day?.status === 'EARLY_LEAVE' && day.checkInAt) {
-        // Erta ketib bo'lgan: holat kelish vaqti bo'yicha qayta tiklanadi
-        const st = checkInStatus(tashkentClock(day.checkInAt).minutes, rules);
-        await tx.workDay.update({ where: { id: day.id }, data: { status: st.status, share: st.share } });
+        // Eski "Erta ketdi" belgisi — erkin rejimda oddiy kelgan kun
+        await tx.workDay.update({ where: { id: day.id }, data: { status: 'PRESENT', share: null } });
       }
     });
     await prisma.auditLog.create({
@@ -457,7 +479,7 @@ router.post('/day', async (req: AuthRequest, res: Response) => {
     const me = req.user!;
     if (!MANAGE_ROLES.includes(me.role)) throw bad('Belgini faqat operatsion menejer yoki admin tuzatadi', 403);
     const b = req.body || {};
-    const allowed = ['ON_TIME', 'LATE_50', 'LATE_0', 'EARLY_LEAVE', 'EXCUSED', 'UNEXCUSED', 'DAY_OFF'];
+    const allowed = ['PRESENT', 'ON_TIME', 'LATE_50', 'LATE_0', 'EARLY_LEAVE', 'EXCUSED', 'UNEXCUSED', 'DAY_OFF'];
     if (!allowed.includes(b.status)) throw bad("Holat noto'g'ri");
     if (!isYmd(b.ymd) || b.ymd > tashkentClock().ymd) throw bad("Sana noto'g'ri");
     const reason = String(b.reason || '').trim().slice(0, 500);
@@ -466,15 +488,25 @@ router.post('/day', async (req: AuthRequest, res: Response) => {
     if (!emp) throw bad('Xodim topilmadi', 404);
 
     const before = await prisma.workDay.findUnique({ where: { employeeId_ymd: { employeeId: emp.id, ymd: b.ymd } } });
-    const data = { status: b.status as string, share: shareOfStatus(b.status), correctedById: me.id, correctedAt: new Date(), correctReason: reason };
+    // Erkin ish vaqti: ops kelish/ketish vaqtini ham tuzatadi ("Ketdim" unutilgan kun) — "SS:DD", bo'sh = o'zgarmaydi
+    const at = (v: unknown) => (typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? new Date(`${b.ymd}T${v}:00+05:00`) : undefined);
+    const inAt = at(b.checkIn);
+    const outAt = at(b.checkOut);
+    if ((b.checkIn && !inAt) || (b.checkOut && !outAt)) throw bad("Vaqt SS:DD ko'rinishida bo'lishi kerak");
+    if (inAt && outAt && outAt <= inAt) throw bad('Ketish vaqti kelish vaqtidan keyin bo\'lishi kerak');
+    const data = {
+      status: b.status as string, share: b.status === 'PRESENT' ? null : shareOfStatus(b.status), correctedById: me.id, correctedAt: new Date(), correctReason: reason,
+      ...(inAt ? { checkInAt: inAt } : {}),
+      ...(outAt ? { checkOutAt: outAt } : {}),
+    };
     const day = before
       ? await prisma.workDay.update({ where: { id: before.id }, data })
       : await prisma.workDay.create({ data: { employeeId: emp.id, ymd: b.ymd, ...data } });
     await prisma.auditLog.create({
       data: {
         userId: me.id, entity: 'WorkDay', entityId: day.id, action: before ? 'CORRECT' : 'RESOLVE',
-        oldValues: before ? { status: before.status, share: before.share } : undefined,
-        newValues: { status: day.status, share: day.share, reason, ymd: b.ymd, employeeId: emp.id },
+        oldValues: before ? { status: before.status, share: before.share, checkIn: hm(before.checkInAt), checkOut: hm(before.checkOutAt) } : undefined,
+        newValues: { status: day.status, share: day.share, checkIn: hm(day.checkInAt), checkOut: hm(day.checkOutAt), reason, ymd: b.ymd, employeeId: emp.id },
         ipAddress: clientIp(req),
       },
     });

@@ -71,9 +71,11 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
 
   // Saqlash FAQAT "Omborga qabul qilish" tugmasi qo'lda bosilganda ishlaydi.
   // Skaner (kamera yoki USB/Bluetooth) hech qachon bu funksiyani chaqirmaydi.
+  // Maishiy texnika (server: imeiRequired = false) — IMEI'siz qabul qilinadi (egasi, 15.12.2026)
+  const imeiRequired = item.imeiRequired !== false;
   const handleSubmit = async () => {
     if (submitting) return;
-    if (!imei1.trim()) {
+    if (imeiRequired && !imei1.trim()) {
       setError(t('scanner.imei1Required'));
       return;
     }
@@ -178,7 +180,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
           )}
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Field label={t('scanner.imei1')} required>
+            <Field label={t('scanner.imei1')} required={imeiRequired} hint={imeiRequired ? undefined : t('scanner.imeiOptional')}>
               <Input
                 type="text"
                 inputMode="numeric"

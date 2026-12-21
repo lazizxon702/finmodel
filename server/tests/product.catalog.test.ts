@@ -52,6 +52,16 @@ describe('tovar katalogi (3-vazifa)', () => {
   });
 });
 
+describe("maishiy texnika IMEI'siz (egasi, 15.12.2026)", () => {
+  it('brend yozilgan maishiy texnika — IMEI shart emas, telefonlar — shart', async () => {
+    const { needsImei } = await import('../src/services/productCatalog');
+    for (const n of ['Пылесос Samsung VCC8824H35', 'Televizor Samsung televizor, Braun gladilka', 'Gladilniy', 'Дазмол', 'Macbook', 'Air pro', 'Smart soat Watch', 'Bug generator dazmoli'])
+      expect(needsImei(n), n).toBe(false);
+    for (const n of ['Samsung Galaxy A57 5G 128GB Awesome Navy', 'хонор 600 лайт', 'A07S 128GB Black', 'Telefon Honor 256GB Black', 'iPhone 17 256GB Silver', ''])
+      expect(needsImei(n), n).toBe(true);
+  });
+});
+
 describe("Boshqa tovar — faqat tugmalar (19.12.2026)", () => {
   const models = [
     { category: 'Kir mashina', name: 'LG F2V5HS2S' },

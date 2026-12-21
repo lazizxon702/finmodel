@@ -19,7 +19,7 @@ import {
   type PeriodStatusName,
 } from './calculation.service';
 import { LedgerError } from './ledgerError';
-import { cashStartDate, getCashOpening } from './ledger.service';
+import { LIVE_DDS, cashStartDate, getCashOpening } from './ledger.service';
 
 type Db = Prisma.TransactionClient | typeof prisma;
 
@@ -110,7 +110,7 @@ export async function periodSummary(ym: string) {
   const cashOpening = cashFrom ? await getCashOpening() : {};
   const [status, flows, upToEnd, deals, lateDds, lateDeals, storeRows, stores, trustRows] = await Promise.all([
     getPeriodStatus(ym),
-    prisma.ddsTransaction.groupBy({ by: ['type'], where: { dateTime: inMonth }, _sum: { amount: true }, _count: { _all: true } }),
+    prisma.ddsTransaction.groupBy({ by: ['type'], where: { dateTime: inMonth, ...LIVE_DDS }, _sum: { amount: true }, _count: { _all: true } }),
     prisma.ddsTransaction.groupBy({ by: ['account', 'type'], where: { dateTime: cashFrom ? { gte: cashFrom, lte: end } : { lte: end } }, _sum: { amount: true } }),
     prisma.deal.aggregate({
       where: { date: inMonth, approvalStatus: 'APPROVED' },
@@ -128,7 +128,7 @@ export async function periodSummary(ym: string) {
   const [agentGroups, agencies, expenseCats] = await Promise.all([
     prisma.deal.groupBy({ by: ['agencyId'], where: { date: { lte: end }, approvalStatus: 'APPROVED' }, _sum: { agentAmount: true } }),
     prisma.agency.findMany({ select: { id: true, name: true } }),
-    prisma.ddsTransaction.groupBy({ by: ['categoryName'], where: { type: 'EXPENSE', dateTime: { lte: end } }, _sum: { amount: true } }),
+    prisma.ddsTransaction.groupBy({ by: ['categoryName'], where: { type: 'EXPENSE', dateTime: { lte: end }, ...LIVE_DDS }, _sum: { amount: true } }),
   ]);
   const agencyName = new Map(agencies.map((a) => [a.id, a.name]));
   const agentAccrued = agentGroups

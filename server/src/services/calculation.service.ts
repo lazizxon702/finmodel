@@ -1615,7 +1615,12 @@ export const WORK_RULE_DEFAULTS = {
   attLate50Until: '10:15', // shu vaqtgacha (shu daqiqa ham) — Kech (50%); keyin — Kech (0%)
   attAbsentAfter: '12:00', // shu vaqtgacha belgi bo'lmasa — Kelmadi
   attLeaveFrom: '20:00', // bundan oldin "Ketdim" (tasdiqlangan arizasiz) — Erta ketdi (0%)
-  attNotifyAt: '10:05', // operatsion menejerga belgi qo'ymaganlar ro'yxati
+  attNotifyAt: '10:05', // (eski qat'iy rejim) operatsion menejerga belgi qo'ymaganlar ro'yxati
+  // Erkin ish vaqti (egasi, 19.12.2026): xodim shu oraliqda istalgan vaqtda keladi/ketadi, faqat ishlagan soat sanaladi;
+  // kunlik norma — oy oxirida jami ishlagan soat bilan solishtiriladi (bir kun kam, ertasi ko'p — tenglashadi)
+  attWindowFrom: '09:00', // shu vaqtdan oldingi vaqt hisoblanmaydi
+  attWindowTo: '21:00', // "Ketdim" bosilmasa kun shu vaqtda yopiladi
+  attDailyHours: '7', // kunlik norma, soat
   officeIps: '', // ofis IP-manzillari, vergul bilan
   officeLat: '', // ofis koordinatalari (zaxira: geolokatsiya)
   officeLng: '',
@@ -1631,8 +1636,8 @@ export const WORK_RULE_DEFAULTS = {
 export type WorkRuleKey = keyof typeof WORK_RULE_DEFAULTS;
 export type WorkRules = Record<WorkRuleKey, string>;
 export const WORK_RULE_KEYS = Object.keys(WORK_RULE_DEFAULTS) as WorkRuleKey[];
-const TIME_RULES: WorkRuleKey[] = ['attOpenFrom', 'attOnTimeUntil', 'attLate50Until', 'attAbsentAfter', 'attLeaveFrom', 'attNotifyAt'];
-const NUMBER_RULES: WorkRuleKey[] = ['officeRadiusM', 'selfieKeepDays', 'taskAcceptHours', 'taskCheckHours', 'taskRemindMinutes', 'dealGoodsDays', 'dealStageMinutes'];
+const TIME_RULES: WorkRuleKey[] = ['attOpenFrom', 'attOnTimeUntil', 'attLate50Until', 'attAbsentAfter', 'attLeaveFrom', 'attNotifyAt', 'attWindowFrom', 'attWindowTo'];
+const NUMBER_RULES: WorkRuleKey[] = ['attDailyHours', 'officeRadiusM', 'selfieKeepDays', 'taskAcceptHours', 'taskCheckHours', 'taskRemindMinutes', 'dealGoodsDays', 'dealStageMinutes'];
 
 /** Sozlama qiymatini tekshiradi: to'g'ri bo'lsa tozalangan qiymat, aks holda xato matni */
 export function cleanWorkRule(key: WorkRuleKey, raw: unknown): { value: string } | { error: string } {
@@ -2673,6 +2678,58 @@ export function ddsEditableFields(scope: DdsEditScope): string[] {
   return [];
 }
 
+
+// ─────────────── Erkin ish vaqti: soat hisobi (egasi, 19.12.2026) ───────────────
+
+/** Ish oynasi (daqiqa) va kunlik norma (daqiqa) */
+export function attendanceWindow(rules: WorkRules): { from: number; to: number; normMinutes: number } {
+  const from = hmToMinutes(rules.attWindowFrom || '09:00');
+  const to = hmToMinutes(rules.attWindowTo || '21:00');
+  const hours = Number(rules.attDailyHours);
+  return { from, to: Math.max(to, from), normMinutes: Math.round((Number.isFinite(hours) && hours > 0 ? hours : 7) * 60) };
+}
+
+/**
+ * Kunda ishlangan daqiqalar: [keldi, ketdi] oraliq ish oynasi bilan kesiladi.
+ * "Ketdim" bosilmagan bo'lsa: kun tugagan bo'lsa — oyna oxirigacha, bugun bo'lsa — hozirgacha.
+ */
+export function workedMinutes(
+  inMin: number | null,
+  outMin: number | null,
+  rules: WorkRules,
+  opts: { isToday: boolean; nowMinutes: number }
+): number {
+  if (inMin === null) return 0;
+  const w = attendanceWindow(rules);
+  const start = Math.max(inMin, w.from);
+  const rawEnd = outMin !== null ? outMin : opts.isToday ? opts.nowMinutes : w.to;
+  const end = Math.min(rawEnd, w.to);
+  return Math.max(0, end - start);
+}
+
+/**
+ * Kun normaga kiradimi: dam olish, ruxsatli kun, ishga qabuldan oldingi/kelajak kun — yo'q;
+ * bugun — faqat ish oynasi tugagach (aks holda kun o'rtasida "kam ishladi" chiqib qoladi).
+ */
+export function dayCountsForNorm(status: string, ymd: string, now: { ymd: string; minutes: number }, rules: WorkRules): boolean {
+  if (['DAY_OFF', 'EXCUSED', 'NONE', 'PENDING'].includes(status)) return false;
+  if (ymd > now.ymd) return false;
+  if (ymd === now.ymd && now.minutes < attendanceWindow(rules).to) return false;
+  return true;
+}
+
+/** Oylik balans: ishlagan − norma (daqiqa), foiz = ishlagan / norma (100 dan oshmaydi; norma 0 bo'lsa null) */
+export function attendanceBalance(workedMin: number, normMin: number): { balanceMinutes: number; percent: number | null } {
+  return { balanceMinutes: workedMin - normMin, percent: normMin > 0 ? Math.min(100, Math.round((workedMin / normMin) * 100)) : null };
+}
+
+/** Daqiqani "7:30" ko'rinishida (manfiy — "−1:15") */
+export function formatHours(minutes: number): string {
+  const sign = minutes < 0 ? '−' : '';
+  const m = Math.abs(Math.round(minutes));
+  return `${sign}${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
+}
+
 // ─────────────── Fiksa va davomat jarimalari (egasi, 16.12.2026; 15.12.2026 dan amalda) ───────────────
 // Operator fiksa 3 000 000, registrator 6 000 000 (xodim kartochkasidagi "oklad" — Employee.baseSalary).
 // Kunlik fiksa = oylik fiksa ÷ oyning ish kunlari (oy kunlari − haftalik dam olish kunlari).
@@ -2730,10 +2787,46 @@ export interface FixDayResult {
   lateMinutes: number;
   missingMinutes: number;
   note: string | null;
+  /** Erkin ish vaqti (21.12.2026): kunda ishlangan daqiqa va norma bilan farq (normaga kirmaydigan kun — 0/0) */
+  workedMinutes?: number;
+  normMinutes?: number;
 }
 
-/** Bitta kun jarimasi (sof qoida) */
+/**
+ * Bitta kun jarimasi — ERKIN ISH VAQTI (egasi, 21.12.2026: "Erkin ish vaqti" — kech qolish/erta ketish jarimasi yo'q).
+ * Kun: ishlangan daqiqa (09:00–21:00 oynasida) va norma (7 soat). Jarima kunma-kun emas, OY bo'yicha:
+ * summarizeFix — (norma − ishlangan) yetishmagan soat × kunlik fiksa ÷ kunlik norma. Bir kun kam, ertasi ko'p — tenglashadi.
+ * Kelmagan kun: 0 soat (norma to'liq yetishmaydi = kunlik fiksa). Kasal/ruxsat, dam olish — normaga kirmaydi.
+ */
 export function fixDayPenalty(x: FixDayInput): FixDayResult {
+  const none = (kind: FixDayKind, note: string | null = null): FixDayResult => ({ kind, penalty: 0, lateMinutes: 0, missingMinutes: 0, note, workedMinutes: 0, normMinutes: 0 });
+  const start = x.startYmd || FIX_RULES_START_YMD;
+  if (x.ymd < start || (x.hireYmd && x.ymd < x.hireYmd)) return none('BEFORE');
+  if (x.ymd > x.now.ymd) return none('FUTURE');
+  const st = x.day?.status || null;
+  if (st === 'DAY_OFF' || (!x.day && x.weeklyDayOff && x.weeklyDayOff === x.weekday)) return none('OFF');
+  if (st === 'EXCUSED' || x.leaves.includes('PERMIT') || x.leaves.includes('SICK')) return none('EXCUSED', x.leaves.includes('SICK') ? 'Kasal (ariza)' : 'Ruxsat (ariza)');
+  const w = attendanceWindow(x.rules);
+  const isToday = x.ymd === x.now.ymd;
+  const dayOver = !isToday || x.now.minutes >= w.to;
+  // Kelmadi
+  if (!x.day || st === 'UNEXCUSED' || x.day.checkInMin === null) {
+    if (x.day && st !== 'UNEXCUSED' && x.day.checkInMin === null) return none('PENDING');
+    if (!dayOver) return none('PENDING');
+    return { kind: 'ABSENT', penalty: Math.max(0, Math.round(x.dailyFix)), lateMinutes: 0, missingMinutes: w.normMinutes, note: 'Kelmadi', workedMinutes: 0, normMinutes: w.normMinutes };
+  }
+  const worked = workedMinutes(x.day.checkInMin, x.day.checkOutMin, x.rules, { isToday, nowMinutes: x.now.minutes });
+  // Tasdiqlangan "kech kelish" / "erta ketish" arizasi — shu kun normadan kam bo'lsa ham to'liq hisoblanadi
+  const credited = x.leaves.includes('LATE') || x.leaves.includes('EARLY_LEAVE') ? Math.max(worked, w.normMinutes) : worked;
+  if (!dayOver) return { kind: 'PENDING', penalty: 0, lateMinutes: 0, missingMinutes: 0, note: null, workedMinutes: credited, normMinutes: 0 };
+  const missing = Math.max(0, w.normMinutes - credited);
+  const kind: FixDayKind = x.day.checkOutMin === null ? 'NO_CHECKOUT' : 'OK';
+  const note = [`Ishladi ${formatHours(credited)}`, missing ? `kam ${formatHours(missing)}` : null, kind === 'NO_CHECKOUT' ? '"Ketdim" bosilmagan (21:00 gacha)' : null].filter(Boolean).join(', ');
+  return { kind, penalty: 0, lateMinutes: 0, missingMinutes: missing, note, workedMinutes: credited, normMinutes: w.normMinutes };
+}
+
+/** Eski (16.12.2026) qat'iy qoida: kechikish 25%, erta ketish — yetishmagan vaqt ulushi. Erkin ish vaqtida ishlatilmaydi. */
+export function fixDayPenaltyStrict(x: FixDayInput): FixDayResult {
   const none = (kind: FixDayKind, note: string | null = null): FixDayResult => ({ kind, penalty: 0, lateMinutes: 0, missingMinutes: 0, note });
   const start = x.startYmd || FIX_RULES_START_YMD;
   if (x.ymd < start || (x.hireYmd && x.ymd < x.hireYmd)) return none('BEFORE');
@@ -2792,9 +2885,18 @@ export function fixDayEarned(x: { ymd: string; kind: FixDayKind; hireYmd: string
  * Oy bo'yicha jami (sof): shu kungacha hisoblangan fiksa (kunlik fiksa × ishlangan kunlar; oy oxirida — to'liq fiksa),
  * jarimalar va to'lanadigan summa.
  */
-export function summarizeFix(monthlyFix: number, days: (FixDayResult & { earned?: boolean })[], opts: { dailyFix: number; workingDays: number }) {
+export function summarizeFix(
+  monthlyFix: number,
+  days: (FixDayResult & { earned?: boolean })[],
+  opts: { dailyFix: number; workingDays: number; normMinutesPerDay?: number }
+) {
   const sum = (k: FixDayKind[]) => days.filter((d) => k.includes(d.kind)).length;
-  const penalty = days.reduce((s, d) => s + d.penalty, 0);
+  // Erkin ish vaqti: oy bo'yicha yetishmagan soat (ortiqcha ishlangan kunlar kamini yopadi) × kunlik fiksa ÷ kunlik norma
+  const workedMinutesSum = days.reduce((s, d) => s + (d.normMinutes ? d.workedMinutes || 0 : 0), 0);
+  const normMinutesSum = days.reduce((s, d) => s + (d.normMinutes || 0), 0);
+  const perDay = opts.normMinutesPerDay || 420;
+  const shortMinutes = Math.max(0, normMinutesSum - workedMinutesSum);
+  const penalty = Math.round((shortMinutes / perDay) * opts.dailyFix);
   const earnedDays = days.filter((d) => d.earned).length;
   const accrued = earnedDays >= opts.workingDays ? monthlyFix : Math.min(monthlyFix, Math.round(opts.dailyFix * earnedDays));
   return {
@@ -2810,6 +2912,9 @@ export function summarizeFix(monthlyFix: number, days: (FixDayResult & { earned?
     excusedDays: sum(['EXCUSED']),
     okDays: sum(['OK', 'NO_CHECKOUT']),
     noCheckoutDays: sum(['NO_CHECKOUT']),
+    workedMinutes: workedMinutesSum,
+    normMinutes: normMinutesSum,
+    balanceMinutes: workedMinutesSum - normMinutesSum,
   };
 }
 

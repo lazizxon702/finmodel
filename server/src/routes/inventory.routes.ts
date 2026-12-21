@@ -27,6 +27,7 @@ import { APP_PROVIDERS, splitItemCosts } from '../services/calculation.service';
 
 const APP_PROVIDER_WHERE_NAMES = [...APP_PROVIDERS] as string[];
 import { warehouseImeiProblem } from '../services/dealChecks.service';
+import { needsImei } from '../services/productCatalog';
 import { overrideReasonOf } from './deals.routes';
 
 /**
@@ -217,6 +218,8 @@ router.get('/', authenticateToken, async (req: AuthRequest, res: Response) => {
         quantity: deal.quantity || 1,
         imei: deal.imeiBarcode || '-',
         imeiBarcode: deal.imeiBarcode || '-',
+        // Telefon bo'lmagan tovar (maishiy texnika) — omborga IMEI'siz qabul qilinadi (egasi, 15.12.2026)
+        imeiRequired: (deal.items.length ? deal.items.map((it) => it.productName) : [deal.productName]).some((n) => needsImei(n)),
         imei2: deal.imei2 || '-',
         color: deal.color || '-',
         storageGb: deal.storageGb || '-',
@@ -269,12 +272,32 @@ router.put('/:id/receive', authenticateToken, async (req: AuthRequest, res: Resp
     const { id } = req.params;
     const { imeiBarcode, imei2, color, storageGb } = req.body;
 
-    if (!imeiBarcode?.trim()) {
-      return res.status(400).json({ error: 'IMEI / Shtrix-kod kiritilishi yoki skaner qilinishi shart!' });
-    }
-
     const deal = await findScoped(req.user!, id);
     if (!deal) return res.status(404).json({ error: 'Tovar topilmadi' });
+
+    // Maishiy texnika (telefon bo'lmagan tovar) — IMEI'siz qabul qilinadi (egasi, 15.12.2026); telefonda IMEI majburiy
+    const curNames = (await prisma.dealItem.findMany({ where: { dealId: id }, select: { productName: true } })).map((x) => x.productName);
+    const phoneInside = (curNames.length ? curNames : [deal.productName]).some((n) => needsImei(n));
+    if (!imeiBarcode?.trim() && phoneInside) {
+      return res.status(400).json({ error: 'IMEI / Shtrix-kod kiritilishi yoki skaner qilinishi shart!' });
+    }
+    if (!imeiBarcode?.trim()) {
+      await assertDealNotInSale(deal.saleId);
+      const updated = await guardDealNotClaimed(id, () =>
+        prisma.deal.update({
+          where: { id, saleId: null },
+          data: {
+            color: color?.trim() || deal.color,
+            storageGb: storageGb?.trim() || deal.storageGb,
+            status: DealStatus.IN_WAREHOUSE,
+            statusChangeReason: "Omborga qabul qilindi (maishiy texnika — IMEI'siz)",
+          },
+          include: { store: true, buyer: true },
+        })
+      );
+      emitRealtime('deals:updated', { id, action: 'received' });
+      return res.json({ success: true, message: `№${deal.dealNumber} - ${deal.productName} omborga qabul qilindi`, item: updated });
+    }
     // Sotuvga kirgan tovar qayta "prixod" qilinmaydi (holati SOLD dan o'zgarib ketmasin)
     await assertDealNotInSale(deal.saleId);
 

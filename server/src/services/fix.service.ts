@@ -3,11 +3,11 @@ import {
   FIX_ACCRUAL_LEGACY_HIRE_YMD,
   FIX_RULES_START_YMD,
   FIX_RULES_START_YMD_REGISTRATOR,
+  attendanceWindow,
   dailyFixAmount,
   fixDayEarned,
   fixDayPenalty,
   monthRangeOf,
-  rulesForEmployee,
   summarizeFix,
   tashkentClock,
   workingDaysInMonth,
@@ -84,7 +84,8 @@ export async function computeFix(
 
   return employees.map((e) => {
     const monthlyFix = Number(e.baseSalary) || 0;
-    const er = rulesForEmployee(rules, e);
+    // Erkin ish vaqti (21.12.2026): hammaga bir xil oyna va norma — shaxsiy grafik ishlatilmaydi
+    const er = rules;
     const dailyFix = dailyFixAmount(monthlyFix, ym, e.weeklyDayOff);
     const hireYmd = tashkentClock(e.hireDate).ymd;
     const out = days.map((ymd) => {
@@ -118,11 +119,11 @@ export async function computeFix(
       monthlyFix,
       workingDays: workingDaysInMonth(ym, e.weeklyDayOff),
       dailyFix,
-      workStart: er.attOnTimeUntil,
-      workEnd: er.attLeaveFrom,
+      workStart: er.attWindowFrom,
+      workEnd: er.attWindowTo,
       weeklyDayOff: e.weeklyDayOff,
       days: inRange,
-      summary: summarizeFix(monthlyFix, inRange, { dailyFix, workingDays: workingDaysInMonth(ym, e.weeklyDayOff) }),
+      summary: summarizeFix(monthlyFix, inRange, { dailyFix, workingDays: workingDaysInMonth(ym, e.weeklyDayOff), normMinutesPerDay: attendanceWindow(rules).normMinutes }),
     };
   });
 }
