@@ -40,6 +40,7 @@ import {
   INCOME_TYPES,
   incomeAmountUzs,
   incomeCategoryFor,
+  isLumpPayer,
   incomeProblem,
   splitSubtypes,
   incomeTypeOf,
@@ -57,6 +58,7 @@ import {
   cleanProof,
   linkOptions,
   planDealLinks,
+  planLumpPayment,
   parseOverridePct,
   rbStoreNames,
   linkPoolFor,
@@ -650,7 +652,9 @@ router.post('/', authenticateToken, requireRoles(WRITE_ROLES), async (req: AuthR
         if (linkPool.extraCounterparties.length) sourcePerson = [cp.name, ...linkPool.extraCounterparties.map((c) => c.name)].join(' + ');
         const overridePct = parseOverridePct(body.returnPct);
         if (overridePct && typeof overridePct === 'object') return res.status(400).json({ error: overridePct.error, code: 'INCOME_RULE' });
-        linkPlan = await planDealLinks(prisma, {
+        // Umumiy summa (Uzum, Rebus — egasi 23.12.2026): chek tanlanmaydi, qarzdan ayriladi, ortgani oldindan to'lov
+        if (body.lump === true && def.code === 'PROVIDER_RETURN') linkPlan = await planLumpPayment(prisma, { cp: linkPool.cp, amount: amt });
+        else linkPlan = await planDealLinks(prisma, {
           overridePct: typeof overridePct === 'number' ? overridePct : null,
           otherDeals: body.otherDeals === true,
           typeCode: def.code,
@@ -836,6 +840,8 @@ router.post('/', authenticateToken, requireRoles(WRITE_ROLES), async (req: AuthR
         paidToSales,
         advance: buyerPay || linkCtx?.typeCode === 'SALE' ? restAmount : linkPlan?.advance || 0,
         expected: linkPlan?.expected ?? null,
+        // Umumiy summa rejimi: to'lovdan keyin qolgan qarz
+        debtLeft: linkPlan?.debtLeft ?? null,
         agentDeals: agentPlan?.links.length || 0,
       },
       balances,
@@ -1010,7 +1016,7 @@ router.get('/income-meta', authenticateToken, requireRoles(WRITE_ROLES), async (
         multiCounterparty: x.code === 'PROVIDER_RETURN' || x.code === 'CASH_FOR_GOODS',
       })),
       groups: COUNTERPARTY_GROUPS.map((code) => ({ code, label: COUNTERPARTY_GROUP_LABELS[code] })),
-      counterparties: counterparties.map((c) => ({ id: c.id, name: c.name, group: c.group, returnPct: c.returnPct === null ? null : Number(c.returnPct), matchNames: c.matchNames })),
+      counterparties: counterparties.map((c) => ({ id: c.id, name: c.name, group: c.group, returnPct: c.returnPct === null ? null : Number(c.returnPct), matchNames: c.matchNames, lump: isLumpPayer(c.name) })),
       rate,
       canEditDirectory: STORNO_ROLES.includes(req.user!.role),
     });

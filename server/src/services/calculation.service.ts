@@ -1912,7 +1912,7 @@ export interface IncomeTypeDef {
 /** TZ "Типы прихода": 9 ta tur. "Tushum" / "noma'lum" degan tur YO'Q. */
 export const INCOME_TYPES: IncomeTypeDef[] = [
   { code: 'SALE', label: "Sotilgan tovar to'lovi", subtypes: ['Telefonlar', 'Maishiy texnika', "Do'kon (chakana)"], groups: ['BUYER'], pnl: true },
-  { code: 'PROVIDER_RETURN', label: 'Provayder qaytargan pul (%)', subtypes: ['Rebus', 'Iman', 'Trust', 'Qodir aka', 'Green Bazar', 'Boshqa provayder'], groups: ['PROVIDER'], pnl: true },
+  { code: 'PROVIDER_RETURN', label: 'Provayder qaytargan pul (%)', subtypes: ['Rebus', 'Uzum', 'Iman', 'Trust', 'Qodir aka', 'Green Bazar', 'Boshqa provayder'], groups: ['PROVIDER'], pnl: true },
   { code: 'CASH_FOR_GOODS', label: "Tovar o'rniga pul", subtypes: [], groups: ['PROVIDER'], pnl: true },
   { code: 'DAFTAR', label: 'Daftar', subtypes: ['Denov', 'Jizzax'], groups: ['DAFTAR'], pnl: true },
   { code: 'DEBT_REPAYMENT', label: 'Bizga qarz qaytarildi', subtypes: ["O'tgan oy tovar qarzi", 'Biz bergan qarz', 'Xodim avansi'], groups: ['DEBTOR', 'BUYER'], pnl: false },
@@ -2278,6 +2278,47 @@ export function allocateOldestFirst(total: number, items: { id: string; left: nu
     rest = round2(rest - a);
   }
   return { parts: out, rest };
+}
+
+/**
+ * Umumiy summa bilan to'laydigan kontragentlar (egasi, 23.12.2026: "Uzum va Rebus kirimini cheklar bo'yicha qilmaslik kerak —
+ * ma'lum summa kirim bo'ladi va qarzidan ayriladi, yoki ular oldindan to'laydi"). Formada shu usul ularda sukut bo'yicha.
+ */
+export const LUMP_PAYERS = ['rebus', 'uzum', 'uzum bank'];
+export const isLumpPayer = (name: string | null | undefined): boolean => LUMP_PAYERS.includes(String(name || '').trim().toLowerCase());
+
+/**
+ * Umumiy summani qarzga yozish: avval oldingi oldindan to'lovlar (avanslar, eng eskisi birinchi), keyin yangi pul —
+ * eng eski chekdan boshlab. Ortgani — oldindan to'lov (`prepaid`), keyingi cheklar qarzidan ayriladi.
+ *   newLinks — yangi kirim bog'lanishlari; advanceLinks — oldingi avans kirimlariniki.
+ */
+export function allocateLump(
+  amount: number,
+  advances: { id: string; free: number }[],
+  deals: { id: string; left: number; date: Date | string }[]
+) {
+  const debt = round2(deals.reduce((s, d) => s + Math.max(0, d.left), 0));
+  const oldAdvance = round2(advances.reduce((s, a) => s + Math.max(0, a.free), 0));
+  const newLinks: { dealId: string; amount: number }[] = [];
+  const advanceLinks: { ddsTransactionId: string; dealId: string; amount: number }[] = [];
+  const pool = [...advances.map((a) => ({ id: a.id as string | null, free: round2(Math.max(0, a.free)) })), { id: null as string | null, free: round2(amount) }];
+  let i = 0;
+  for (const part of allocateOldestFirst(round2(amount + oldAdvance), deals).parts) {
+    let need = part.amount;
+    while (need > 0.004 && i < pool.length) {
+      const src = pool[i];
+      const take = round2(Math.min(need, src.free));
+      if (take > 0) {
+        if (src.id === null) newLinks.push({ dealId: part.id, amount: take });
+        else advanceLinks.push({ ddsTransactionId: src.id, dealId: part.id, amount: take });
+        src.free = round2(src.free - take);
+        need = round2(need - take);
+      }
+      if (src.free <= 0.004) i++;
+    }
+  }
+  const net = round2(debt - oldAdvance - amount);
+  return { newLinks, advanceLinks, debt, oldAdvance, debtLeft: Math.max(0, net), prepaid: Math.max(0, round2(-net)) };
 }
 
 /** O'xshash ismlar (TZ 13.12.2026: "Umirzoq", "umirzoq", "Umarzoq" — xaridor takrorlanmasin): kalit teng, biri ikkinchisini o'z ichiga oladi yoki 2 harfdan kam farq */

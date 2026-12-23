@@ -2,11 +2,13 @@
 import { describe, expect, it } from 'vitest';
 import {
   allocateDaftarAmount,
+  allocateLump,
   allocateOldestFirst,
   calcShareAmount,
   CalculationService,
   dealMargin,
   dealMoneyView,
+  isLumpPayer,
   resolveAgentRate,
   resolveShareScheme,
   type ProfitRules,
@@ -110,5 +112,34 @@ describe('pul holati va uchta foyda', () => {
   it('marja: 31 027 000 va 25 250 000 → 5 777 000, 18,62%', () => {
     expect(dealMargin({ calculatedAmount: 25_000_000, agentAmount: 250_000, salePrice: 31_027_000, withdrawn: 30_000_000 })).toMatchObject({ sum: 5_777_000, pct: 18.62, level: 'OK', estimated: false });
     expect(dealMargin({ calculatedAmount: 9_800_000, agentAmount: 0, salePrice: 10_000_000, withdrawn: 1 }).level).toBe('YELLOW');
+  });
+});
+
+describe("Umumiy summa bilan to'lov (Uzum, Rebus — 23.12.2026)", () => {
+  const deals = [
+    { id: 'b', left: 300, date: '2026-12-02' },
+    { id: 'a', left: 100, date: '2026-12-01' },
+  ];
+  it("qarzdan kam: eng eski chekdan yopiladi, qarz qoladi", () => {
+    expect(allocateLump(150, [], deals)).toEqual({
+      newLinks: [{ dealId: 'a', amount: 100 }, { dealId: 'b', amount: 50 }], advanceLinks: [], debt: 400, oldAdvance: 0, debtLeft: 250, prepaid: 0,
+    });
+  });
+  it("qarzdan ko'p: ortig'i oldindan to'lov", () => {
+    const r = allocateLump(1000, [], deals);
+    expect(r.newLinks.reduce((s, l) => s + l.amount, 0)).toBe(400);
+    expect([r.debtLeft, r.prepaid]).toEqual([0, 600]);
+  });
+  it("oldingi oldindan to'lov avval ishlatiladi", () => {
+    const r = allocateLump(100, [{ id: 'tx1', free: 120 }], deals);
+    expect(r.advanceLinks).toEqual([{ ddsTransactionId: 'tx1', dealId: 'a', amount: 100 }, { ddsTransactionId: 'tx1', dealId: 'b', amount: 20 }]);
+    expect(r.newLinks).toEqual([{ dealId: 'b', amount: 100 }]);
+    expect([r.debtLeft, r.prepaid]).toEqual([180, 0]);
+  });
+  it("qarz yo'q: hammasi oldindan to'lov", () => {
+    expect(allocateLump(50, [{ id: 't', free: 10 }], [])).toMatchObject({ newLinks: [], advanceLinks: [], debtLeft: 0, prepaid: 60 });
+  });
+  it('sukut bo\'yicha faqat Rebus va Uzum', () => {
+    expect(['Rebus', ' uzum ', 'Iman', 'Trust', null].map(isLumpPayer)).toEqual([true, true, false, false, false]);
   });
 });

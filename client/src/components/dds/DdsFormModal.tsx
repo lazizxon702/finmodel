@@ -91,13 +91,15 @@ interface LinkOptions {
   debtCards: { id: string; title: string | null; amount: number; paid: number; left: number; dueDate: string | null }[];
   buyer: { id: string; name: string; debt: number; salesCount: number } | null;
   returnPct: number | null;
+  /** Oldindan to'lov: cheklarga hali yozilmagan pul */
+  advance?: number;
 }
 
 interface IncomeMeta {
   /** multi — kichik turdan bir nechtasi tanlanadi ("Rebus, Novza RB") */
   types: { code: string; label: string; subtypes: string[]; groups: string[]; needsComment?: boolean; multi?: boolean; multiCounterparty?: boolean }[];
   groups: { code: string; label: string }[];
-  counterparties: { id: string; name: string; group: string }[];
+  counterparties: { id: string; name: string; group: string; lump?: boolean }[];
   rate: { ymd: string; rate: number | null; exact: boolean };
 }
 
@@ -159,6 +161,8 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
   // Egasi 14.12.2026: shu to'lov uchun qaytarish foizi (spravochnik o'zgarmaydi) va boshqa kontragentlar cheklari
   const [overridePct, setOverridePct] = useState('');
   const [otherDeals, setOtherDeals] = useState(false);
+  // Umumiy summa (Uzum, Rebus — egasi 23.12.2026): chek tanlanmaydi. null — kontragentning sukut usuli
+  const [lumpChoice, setLumpChoice] = useState<boolean | null>(null);
   // Provayder to'lovi: asosiy kontragent (pulni yuborgan) + qo'shimcha kontragentlar (cheklari ham ro'yxatga kiradi)
   const [extraCpIds, setExtraCpIds] = useState<string[]>([]);
   // Chiqim: "Agent ulushini to'lash" rejimi
@@ -233,6 +237,7 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
     setDebtCardId('');
     setDealAmounts({});
     setLinkError(null);
+    setLumpChoice(null);
     confirms.current = { dup: false };
   }, [open, form.counterpartyId, form.incomeType]);
   // "Boshqa kontragentlar cheklari" yoqilsa/o'chirilsa — ro'yxat qayta olinadi, belgilangan cheklar saqlanadi
@@ -489,6 +494,10 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
     if (v > 1) v = v / 100;
     return v > 0 && v <= 1.5 ? Math.round(v * 10000) / 10000 : null;
   })();
+  // Umumiy summa rejimi: qarz = to'lanmagan cheklar qoldig'i − oldindan to'lov
+  const lump = form.incomeType === 'PROVIDER_RETURN' && (lumpChoice ?? !!(meta?.counterparties || []).find((c) => c.id === form.counterpartyId)?.lump);
+  const lumpNet = Math.round((linkOpts?.deals || []).filter((d) => !d.sold).reduce((s, d) => s + d.left, 0) - (linkOpts?.advance || 0));
+  const lumpAfter = lumpNet - amountUzs;
   const pctInvalid = overridePct.trim() !== '' && pctValue === null;
   const linkDeals = (linkOpts?.deals || [])
     .map((d) => {
@@ -531,11 +540,11 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
     confirms.current = { dup: confirms.current.dup || !!flags.dup };
     setLinkError(null);
     // Chek tanlanmagan provayder to'lovi — avans: izoh majburiy (server ADVANCE_NOTE)
-    if (providerLink && form.counterpartyId && linkOpts && dealIds.length === 0 && form.description.trim().length < 3) {
+    if (providerLink && !lump && form.counterpartyId && linkOpts && dealIds.length === 0 && form.description.trim().length < 3) {
       return setLinkError(t('ddsPage.chk_advance_note'));
     }
-    if (providerLink && pctInvalid) return setLinkError(t('ddsPage.chk_pct_invalid'));
-    if (providerLink && manualLink && dealIds.length) {
+    if (providerLink && !lump && pctInvalid) return setLinkError(t('ddsPage.chk_pct_invalid'));
+    if (providerLink && !lump && manualLink && dealIds.length) {
       const over = linkDeals.find((d) => dealIds.includes(d.dealId) && (Number(dealAmounts[d.dealId]) || 0) > d.left + 0.5);
       if (over) return setLinkError(t('ddsPage.chk_over_left', { number: over.dealNumber, left: formatMoney(over.left) }));
       const sum = manualTotal(dealIds, dealAmounts);
@@ -580,11 +589,12 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
         ...(form.correctsTxNumber.trim() ? { correctsTxNumber: form.correctsTxNumber.trim() } : {}),
         ...(needsStore && form.storeId ? { storeId: form.storeId } : {}),
         ...(confirms.current.dup ? { confirmDuplicate: true } : {}),
-        ...(dealIds.length ? { dealIds } : {}),
-        ...(providerLink && pctValue !== null ? { returnPct: pctValue } : {}),
-        ...(providerLink && otherDeals ? { otherDeals: true } : {}),
+        ...(lump ? { lump: true } : {}),
+        ...(!lump && dealIds.length ? { dealIds } : {}),
+        ...(providerLink && !lump && pctValue !== null ? { returnPct: pctValue } : {}),
+        ...(providerLink && !lump && otherDeals ? { otherDeals: true } : {}),
         ...(providerLink && extraCpIds.length ? { extraCounterpartyIds: extraCpIds } : {}),
-        ...(providerLink && manualLink && dealIds.length
+        ...(providerLink && !lump && manualLink && dealIds.length
           ? { dealAmounts: Object.fromEntries(dealIds.map((id) => [id, Number(dealAmounts[id]) || 0])) }
           : {}),
         ...(debtCardId ? { debtCardId } : {}),
@@ -899,7 +909,42 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
             )}
 
             {/* Provayder to'lovi: qaysi cheklar uchun (TZ 13.12: qisman / ortig'i avans / chek tanlanmasa avans) */}
-            {linkOpts && providerLink && (
+            {linkOpts && form.incomeType === 'PROVIDER_RETURN' && (
+              <SegmentedControl<'LUMP' | 'DEALS'>
+                ariaLabel={t('ddsPage.lump_mode')}
+                fullWidth
+                value={lump ? 'LUMP' : 'DEALS'}
+                onChange={(v) => {
+                  setLumpChoice(v === 'LUMP');
+                  if (v === 'LUMP') {
+                    setOtherDeals(false);
+                    setDealIds([]);
+                  }
+                  setLinkError(null);
+                }}
+                items={[
+                  { value: 'LUMP', label: t('ddsPage.lump_on'), disabled: saving },
+                  { value: 'DEALS', label: t('ddsPage.lump_off'), disabled: saving },
+                ]}
+              />
+            )}
+            {/* Umumiy summa: qarzdan ayriladi, ortgani oldindan to'lov */}
+            {linkOpts && lump && (
+              <div className="space-y-1 rounded-control border border-line bg-surface-2/50 p-3 text-sm">
+                <p className="flex justify-between gap-3">
+                  <span className="text-fg-secondary">{t(lumpNet >= 0 ? 'ddsPage.lump_debt' : 'ddsPage.lump_prepaid_now', { name: cpName })}</span>
+                  <b className="tabular-nums">{formatMoney(Math.abs(lumpNet))}</b>
+                </p>
+                {amountUzs > 0 && (
+                  <p className="flex justify-between gap-3">
+                    <span className="text-fg-secondary">{t(lumpAfter >= 0 ? 'ddsPage.lump_left' : 'ddsPage.lump_prepaid_after')}</span>
+                    <b className={cn('tabular-nums', lumpAfter < 0 && 'text-info')}>{formatMoney(Math.abs(lumpAfter))}</b>
+                  </p>
+                )}
+                <p className="text-xs text-fg-muted">{t('ddsPage.lump_hint')}</p>
+              </div>
+            )}
+            {linkOpts && providerLink && !lump && (
               <div className="space-y-2 rounded-control border border-line bg-surface-2/50 p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-xs font-medium text-fg-secondary">
@@ -1004,7 +1049,7 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
             )}
 
             {/* Kontragentning bog'lanmagan avansi: tanlangan cheklarga taqsimlash */}
-            {linkOpts && providerLink && form.counterpartyId && (
+            {linkOpts && providerLink && !lump && form.counterpartyId && (
               <AdvanceAllocate
                 counterpartyId={form.counterpartyId}
                 counterpartyName={cpName}

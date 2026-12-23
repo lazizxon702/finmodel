@@ -13,7 +13,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { LedgerError } from './ledgerError';
-import { allocateOldestFirst, calcShareAmount, isQodirStore, isRbStoreName, resolveShareScheme, splitSubtypes } from './calculation.service';
+import { allocateLump, allocateOldestFirst, calcShareAmount, isQodirStore, isRbStoreName, resolveShareScheme, splitSubtypes } from './calculation.service';
 import { loadShareSchemes } from './profitRules.service';
 
 type Db = Prisma.TransactionClient | typeof prisma;
@@ -280,6 +280,10 @@ export interface LinkPlan {
   advance?: number;
   /** Shu to'lov foizi berilgan bo'lsa: bog'langan cheklarga yoziladigan ulush (D = limit × foiz) va kontragent */
   shareLock?: { pct: number; counterparty: string; deals: { dealId: string; amount: number }[] } | null;
+  /** Umumiy summa: oldingi avans kirimlarining shu paytda yopilgan cheklarga bog'lanishi */
+  advanceLinks?: { ddsTransactionId: string; dealId: string; amount: number }[];
+  /** Umumiy summa: to'lovdan keyin qolgan qarz */
+  debtLeft?: number;
 }
 
 /**
@@ -376,6 +380,27 @@ export async function counterpartyAdvances(cpId: string, db: Db = prisma) {
   return { rows, total: r2(rows.reduce((s, r) => s + r.free, 0)) };
 }
 
+/**
+ * Umumiy summa bilan to'lov (egasi, 23.12.2026: Uzum, Rebus): chek tanlanmaydi — summa kontragentning umumiy qarzidan
+ * ayriladi (ichkarida eng eski chekdan yopiladi, hisobotlar ishlashi uchun), ortgani — oldindan to'lov. Izoh va tasdiq shart emas.
+ */
+export async function planLumpPayment(db: Db, input: { cp: { id: string; name: string; matchNames?: string | null; returnPct?: unknown }; amount: number }): Promise<LinkPlan> {
+  const [deals, adv] = await Promise.all([
+    providerDeals(input.cp, { onlyUnpaid: true, from: linkStartDate() }, db),
+    counterpartyAdvances(input.cp.id, db),
+  ]);
+  const r = allocateLump(input.amount, adv.rows, deals.filter((d) => !d.sold).map((d) => ({ id: d.dealId, left: d.left, date: d.date })));
+  return {
+    links: r.newLinks.map((l) => ({ kind: 'DEAL' as const, dealId: l.dealId, amount: l.amount })),
+    advanceLinks: r.advanceLinks,
+    reviewReason: null,
+    expected: r.debt,
+    diff: r2(input.amount - r.debt),
+    advance: r.prepaid,
+    debtLeft: r.debtLeft,
+  };
+}
+
 /** "Avansni taqsimlash": kontragent avansini tanlangan cheklarga (eng eskisi birinchi) bog'laydi */
 export async function allocateAdvanceInTx(
   tx: Prisma.TransactionClient,
@@ -457,7 +482,13 @@ export async function applyLinksInTx(
       });
     }
   }
-  for (const l of links) {
+  // Chek bog'lanishlari bitta so'rov bilan (umumiy summa yuzlab chekni yopishi mumkin — tranzaksiya vaqti tugamasin)
+  const dealRows = [
+    ...links.filter((l) => l.kind === 'DEAL').map((l) => ({ ddsTransactionId: dds.id, kind: 'DEAL' as const, dealId: l.dealId || null, amount: l.amount })),
+    ...(input.plan?.advanceLinks || []).map((l) => ({ ddsTransactionId: l.ddsTransactionId, kind: 'DEAL' as const, dealId: l.dealId, amount: l.amount })),
+  ];
+  if (dealRows.length) await tx.ddsLink.createMany({ data: dealRows });
+  for (const l of links.filter((x) => x.kind !== 'DEAL')) {
     await tx.ddsLink.create({ data: { ddsTransactionId: dds.id, kind: l.kind, dealId: l.dealId || null, debtCardId: l.debtCardId || null, amount: l.amount } });
     if (l.kind === 'DEBT' && l.debtCardId && input.typeCode === 'DEBT_REPAYMENT') {
       const card = await tx.debtCard.update({ where: { id: l.debtCardId }, data: { paid: { increment: l.amount } } });
@@ -520,7 +551,10 @@ export async function linkOptions(
     deals: (ProviderDealRow & { foreign?: boolean })[];
     debtCards: ReturnType<typeof serializeDebtCard>[];
     buyer: Awaited<ReturnType<typeof buyerOfCounterparty>>;
-  } = { deals: [], debtCards: [], buyer: null };
+    /** Oldindan to'lov (cheklarga hali yozilmagan pul) — umumiy summa rejimida qarzdan ayrib ko'rsatiladi */
+    advance: number;
+  } = { deals: [], debtCards: [], buyer: null, advance: 0 };
+  if (typeCode === 'PROVIDER_RETURN') out.advance = (await counterpartyAdvances(cp.id)).total;
   if (typeCode === 'PROVIDER_RETURN' || typeCode === 'CASH_FOR_GOODS') {
     const own = (await providerDeals(cp, { onlyUnpaid: true, from: linkStartDate() })).filter((d) => !d.sold);
     if (opts.otherDeals) {

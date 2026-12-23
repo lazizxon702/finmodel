@@ -280,6 +280,41 @@ describe.skipIf(!LOCAL)('Kirim TZ — yo\'llar (faqat lokal baza)', () => {
     }
   });
 
+  it("umumiy summa (lump): cheksiz, qarzdan ayriladi, ortig'i oldindan to'lov va keyingi to'lovda ishlatiladi", async () => {
+    const provider = await prisma.provider.create({ data: { name: `${TAG}_lump` } });
+    const cp = await prisma.counterparty.create({ data: { name: `${TAG}_lump`, group: 'PROVIDER', returnPct: 0.5 } });
+    const mk = (i: number) =>
+      prisma.deal.create({
+        data: {
+          dealNumber: 992_000_000 + i + (Date.now() % 1_000_000), date: new Date(`2001-06-1${i}T07:00:00Z`), createdById: userId, sellerName: TAG,
+          providerId: provider.id, customerName: `${TAG}_l${i}`, withdrawnLimit: 2_000_000, calculatedAmount: 900_000, approvalStatus: 'APPROVED',
+        },
+      });
+    const ids: string[] = [];
+    const pay = (amount: number) =>
+      call('POST', '/api/dds', 'CASHIER', { type: 'INCOME', account: 'CASH', incomeType: 'PROVIDER_RETURN', incomeSubtype: 'Rebus', counterpartyId: cp.id, amount, lump: true });
+    try {
+      ids.push((await mk(1)).id, (await mk(2)).id);
+      const a = await pay(1_500_000);
+      expect(a.status).toBe(201);
+      expect(a.json.needsReview).toBe(false);
+      expect(a.json.linked).toMatchObject({ debtLeft: 500_000, advance: 0, deals: 2 });
+      const b = await pay(800_000);
+      expect(b.json.linked).toMatchObject({ debtLeft: 0, advance: 300_000 });
+      ids.push((await mk(3)).id);
+      const o = await call('GET', `/api/dds/link-options?counterpartyId=${cp.id}&incomeType=PROVIDER_RETURN`, 'CASHIER');
+      expect(o.json.advance).toBe(300_000);
+      const c = await pay(200_000);
+      expect(c.json.linked).toMatchObject({ debtLeft: 500_000, advance: 0 });
+    } finally {
+      const mine = await prisma.ddsTransaction.findMany({ where: { counterpartyId: cp.id }, select: { id: true } });
+      for (const r of mine) await deleteDds(r.id).catch(() => undefined);
+      await prisma.deal.deleteMany({ where: { id: { in: ids } } });
+      await prisma.counterparty.delete({ where: { id: cp.id } });
+      await prisma.provider.delete({ where: { id: provider.id } });
+    }
+  });
+
   it("shu to'lov foizi (84%), bir nechta kichik tur ('... RB' do'koni cheklari) va boshqa kontragent cheklari", async () => {
     const store = await prisma.store.create({ data: { name: `${TAG} RB` } });
     const provider = await prisma.provider.create({ data: { name: `${TAG}_prv2` } });

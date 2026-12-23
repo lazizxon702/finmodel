@@ -92,6 +92,12 @@ interface Notice {
   text: string;
 }
 
+/** Bog'langan cheklar ro'yxati: umumiy summa yuzlab chekni yopishi mumkin — ko'pi bilan 10 tasi ko'rsatiladi */
+const dealList = (links: { dealNumber?: number | null }[]) => {
+  const nums = links.filter((l) => l.dealNumber).map((l) => '#' + l.dealNumber);
+  return nums.length > 10 ? `${nums.slice(0, 10).join(', ')} … +${nums.length - 10}` : nums.join(', ');
+};
+
 export const DdsPage: React.FC = () => {
   const { user } = useAuth();
   const { t } = useTranslation();
@@ -266,6 +272,10 @@ export const DdsPage: React.FC = () => {
         ? t('ddsPage.saved_trust', { tx: created.txNumber, balance: formatMoney(created.trust.balance) })
         : created?.linked?.agentDeals > 0
         ? t('ddsPage.saved_agent', { tx: created.txNumber, count: created.linked.agentDeals })
+        : created?.linked?.debtLeft != null
+        ? created.linked.advance > 0
+          ? t('ddsPage.saved_lump_prepaid', { tx: created.txNumber, advance: formatMoney(created.linked.advance) })
+          : t('ddsPage.saved_lump', { tx: created.txNumber, left: formatMoney(created.linked.debtLeft) })
         : created?.linked?.advance > 0
         ? t('ddsPage.saved_advance', { tx: created.txNumber, deals: created.linked.deals || 0, advance: formatMoney(created.linked.advance) })
         : t('ddsPage.saved', { tx: created?.txNumber || '' }),
@@ -753,7 +763,7 @@ export const DdsPage: React.FC = () => {
                         {tx.needsReview && tx.reviewReason && <span className="block truncate text-[11px] text-warning" title={tx.reviewReason}>{tx.reviewReason}</span>}
                         {(tx.links || []).some((l) => l.dealNumber) && (
                           <span className="block truncate text-[11px] tabular-nums text-fg-secondary">
-                            {t('ddsPage.linked_deals', { list: (tx.links || []).filter((l) => l.dealNumber).map((l) => '#' + l.dealNumber).join(', ') })}
+                            {t('ddsPage.linked_deals', { list: dealList(tx.links || []) })}
                           </span>
                         )}
                         {(tx.extra || []).length > 0 && (
