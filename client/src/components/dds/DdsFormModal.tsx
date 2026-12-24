@@ -3,7 +3,7 @@ import axios from 'axios';
 import { AlertCircle, Info } from 'lucide-react';
 import { Badge, Button, Field, Input, Modal, SegmentedControl, Select, Textarea, cn, controlClass } from '../ui';
 import { AmountInput } from '../AmountInput';
-import { minWritableYmd, monthLabel, shiftYm, usePeriods } from '../../services/periods';
+import { minWritableYmd, usePeriods } from '../../services/periods';
 import { useTranslation } from '../../context/LanguageContext';
 import { formatMoney, todayYmd } from '../../utils/format';
 import { ExtraFields, missingRequired, useDdsCriteria, type ExtraValues } from './ExtraFields';
@@ -18,6 +18,7 @@ import {
   isTrustIncomeCategory,
   type DdsAccount,
 } from './constants';
+import { PayPeriodPicker, usePeriodLabel } from './PayPeriod';
 import { DealChecklist, manualTotal, type ChecklistItem } from './DealChecklist';
 import { AdvanceAllocate } from './AdvanceAllocate';
 import { AgentPayoutPicker, agentSelectedLeft, emptyAgentPayout, type AgentDeal, type AgentPayoutState } from './AgentPayoutPicker';
@@ -91,10 +92,14 @@ interface LinkOptions {
   debtCards: { id: string; title: string | null; amount: number; paid: number; left: number; dueDate: string | null }[];
   buyer: { id: string; name: string; debt: number; salesCount: number } | null;
   returnPct: number | null;
-  /** Oldindan to'lov: cheklarga hali yozilmagan pul */
-  advance?: number;
-  /** Qarz oylar bo'yicha (TZ 24.12.2026) */
-  months?: { ym: string; advance: number; debt: number }[];
+  /** Provayder qaytargan pul: tanlangan davr qarzi va boshqa davrlar (TZ 24.12.2026) */
+  period?: {
+    key: string;
+    debt: number;
+    advance: number;
+    subtypes: { name: string; count: number; debt: number }[];
+    others: { ym: string; advance: number; debt: number }[];
+  } | null;
 }
 
 interface IncomeMeta {
@@ -115,6 +120,7 @@ interface IncomeMeta {
  */
 export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categories, defaultPerson, onSaved }) => {
   const { t, language } = useTranslation();
+  const periodLabel = usePeriodLabel();
   // Yopilgan oy sanasi kalendarda tanlanmaydi
   const minDate = minWritableYmd(usePeriods());
 
@@ -165,7 +171,7 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
   const [otherDeals, setOtherDeals] = useState(false);
   // Umumiy summa (Uzum, Rebus — egasi 23.12.2026): chek tanlanmaydi. null — kontragentning sukut usuli
   const [lumpChoice, setLumpChoice] = useState<boolean | null>(null);
-  // "Qaysi oy uchun" (TZ 24.12.2026): null — to'lov sanasining oyi
+  // Davr (TZ 24.12.2026): null — to'lov sanasining oyi
   const [payMonthChoice, setPayMonthChoice] = useState<string | null>(null);
   // Provayder to'lovi: asosiy kontragent (pulni yuborgan) + qo'shimcha kontragentlar (cheklari ham ro'yxatga kiradi)
   const [extraCpIds, setExtraCpIds] = useState<string[]>([]);
@@ -235,6 +241,8 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
+  // Davr sukut bo'yicha — to'lov sanasining oyi
+  const payMonth = payMonthChoice || (form.date || todayYmd()).slice(0, 7);
   // Kontragent yoki tur o'zgarsa — bog'lash variantlari qayta olinadi
   useEffect(() => {
     setDealIds([]);
@@ -261,6 +269,7 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
           ...(form.incomeSubtype ? { subtype: form.incomeSubtype } : {}),
           ...(extraCpIds.length ? { extraCp: extraCpIds.join(',') } : {}),
           ...(otherDeals ? { others: '1' } : {}),
+          ...(form.incomeType === 'PROVIDER_RETURN' ? { period: payMonth } : {}),
         },
       })
       .then((res) => {
@@ -274,7 +283,7 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
     return () => {
       cancelled = true;
     };
-  }, [open, form.counterpartyId, form.incomeType, form.incomeSubtype, linkReload, otherDeals, extraCpIds]);
+  }, [open, form.counterpartyId, form.incomeType, form.incomeSubtype, linkReload, otherDeals, extraCpIds, payMonth]);
 
   const pickProof = (file: File | null) => {
     setProofError(null);
@@ -501,14 +510,9 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
   })();
   // Umumiy summa rejimi: qarz = to'lanmagan cheklar qoldig'i − oldindan to'lov
   const lump = form.incomeType === 'PROVIDER_RETURN' && (lumpChoice ?? !!(meta?.counterparties || []).find((c) => c.id === form.counterpartyId)?.lump);
-  const payMonth = payMonthChoice || (form.date || todayYmd()).slice(0, 7);
-  const monthRow = (linkOpts?.months || []).find((m) => m.ym === payMonth);
-  const lumpNet = Math.round((monthRow?.debt || 0) - (monthRow?.advance || 0));
-  const otherMonths = (linkOpts?.months || []).filter((m) => m.ym !== payMonth && (m.debt > 0.5 || m.advance > 0.5));
-  // Tanlash: 2026-11 dan keyingi oygacha
-  const payMonths: string[] = [];
-  for (let ym = shiftYm(todayYmd().slice(0, 7), 1); ym >= '2026-11'; ym = shiftYm(ym, -1)) payMonths.push(ym);
-  if (!payMonths.includes(payMonth)) payMonths.push(payMonth);
+  const debtInfo = linkOpts?.period || null;
+  const lumpNet = Math.round((debtInfo?.debt || 0) > 0.5 ? debtInfo!.debt : -(debtInfo?.advance || 0));
+  const othersDebt = (debtInfo?.others || []).reduce((s, m) => s + m.debt, 0);
   const lumpAfter = lumpNet - amountUzs;
   const pctInvalid = overridePct.trim() !== '' && pctValue === null;
   const linkDeals = (linkOpts?.deals || [])
@@ -601,7 +605,8 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
         ...(form.correctsTxNumber.trim() ? { correctsTxNumber: form.correctsTxNumber.trim() } : {}),
         ...(needsStore && form.storeId ? { storeId: form.storeId } : {}),
         ...(confirms.current.dup ? { confirmDuplicate: true } : {}),
-        ...(lump ? { lump: true, payMonth } : {}),
+        ...(lump ? { lump: true } : {}),
+        ...(form.incomeType === 'PROVIDER_RETURN' ? { payMonth } : {}),
         ...(!lump && dealIds.length ? { dealIds } : {}),
         ...(providerLink && !lump && pctValue !== null ? { returnPct: pctValue } : {}),
         ...(providerLink && !lump && otherDeals ? { otherDeals: true } : {}),
@@ -922,6 +927,9 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
 
             {/* Provayder to'lovi: qaysi cheklar uchun (TZ 13.12: qisman / ortig'i avans / chek tanlanmasa avans) */}
             {linkOpts && form.incomeType === 'PROVIDER_RETURN' && (
+              <PayPeriodPicker key={form.counterpartyId} id="dds-pay-period" required value={payMonth} disabled={saving} onChange={setPayMonthChoice} />
+            )}
+            {linkOpts && form.incomeType === 'PROVIDER_RETURN' && (
               <SegmentedControl<'LUMP' | 'DEALS'>
                 ariaLabel={t('ddsPage.lump_mode')}
                 fullWidth
@@ -940,40 +948,40 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
                 ]}
               />
             )}
-            {/* Umumiy summa: qarzdan ayriladi, ortgani oldindan to'lov */}
-            {linkOpts && lump && (
+            {/* Davr qarzi: kichik turlar alohida, jami pastda; umumiy summada — to'lovdan keyingi holat */}
+            {debtInfo && form.incomeType === 'PROVIDER_RETURN' && (
               <div className="space-y-1 rounded-control border border-line bg-surface-2/50 p-3 text-sm">
-                <Field label={t('ddsPage.lump_month')} required htmlFor="dds-pay-month" className="pb-2">
-                  <Select id="dds-pay-month" value={payMonth} disabled={saving} onChange={(e) => setPayMonthChoice(e.target.value)}>
-                    {payMonths.map((ym) => (
-                      <option key={ym} value={ym}>
-                        {monthLabel(ym, language)}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
-                <p className="flex justify-between gap-3">
-                  <span className="text-fg-secondary">{t(lumpNet >= 0 ? 'ddsPage.lump_debt' : 'ddsPage.lump_prepaid_now', { name: cpName, month: monthLabel(payMonth, language) })}</span>
+                <p className="text-xs font-medium text-fg-secondary">{t('payPeriod.row', { period: periodLabel(debtInfo.key) })}</p>
+                {debtInfo.subtypes.map((s) => (
+                  <p key={s.name} className="flex justify-between gap-3">
+                    <span className="text-fg-secondary">
+                      {s.name} <span className="text-xs text-fg-muted">· {t('payPeriod.cheques', { count: s.count })}</span>
+                    </span>
+                    <span className="tabular-nums">{formatMoney(s.debt)}</span>
+                  </p>
+                ))}
+                <p className={cn('flex justify-between gap-3', debtInfo.subtypes.length > 0 && 'border-t border-line pt-1')}>
+                  <span className="font-medium">{t(lumpNet >= 0 ? 'payPeriod.total' : 'payPeriod.total_advance', { name: cpName })}</span>
                   <b className="tabular-nums">{formatMoney(Math.abs(lumpNet))}</b>
                 </p>
-                {amountUzs > 0 && (
+                {lump && amountUzs > 0 && (
                   <p className="flex justify-between gap-3">
                     <span className="text-fg-secondary">{t(lumpAfter >= 0 ? 'ddsPage.lump_left' : 'ddsPage.lump_prepaid_after')}</span>
                     <b className={cn('tabular-nums', lumpAfter < 0 && 'text-info')}>{formatMoney(Math.abs(lumpAfter))}</b>
                   </p>
                 )}
-                {otherMonths.length > 0 && (
-                  <div className="border-t border-line pt-1 text-xs text-fg-muted">
-                    <p>{t('ddsPage.lump_other')}</p>
-                    {otherMonths.map((m) => (
-                      <p key={m.ym} className="flex justify-between gap-3">
-                        <span>{monthLabel(m.ym, language)}</span>
+                {debtInfo.others.length > 0 && (
+                  <details className="border-t border-line pt-1 text-xs text-fg-muted">
+                    <summary className="cursor-pointer">{t('payPeriod.others', { amount: formatMoney(othersDebt) })}</summary>
+                    {debtInfo.others.map((m) => (
+                      <p key={m.ym} className="flex justify-between gap-3 pl-4 pt-1">
+                        <span>{periodLabel(m.ym)}</span>
                         <span className="tabular-nums">{m.debt > 0.5 ? formatMoney(m.debt) : `${t('providerMonths.advance')} ${formatMoney(m.advance)}`}</span>
                       </p>
                     ))}
-                  </div>
+                  </details>
                 )}
-                <p className="text-xs text-fg-muted">{t('ddsPage.lump_hint')}</p>
+                {lump && <p className="text-xs text-fg-muted">{t('ddsPage.lump_hint')}</p>}
               </div>
             )}
             {linkOpts && providerLink && !lump && (

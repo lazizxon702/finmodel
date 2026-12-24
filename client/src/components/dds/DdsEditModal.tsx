@@ -6,6 +6,7 @@ import { Button, Field, Input, Modal, Select, Textarea } from '../ui';
 import { formatMoney } from '../../utils/format';
 import type { DdsTransaction } from '../../types';
 import { DDS_ACCOUNTS, type DdsBalances } from './constants';
+import { PayPeriodPicker } from './PayPeriod';
 import { ExtraFields, useDdsCriteria, type ExtraValues } from './ExtraFields';
 
 interface EditInfo {
@@ -33,6 +34,7 @@ export const DdsEditModal: React.FC<Props> = ({ tx, onClose, onSaved }) => {
   const [info, setInfo] = useState<EditInfo | null>(null);
   const [form, setForm] = useState({ date: '', account: 'CASH', amount: '', categoryName: '', expenseType: 'OPEX', sourcePerson: '', description: '' });
   const [extra, setExtra] = useState<ExtraValues>({});
+  const [payMonth, setPayMonth] = useState('');
   const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -42,6 +44,7 @@ export const DdsEditModal: React.FC<Props> = ({ tx, onClose, onSaved }) => {
     setInfo(null);
     setError('');
     setReason('');
+    setPayMonth(tx.payMonth || '');
     setForm({
       date: tashkentYmd(tx.dateTime),
       account: tx.account,
@@ -75,6 +78,7 @@ export const DdsEditModal: React.FC<Props> = ({ tx, onClose, onSaved }) => {
       if (can('sourcePerson') && form.sourcePerson.trim() !== (tx.sourcePerson || '')) body.sourcePerson = form.sourcePerson.trim();
       if (can('description') && form.description.trim() !== (tx.description || '')) body.description = form.description.trim();
       if (can('extra')) body.extra = extra;
+      if (payMonth && payMonth !== tx.payMonth) body.payMonth = payMonth;
       const res = await axios.put(`/api/dds/${tx.id}`, body);
       onSaved(res.data);
       onClose();
@@ -148,6 +152,12 @@ export const DdsEditModal: React.FC<Props> = ({ tx, onClose, onSaved }) => {
                   </Field>
                 )}
               </div>
+              {payMonth && (
+                <div>
+                  <PayPeriodPicker key={tx.id} id="dds-edit-period" value={payMonth} disabled={saving} onChange={setPayMonth} />
+                  <p className="mt-1 text-xs text-fg-muted">{t('payPeriod.edit_hint')}</p>
+                </div>
+              )}
               <Field label={t('ddsEdit.description')}>
                 <Textarea rows={2} value={form.description} onChange={(e) => patch({ description: e.target.value })} disabled={!can('description') || saving} />
               </Field>

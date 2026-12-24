@@ -6,8 +6,8 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { LedgerError } from './ledgerError';
-import { allocateLump, distributeMonth, isMonthKey, isQodirStore, monthRange, nextMonthKey, paymentBuckets, providerMonthRows, splitSubtypes, tashkentMonthKey } from './calculation.service';
-import { counterpartyAdvances, linkPoolFor, linkStartDate, providerDeals } from './incomeLink.service';
+import { distributeMonth, inPayPeriod, isMonthKey, isQodirStore, nextMonthKey, normalizePayPeriod, paymentBuckets, payPeriodRange, providerMonthRows, settleAdvances, subtypeDealFilter, tashkentMonthKey } from './calculation.service';
+import { linkPoolFor, linkStartDate, poolParts, providerDeals, providerDebt } from './incomeLink.service';
 
 type Db = Prisma.TransactionClient | typeof prisma;
 type Cp = { id: string; name: string; matchNames?: string | null; returnPct?: unknown };
@@ -34,33 +34,19 @@ const bucketsOf = (t: Pick<LumpTx, 'payMonth' | 'dateTime' | 'amount' | 'links' 
     carries: t.carries.map((c) => ({ ...c, amount: Number(c.amount) })),
   });
 
-/** To'lov yopadigan cheklar nomlari: kichik turlar + qo'shimcha kontragentlar ("Rebus + Iman" — sourcePerson) */
-const poolParts = (t: Pick<LumpTx, 'incomeSubtype' | 'sourcePerson'>) => [
-  ...splitSubtypes(t.incomeSubtype),
-  ...String(t.sourcePerson || '').split(' + ').slice(1).map((s) => s.trim()).filter(Boolean),
-];
 const poolKey = (parts: string[]) => [...new Set(parts)].sort().join(', ');
 
-/** Jadval uchun: kontragentning o'z cheklari + uning umumiy to'lovlari yopadigan cheklar (masalan Rebus puli Iman cheklarini ham yopadi) */
-async function providerPool(cp: Cp, db: Db) {
-  const names = [...new Set((await lumpTxs(cp.id, db)).flatMap(poolParts))];
-  const pool = (await linkPoolFor(cp, { subtype: names.join(', ') }, db)).cp;
-  return { cp: pool, names: [cp.name, ...names.filter((n) => n.toLowerCase() !== cp.name.toLowerCase())] };
+/** Oylar jadvali: Oy | Cheklar | Berishi kerak | To'langan | Avans | Qarz. `period` — "Davr" filtri (bo'sh — barcha davrlar) */
+export async function providerMonths(cp: Cp, period: string | null = null, db: Db = prisma) {
+  const debt = await providerDebt(cp, [], db);
+  return { counterpartyId: cp.id, name: cp.name, pool: debt.names, ...providerMonthRows(debt.deals, debt.advances, { within: period }) };
 }
 
-/** Oylar jadvali: Oy | Cheklar | Berishi kerak | To'langan | Avans | Qarz */
-export async function providerMonths(cp: Cp, db: Db = prisma) {
-  const pool = await providerPool(cp, db);
-  const [deals, adv] = await Promise.all([providerDeals(pool.cp, { from: linkStartDate() }, db), counterpartyAdvances(cp.id, db)]);
-  return { counterpartyId: cp.id, name: cp.name, pool: pool.names, ...providerMonthRows(deals.filter((d) => !d.sold), adv.rows) };
-}
-
-/** Bitta oy: cheklari va shu oyga tegishli to'lovlari */
-export async function providerMonthDetail(cp: Cp, ym: string, db: Db = prisma) {
-  if (!isMonthKey(ym)) throw new LedgerError("Oy noto'g'ri (masalan 2026-12)");
-  const pool = await providerPool(cp, db);
-  const { start, end } = monthRange(ym);
-  const deals = (await providerDeals(pool.cp, { from: start, to: end }, db)).filter((d) => !d.sold);
+/** Bitta oy (yoki boshqa davr): cheklari va shu davrga tegishli to'lovlari */
+export async function providerMonthDetail(cp: Cp, ymRaw: string, db: Db = prisma) {
+  const ym = normalizePayPeriod(ymRaw);
+  if (!ym) throw new LedgerError("Davr noto'g'ri (masalan 2026-12)");
+  const deals = (await providerDebt(cp, [], db)).deals.filter((d) => inPayPeriod(d.date, ym));
   const ids = new Set(deals.map((d) => d.dealId));
   const txs = await db.ddsTransaction.findMany({
     where: {
@@ -95,17 +81,15 @@ export async function providerMonthDetail(cp: Cp, ym: string, db: Db = prisma) {
 export async function carryAdvanceInTx(tx: Prisma.TransactionClient, cp: Cp, input: { ym: string; date: Date; note: string; userId: string | null }) {
   if (!isMonthKey(input.ym)) throw new LedgerError("Oy noto'g'ri (masalan 2026-12)");
   if (input.note.trim().length < 3) throw new LedgerError('Izoh yozing (kamida 3 belgi)');
-  const pool = await providerPool(cp, tx);
-  const { start, end } = monthRange(input.ym);
-  const adv = await counterpartyAdvances(cp.id, tx, input.ym);
-  const deals = (await providerDeals(pool.cp, { onlyUnpaid: true, from: start, to: end }, tx)).filter((d) => !d.sold);
-  const plan = allocateLump(0, adv.rows, deals.map((d) => ({ id: d.dealId, left: d.left, date: d.date })));
-  if (plan.prepaid <= 0.5) throw new LedgerError(`${cp.name}: ${input.ym} oyida o'tkaziladigan ortiqcha pul yo'q`, 409);
+  const debt = await providerDebt(cp, [], tx);
+  const adv = debt.advances.filter((r) => r.ym === input.ym);
+  const plan = settleAdvances(debt.deals, adv);
+  if ((plan.rest.get(input.ym) || 0) <= 0.5) throw new LedgerError(`${cp.name}: ${input.ym} oyida o'tkaziladigan ortiqcha pul yo'q`, 409);
   const used = new Map<string, number>();
-  for (const l of plan.advanceLinks) used.set(l.ddsTransactionId, r2((used.get(l.ddsTransactionId) || 0) + l.amount));
-  if (plan.advanceLinks.length) await tx.ddsLink.createMany({ data: plan.advanceLinks.map((l) => ({ ...l, kind: 'DEAL', fromYm: input.ym })) });
+  for (const l of plan.links) used.set(l.ddsTransactionId, r2((used.get(l.ddsTransactionId) || 0) + l.amount));
+  if (plan.links.length) await tx.ddsLink.createMany({ data: plan.links.map((l) => ({ ...l, kind: 'DEAL' })) });
   const toYm = nextMonthKey(input.ym);
-  const data = adv.rows
+  const data = adv
     .map((r) => ({ ddsTransactionId: r.id, amount: r2(r.free - (used.get(r.id) || 0)) }))
     .filter((r) => r.amount > 0.004)
     .map((r) => ({ ...r, counterpartyId: cp.id, fromYm: input.ym, toYm, date: input.date, note: input.note.trim().slice(0, 500), createdById: input.userId }));
@@ -114,7 +98,7 @@ export async function carryAdvanceInTx(tx: Prisma.TransactionClient, cp: Cp, inp
 }
 
 /**
- * Bitta kontragentning bitta oydagi "umumiy summa" to'lovlarini qaytadan taqsimlaydi: eski bog'lanishlari olinadi va pul
+ * Bitta kontragentning bitta davrdagi (oy, sanalar yoki barcha davrlar) "umumiy summa" to'lovlarini qaytadan taqsimlaydi: eski bog'lanishlari olinadi va pul
  * faqat shu oy cheklariga (eng eskisidan) yoziladi. "Cheklar bo'yicha" to'lovlarga tegilmaydi. `write: false` — faqat hisob.
  */
 export async function redistributeLumpMonth(db: Db, cp: Cp, ym: string, opts: { write: boolean; txs?: LumpTx[] }) {
@@ -125,14 +109,17 @@ export async function redistributeLumpMonth(db: Db, cp: Cp, ym: string, opts: { 
   const back = new Map<string, number>();
   for (const l of old) if (l.dealId) back.set(l.dealId, r2((back.get(l.dealId) || 0) + Number(l.amount)));
 
-  const { start, end } = monthRange(ym);
+  const { start, end } = payPeriodRange(ym);
+  const from = linkStartDate();
+  const providers = (await db.counterparty.findMany({ where: { group: 'PROVIDER' }, select: { name: true } })).map((p) => p.name);
   const pools = new Map<string, Set<string>>();
   const deals = new Map<string, { id: string; left: number; date: Date }>();
   for (const { t } of pays) {
     const key = poolKey(poolParts(t));
     if (pools.has(key)) continue;
     const pool = (await linkPoolFor(cp, { subtype: key }, db)).cp;
-    const rows = (await providerDeals(pool, { from: start, to: end }, db)).filter((d) => !d.sold);
+    const keep = subtypeDealFilter(cp.name, poolParts(t), providers);
+    const rows = (await providerDeals(pool, { from: from && from > start ? from : start, to: end }, db)).filter((d) => !d.sold && keep(d));
     pools.set(key, new Set(rows.map((d) => d.dealId)));
     for (const d of rows) deals.set(d.dealId, { id: d.dealId, left: r2(d.left + (back.get(d.dealId) || 0)), date: d.date });
   }
@@ -142,6 +129,26 @@ export async function redistributeLumpMonth(db: Db, cp: Cp, ym: string, opts: { 
     if (plan.links.length) await db.ddsLink.createMany({ data: plan.links.map((l) => ({ ...l, kind: 'DEAL', fromYm: ym })) });
   }
   return { ym, payments: pays.length, amount: r2(pays.reduce((s, p) => s + p.amount, 0)), oldLinks: old.length, links: plan.links, advance: plan.rest, released: back };
+}
+
+/**
+ * Saqlangan provayder to'lovining davrini o'zgartirish (TZ 24.12.2026, 6.6). Umumiy summa — eski va yangi davr to'lovlari qayta
+ * taqsimlanadi; "cheklar bo'yicha" — tanlangan cheklar o'zgarmaydi, faqat davr (va avansi) ko'chadi. Kassa o'zgarmaydi.
+ */
+export async function changePayPeriodInTx(tx: Prisma.TransactionClient, id: string, key: string): Promise<boolean> {
+  const t = await tx.ddsTransaction.findUniqueOrThrow({
+    where: { id },
+    select: { ...LUMP_SELECT, lump: true, incomeType: true, stornedAt: true, stornoOfId: true, counterparty: true },
+  });
+  if (t.incomeType !== 'PROVIDER_RETURN' || !t.counterparty || t.stornedAt || t.stornoOfId) throw new LedgerError("Davr faqat provayder qaytargan pulda o'zgartiriladi");
+  const old = t.payMonth || tashkentMonthKey(t.dateTime);
+  if (old === key) return false;
+  if (t.carries.length) throw new LedgerError("Bu to'lov qoldig'i keyingi oyga o'tkazilgan — davri o'zgarmaydi", 409);
+  if (t.lump) await tx.ddsLink.deleteMany({ where: { ddsTransactionId: id, kind: 'DEAL' } });
+  else await tx.ddsLink.updateMany({ where: { ddsTransactionId: id, kind: 'DEAL' }, data: { fromYm: key } });
+  await tx.ddsTransaction.update({ where: { id }, data: { payMonth: key } });
+  if (t.lump) for (const k of [old, key]) await redistributeLumpMonth(tx, t.counterparty, k, { write: true });
+  return true;
 }
 
 // ─────────────── Foizni sana oralig'idagi eski cheklarga qo'llash ───────────────
@@ -191,8 +198,11 @@ export async function applyRateInTx(tx: Prisma.TransactionClient, rate: Paramete
     });
   }
   // Kutilgan summa o'zgardi — shu oylardagi umumiy to'lovlar qayta taqsimlanadi (shu cheklarni yopgan hamma kontragent)
-  const months = [...new Set(plan.items.map((d) => tashkentMonthKey(d.date)))];
   const payers = await tx.counterparty.findMany({ where: { dds: { some: { lump: true, stornedAt: null } } } });
-  for (const cp of plan.count ? payers : []) for (const ym of months) await redistributeLumpMonth(tx, cp, ym, { write: true });
+  for (const cp of plan.count ? payers : []) {
+    const txs = await lumpTxs(cp.id, tx);
+    const keys = [...new Set(txs.flatMap((t) => [...bucketsOf(t).keys()]))].filter((k) => plan.items.some((d) => inPayPeriod(d.date, k)));
+    for (const k of keys) await redistributeLumpMonth(tx, cp, k, { write: true });
+  }
   return plan;
 }

@@ -2,7 +2,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   allocateDaftarAmount,
-  allocateLump,
   allocateOldestFirst,
   calcShareAmount,
   CalculationService,
@@ -10,12 +9,15 @@ import {
   dealMoneyView,
   distributeMonth,
   isLumpPayer,
+  normalizePayPeriod,
   monthRange,
   nextMonthKey,
   paymentBuckets,
   providerMonthRows,
   resolveAgentRate,
   resolveShareScheme,
+  settleAdvances,
+  subtypeDealFilter,
   withCounterpartyRates,
   type ProfitRules,
   type ShareSchemeItem,
@@ -126,24 +128,11 @@ describe("Umumiy summa bilan to'lov (Uzum, Rebus — 23.12.2026)", () => {
     { id: 'b', left: 300, date: '2026-12-02' },
     { id: 'a', left: 100, date: '2026-12-01' },
   ];
-  it("qarzdan kam: eng eski chekdan yopiladi, qarz qoladi", () => {
-    expect(allocateLump(150, [], deals)).toEqual({
-      newLinks: [{ dealId: 'a', amount: 100 }, { dealId: 'b', amount: 50 }], advanceLinks: [], debt: 400, oldAdvance: 0, debtLeft: 250, prepaid: 0,
-    });
-  });
-  it("qarzdan ko'p: ortig'i oldindan to'lov", () => {
-    const r = allocateLump(1000, [], deals);
-    expect(r.newLinks.reduce((s, l) => s + l.amount, 0)).toBe(400);
-    expect([r.debtLeft, r.prepaid]).toEqual([0, 600]);
-  });
-  it("oldingi oldindan to'lov avval ishlatiladi", () => {
-    const r = allocateLump(100, [{ id: 'tx1', free: 120 }], deals);
-    expect(r.advanceLinks).toEqual([{ ddsTransactionId: 'tx1', dealId: 'a', amount: 100 }, { ddsTransactionId: 'tx1', dealId: 'b', amount: 20 }]);
-    expect(r.newLinks).toEqual([{ dealId: 'b', amount: 100 }]);
-    expect([r.debtLeft, r.prepaid]).toEqual([180, 0]);
-  });
-  it("qarz yo'q: hammasi oldindan to'lov", () => {
-    expect(allocateLump(50, [{ id: 't', free: 10 }], [])).toMatchObject({ newLinks: [], advanceLinks: [], debtLeft: 0, prepaid: 60 });
+  it("oldingi avans eng eski chekdan ayriladi, ortgani qoladi", () => {
+    const r = settleAdvances(deals, [{ id: 'tx1', ym: '2026-12', free: 120 }]);
+    expect(r.links).toEqual([{ ddsTransactionId: 'tx1', dealId: 'a', amount: 100, fromYm: '2026-12' }, { ddsTransactionId: 'tx1', dealId: 'b', amount: 20, fromYm: '2026-12' }]);
+    expect(settleAdvances(deals, [{ id: 'tx1', ym: '2026-12', free: 1000 }]).rest.get('2026-12')).toBe(600);
+    expect(settleAdvances([], [{ id: 't', ym: 'ALL', free: 10 }]).rest.get('ALL')).toBe(10);
   });
   it('sukut bo\'yicha faqat Rebus va Uzum', () => {
     expect(['Rebus', ' uzum ', 'Iman', 'Trust', null].map(isLumpPayer)).toEqual([true, true, false, false, false]);
@@ -188,6 +177,36 @@ describe('Provayder qarzi oyma-oy (TZ 24.12.2026)', () => {
   });
   it("TZ misoli: 1 356 812 300 − 1 264 572 250 = 92 240 050", () => {
     expect(providerMonthRows([{ date: d1.date, expected: 1_356_812_300, left: 92_240_050 }], []).rows[0]).toMatchObject({ paid: 1_264_572_250, debt: 92_240_050 });
+  });
+  it("davr: oy, sanalar, barchasi; to'liq oy oralig'i oyga aylanadi; noto'g'ri sana rad", () => {
+    expect(['2026-12', 'ALL', '2026-12-01..2026-12-31', '2026-12-05..2026-12-15'].map(normalizePayPeriod)).toEqual(['2026-12', 'ALL', '2026-12', '2026-12-05..2026-12-15']);
+    expect(['2026-13', '2026-12-15..2026-12-05', '2026-11-31..2026-12-05', '', null].map(normalizePayPeriod)).toEqual([null, null, null, null, null]);
+  });
+  it("davr filtri: noyabr dekabr qarziga kirmaydi, boshqa davrlar alohida", () => {
+    const x = (d: { date: string; left: number }) => ({ date: d.date, left: d.left, expected: d.left });
+    const list = [x(nov), x(d1), x(d2)];
+    expect(providerMonthRows(list, [], { within: '2026-12' }).totals.debt).toBe(700);
+    expect(providerMonthRows(list, [], { outside: '2026-12' }).rows.map((r) => [r.ym, r.debt])).toEqual([['2026-11', 500]]);
+    expect(providerMonthRows(list, [], { within: '2026-12-02..2026-12-31' }).totals).toMatchObject({ count: 1, debt: 400 });
+    // "Barcha davrlar" avansi eng eski chekdan; oy avansi avval o'z oyidan
+    expect(providerMonthRows(list, [{ ym: 'ALL', free: 550 }, { ym: '2026-12', free: 300 }]).rows.map((r) => r.debt)).toEqual([0, 350]);
+    expect(providerMonthRows(list, [{ ym: 'ALL', free: 2000 }]).rows.at(-1)).toMatchObject({ ym: 'ALL', count: 0, advance: 800, debt: 0 });
+  });
+  it("kichik tur: tanlangan do'konlargina; yolg'iz Rebus tanlansa — hammasi", () => {
+    const providers = ['Rebus', 'Iman', 'Trust'];
+    const novza = { storeName: 'Novza RB', providerName: 'Imanum', payer: 'Iman' };
+    const split = { storeName: 'Split RB', providerName: 'Yandex Split', payer: 'Rebus' };
+    const iman = { storeName: 'Iman', providerName: 'Imanum', payer: 'Iman' };
+    const run = (parts: string[]) => [novza, split, iman].map(subtypeDealFilter('Rebus', parts, providers));
+    expect(run(['Novza RB', 'Iman', 'Alif RB'])).toEqual([true, false, true]);
+    expect(run(['Iman'])).toEqual([false, false, true]);
+    expect(run(['Rebus', 'Novza RB', 'Iman', 'Alif RB'])).toEqual([true, false, true]);
+    expect(run(['Rebus'])).toEqual([true, true, true]);
+    expect(run(['Boshqa'])).toEqual([true, true, true]);
+    // Faqat Novza uchun avans Split qarzini kamaytirmaydi
+    const covers = subtypeDealFilter('Rebus', ['Novza RB'], providers);
+    const r = settleAdvances([{ id: 's', date: d1.date, left: 100, ...split }, { id: 'n', date: d2.date, left: 100, ...novza }], [{ id: 't', ym: '2026-12', free: 150, covers }]);
+    expect([r.left.get('s'), r.left.get('n'), r.rest.get('2026-12')]).toEqual([100, 0, 50]);
   });
   it("foiz sana oralig'ida: 16.12 dan Rebus 85% — Alif RB va Variant RB, boshqalarga ta'sir qilmaydi", () => {
     const list = withCounterpartyRates(SCHEMES, [{ counterparty: 'rebus', pct: 0.85, validFrom: '2026-12-16T00:00:00+05:00', validTo: '2026-12-31T23:59:59+05:00' }]);

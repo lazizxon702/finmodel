@@ -293,7 +293,7 @@ describe.skipIf(!LOCAL)('Kirim TZ — yo\'llar (faqat lokal baza)', () => {
       });
     const ids: string[] = [];
     const pay = (amount: number) =>
-      call('POST', '/api/dds', 'CASHIER', { type: 'INCOME', account: 'CASH', incomeType: 'PROVIDER_RETURN', incomeSubtype: 'Rebus', counterpartyId: cp.id, amount, lump: true, payMonth: '2001-06' });
+      call('POST', '/api/dds', 'CASHIER', { type: 'INCOME', account: 'CASH', incomeType: 'PROVIDER_RETURN', incomeSubtype: 'Boshqa provayder', counterpartyId: cp.id, amount, lump: true, payMonth: '2001-06' });
     try {
       ids.push((await mk(1)).id, (await mk(2)).id);
       const a = await pay(1_500_000);
@@ -303,13 +303,13 @@ describe.skipIf(!LOCAL)('Kirim TZ — yo\'llar (faqat lokal baza)', () => {
       const b = await pay(800_000);
       expect(b.json.linked).toMatchObject({ debtLeft: 0, advance: 300_000 });
       ids.push((await mk(3)).id);
-      const o = await call('GET', `/api/dds/link-options?counterpartyId=${cp.id}&incomeType=PROVIDER_RETURN`, 'CASHIER');
-      expect(o.json.advance).toBe(300_000);
+      const o = await call('GET', `/api/dds/link-options?counterpartyId=${cp.id}&incomeType=PROVIDER_RETURN&period=2001-06`, 'CASHIER');
+      expect(o.json.period).toMatchObject({ key: '2001-06', debt: 700_000, advance: 0, others: [] });
       const c = await pay(200_000);
       expect(c.json.linked).toMatchObject({ debtLeft: 500_000, advance: 0 });
       // Oyma-oy (TZ 24.12.2026): iyul puli iyun qarziga tegmaydi, ortig'i iyul avansi; keyingi oyga faqat qo'lda o'tadi
       const months = async () => (await call('GET', `/api/dds/provider-months?counterpartyId=${cp.id}`, 'CASHIER')).json.rows;
-      const july = await call('POST', '/api/dds', 'CASHIER', { type: 'INCOME', account: 'CASH', incomeType: 'PROVIDER_RETURN', incomeSubtype: 'Rebus', counterpartyId: cp.id, amount: 70_000, lump: true, payMonth: '2001-07' });
+      const july = await call('POST', '/api/dds', 'CASHIER', { type: 'INCOME', account: 'CASH', incomeType: 'PROVIDER_RETURN', incomeSubtype: 'Boshqa provayder', counterpartyId: cp.id, amount: 70_000, lump: true, payMonth: '2001-07' });
       expect(july.json.linked).toMatchObject({ debtLeft: 0, advance: 70_000, payMonth: '2001-07' });
       expect(await months()).toMatchObject([{ ym: '2001-06', expected: 3_000_000, paid: 2_500_000, debt: 500_000 }, { ym: '2001-07', advance: 70_000 }]);
       const carry = { counterpartyId: cp.id, month: '2001-07', date: '2001-07-31', note: 'sinov' };
@@ -317,6 +317,12 @@ describe.skipIf(!LOCAL)('Kirim TZ — yo\'llar (faqat lokal baza)', () => {
       expect((await call('POST', '/api/dds/provider-months/carry', 'ADMIN', carry)).json).toMatchObject({ toYm: '2001-08', amount: 70_000 });
       expect((await call('POST', '/api/dds/provider-months/carry', 'ADMIN', carry)).status).toBe(409);
       expect((await months()).map((r: any) => [r.ym, r.advance])).toEqual([['2001-06', 0], ['2001-08', 70_000]]);
+      // Davrni tahrirlash (6.6): iyun to'lovi iyulga ko'chsa, iyun qarzi qaytadi va iyulda avans bo'ladi; qaytarilsa — avvalgidek
+      const move = (payMonth: string) => call('PUT', `/api/dds/${c.json.id}`, 'ADMIN', { payMonth, editReason: 'sinov davri' });
+      expect((await move('2001-07')).json.changed).toEqual(['payMonth']);
+      expect((await months()).map((r: any) => [r.ym, r.debt, r.advance])).toEqual([['2001-06', 700_000, 0], ['2001-07', 0, 200_000], ['2001-08', 0, 70_000]]);
+      expect((await move('2001-06')).status).toBe(200);
+      expect((await months())[0]).toMatchObject({ ym: '2001-06', debt: 500_000 });
     } finally {
       const mine = await prisma.ddsTransaction.findMany({ where: { counterpartyId: cp.id }, select: { id: true } });
       for (const r of mine) await deleteDds(r.id).catch(() => undefined);

@@ -1,5 +1,5 @@
 import { AGENT_PAYOUT_CATEGORY, agencyDeals, applyAgentLinksInTx, planAgentPayout } from '../services/agentPayout.service';
-import { carryAdvanceInTx, providerMonthDetail, providerMonths } from '../services/providerMonths.service';
+import { carryAdvanceInTx, changePayPeriodInTx, providerMonthDetail, providerMonths } from '../services/providerMonths.service';
 import { Router, Response, NextFunction } from 'express';
 import { AccountType, DdsSource, ExpenseCategoryType, Prisma, Role, TransactionType } from '@prisma/client';
 import { prisma } from '../lib/prisma';
@@ -44,6 +44,7 @@ import {
   isLumpPayer,
   incomeProblem,
   splitSubtypes,
+  tashkentMonthKey,
   incomeTypeOf,
 } from '../services/calculation.service';
 import { LIVE_DDS } from '../services/ledger.service';
@@ -59,7 +60,8 @@ import {
   cleanProof,
   linkOptions,
   planDealLinks,
-  payMonthOf,
+  payPeriodOf,
+  poolParts,
   planLumpPayment,
   parseOverridePct,
   rbStoreNames,
@@ -226,6 +228,8 @@ function serializeTx(tx: DdsRow | (Omit<DdsRow, 'deal'> & { deal?: DdsRow['deal'
     stornoReason: tx.stornoReason,
     stornedAt: tx.stornedAt,
     transferPairId: tx.transferPairId,
+    // Provayder qaytargan pul: qaysi davr uchun (yozilmagan eski yozuv — to'lov sanasining oyi)
+    payMonth: tx.incomeType === 'PROVIDER_RETURN' && !tx.stornoOfId ? tx.payMonth || tashkentMonthKey(tx.dateTime) : null,
     // Moliyachi tasdig'i va bog'lanishlar (ro'yxat so'rovida to'ldiriladi)
     needsReview: tx.needsReview,
     reviewReason: tx.reviewReason,
@@ -593,6 +597,8 @@ router.post('/', authenticateToken, requireRoles(WRITE_ROLES), async (req: AuthR
     let incomeFields: { incomeType?: string; incomeSubtype?: string | null; counterpartyId?: string | null } = {};
     let finalCategory = categoryName;
     let linkPlan: LinkPlan | null = null;
+    /** "Cheklar bo'yicha" to'lovda tanlangan davr (cheklar ro'yxati shu davrdan) */
+    let payPeriod: string | null = null;
     let linkPool: Awaited<ReturnType<typeof linkPoolFor>> | null = null;
     let linkCtx: { typeCode: string; cpId: string | null } | null = null;
     let buyerPay: { buyerId: string; amount: number } | null = null;
@@ -655,8 +661,9 @@ router.post('/', authenticateToken, requireRoles(WRITE_ROLES), async (req: AuthR
         const overridePct = parseOverridePct(body.returnPct);
         if (overridePct && typeof overridePct === 'object') return res.status(400).json({ error: overridePct.error, code: 'INCOME_RULE' });
         // Umumiy summa (Uzum, Rebus — egasi 23.12.2026): chek tanlanmaydi, qarzdan ayriladi, ortgani oldindan to'lov
-        if (body.lump === true && def.code === 'PROVIDER_RETURN') linkPlan = await planLumpPayment(prisma, { cp: linkPool.cp, amount: amt, month: payMonthOf(body.payMonth, resolveDateTime(body.dateTime) || new Date()) });
-        else linkPlan = await planDealLinks(prisma, {
+        if (body.lump === true && def.code === 'PROVIDER_RETURN') linkPlan = await planLumpPayment(prisma, { cp, parts: poolParts({ incomeSubtype: subtype, sourcePerson }), amount: amt, month: payPeriodOf(body.payMonth, resolveDateTime(body.dateTime) || new Date()) });
+        else if (def.code === 'PROVIDER_RETURN' && body.payMonth) payPeriod = payPeriodOf(body.payMonth, new Date());
+        linkPlan ??= await planDealLinks(prisma, {
           overridePct: typeof overridePct === 'number' ? overridePct : null,
           otherDeals: body.otherDeals === true,
           typeCode: def.code,
@@ -787,6 +794,7 @@ router.post('/', authenticateToken, requireRoles(WRITE_ROLES), async (req: AuthR
         });
         // Provayder to'lovi qaysi oy uchun (TZ 24.12.2026)
         if (linkPlan?.month) await tx.ddsTransaction.update({ where: { id: row.id }, data: { payMonth: linkPlan.month, lump: true } });
+        else if (payPeriod) await tx.ddsTransaction.update({ where: { id: row.id }, data: { payMonth: payPeriod } });
         if (linkCtx) await applyLinksInTx(tx, row, { ...linkCtx, plan: linkPlan, dueDate });
         if (agentPlan) await applyAgentLinksInTx(tx, row.id, agentPlan.links);
         return row;
@@ -1071,11 +1079,17 @@ router.get('/link-options', authenticateToken, requireRoles(WRITE_ROLES), async 
   try {
     const cp = await prisma.counterparty.findUnique({ where: { id: String(req.query.counterpartyId || '') } });
     if (!cp) return res.json({ deals: [], debtCards: [], buyer: null, returnPct: null });
+    const subtype = String(req.query.subtype || '');
     const pool = await linkPoolFor(cp, {
-      subtype: String(req.query.subtype || ''),
+      subtype,
       extraCounterpartyIds: String(req.query.extraCp || '').split(',').map((x) => x.trim()).filter(Boolean),
     });
-    const out = await linkOptions(pool.cp, String(req.query.incomeType || '').toUpperCase(), { otherDeals: req.query.others === '1' });
+    const incomeType = String(req.query.incomeType || '').toUpperCase();
+    const out = await linkOptions(incomeType === 'PROVIDER_RETURN' ? cp : pool.cp, incomeType, {
+      otherDeals: req.query.others === '1',
+      period: req.query.period ? payPeriodOf(req.query.period, new Date()) : null,
+      parts: [...splitSubtypes(subtype), ...pool.extraCounterparties.map((c) => c.name)],
+    });
     return res.json({ ...out, returnPct: cp.returnPct === null ? null : Number(cp.returnPct) });
   } catch (error: any) {
     return sendError(res, error, "Bog'lash variantlarini yuklashda xatolik");
@@ -1120,7 +1134,7 @@ const providerOf = async (id: unknown) => {
 };
 const MONTH_READ_ROLES: Role[] = [...WRITE_ROLES, Role.COO, Role.VIEWER];
 
-// GET /api/dds/provider-months?counterpartyId= — oylar jadvali; &month=2026-12 — shu oy cheklari va to'lovlari
+// GET /api/dds/provider-months?counterpartyId= — oylar jadvali; &period= — davr filtri; &month=2026-12 — shu oy cheklari va to'lovlari
 router.get('/provider-months', authenticateToken, requireRoles(MONTH_READ_ROLES), async (req: AuthRequest, res: Response) => {
   try {
     if (!req.query.counterpartyId) {
@@ -1128,7 +1142,7 @@ router.get('/provider-months', authenticateToken, requireRoles(MONTH_READ_ROLES)
       return res.json({ providers: rows });
     }
     const cp = await providerOf(req.query.counterpartyId);
-    return res.json(req.query.month ? await providerMonthDetail(cp, String(req.query.month)) : await providerMonths(cp));
+    return res.json(req.query.month ? await providerMonthDetail(cp, String(req.query.month)) : await providerMonths(cp, req.query.period ? payPeriodOf(req.query.period, new Date()) : null));
   } catch (error: any) {
     return sendError(res, error, "Oylar bo'yicha qarzni yuklashda xatolik");
   }
@@ -1533,7 +1547,8 @@ router.put('/:id', authenticateToken, requireRoles(EDIT_ROLES), async (req: Auth
     await assertDayOpen(current.dateTime, req.user!.role);
     if (input.dateTime) await assertDayOpen(input.dateTime, req.user!.role);
     const actor = { role: req.user!.role, reason: periodReasonOf(body) || editReason };
-    const { before, after, changed } = await updateDds(req.params.id, input, actor);
+    const payPeriod = body.payMonth ? payPeriodOf(body.payMonth, current.dateTime) : null;
+    const { before, after, changed } = await updateDds(req.params.id, input, actor, payPeriod ? async (tx) => ((await changePayPeriodInTx(tx, req.params.id, payPeriod)) ? 'payMonth' : null) : undefined);
     if (changed.length) {
       const pick = (r: any) => Object.fromEntries(changed.map((k) => [k, r[k] instanceof Date ? r[k].toISOString() : r[k] != null && typeof r[k] === 'object' && 'toFixed' in r[k] ? Number(r[k]) : r[k]]));
       await prisma.auditLog

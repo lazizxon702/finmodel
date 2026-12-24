@@ -2290,40 +2290,6 @@ export function allocateOldestFirst(total: number, items: { id: string; left: nu
 export const LUMP_PAYERS = ['rebus', 'uzum', 'uzum bank'];
 export const isLumpPayer = (name: string | null | undefined): boolean => LUMP_PAYERS.includes(String(name || '').trim().toLowerCase());
 
-/**
- * Umumiy summani qarzga yozish: avval oldingi oldindan to'lovlar (avanslar, eng eskisi birinchi), keyin yangi pul —
- * eng eski chekdan boshlab. Ortgani — oldindan to'lov (`prepaid`), keyingi cheklar qarzidan ayriladi.
- *   newLinks — yangi kirim bog'lanishlari; advanceLinks — oldingi avans kirimlariniki.
- */
-export function allocateLump(
-  amount: number,
-  advances: { id: string; free: number }[],
-  deals: { id: string; left: number; date: Date | string }[]
-) {
-  const debt = round2(deals.reduce((s, d) => s + Math.max(0, d.left), 0));
-  const oldAdvance = round2(advances.reduce((s, a) => s + Math.max(0, a.free), 0));
-  const newLinks: { dealId: string; amount: number }[] = [];
-  const advanceLinks: { ddsTransactionId: string; dealId: string; amount: number }[] = [];
-  const pool = [...advances.map((a) => ({ id: a.id as string | null, free: round2(Math.max(0, a.free)) })), { id: null as string | null, free: round2(amount) }];
-  let i = 0;
-  for (const part of allocateOldestFirst(round2(amount + oldAdvance), deals).parts) {
-    let need = part.amount;
-    while (need > 0.004 && i < pool.length) {
-      const src = pool[i];
-      const take = round2(Math.min(need, src.free));
-      if (take > 0) {
-        if (src.id === null) newLinks.push({ dealId: part.id, amount: take });
-        else advanceLinks.push({ ddsTransactionId: src.id, dealId: part.id, amount: take });
-        src.free = round2(src.free - take);
-        need = round2(need - take);
-      }
-      if (src.free <= 0.004) i++;
-    }
-  }
-  const net = round2(debt - oldAdvance - amount);
-  return { newLinks, advanceLinks, debt, oldAdvance, debtLeft: Math.max(0, net), prepaid: Math.max(0, round2(-net)) };
-}
-
 // ─────────────── Provayder qarzi oyma-oy (TZ 24.12.2026) ───────────────
 
 /** "2026-12" → oy chegaralari (Toshkent) */
@@ -2337,6 +2303,73 @@ export function nextMonthKey(ym: string): string {
   return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
 }
 export const isMonthKey = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(v);
+
+/**
+ * To'lov davri (TZ 24.12.2026, 6-bo'lim): "2026-12" (oy) | "2026-12-01..2026-12-15" (sanalar) | "ALL" (barcha davrlar).
+ * To'liq oy oralig'i oy kalitiga aylanadi. Noto'g'ri qiymat — null.
+ */
+export function normalizePayPeriod(v: unknown): string | null {
+  const s = String(v ?? '').trim();
+  if (s === 'ALL' || isMonthKey(s)) return s;
+  const m = /^(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})$/.exec(s);
+  if (!m || m[1] > m[2]) return null;
+  const real = (x: string) => !isNaN(Date.parse(x)) && new Date(x).toISOString().slice(0, 10) === x;
+  if (!real(m[1]) || !real(m[2])) return null;
+  const ym = m[1].slice(0, 7);
+  return m[1].endsWith('-01') && m[2] === tashkentYmd(monthRange(ym).end) ? ym : s;
+}
+/** Davr chegaralari (Toshkent); "ALL" — cheksiz */
+export function payPeriodRange(key: string): { start: Date; end: Date } {
+  if (key === 'ALL') return { start: new Date(0), end: new Date('2100-01-01T00:00:00+05:00') };
+  if (!key.includes('..')) return monthRange(key);
+  const [a, b] = key.split('..');
+  return { start: new Date(`${a}T00:00:00+05:00`), end: new Date(`${b}T23:59:59.999+05:00`) };
+}
+export const inPayPeriod = (date: Date | string, key: string): boolean => {
+  const { start, end } = payPeriodRange(key);
+  const t = new Date(date).getTime();
+  return t >= +start && t <= +end;
+};
+
+type SubtypeDeal = { storeName?: string | null; providerName?: string | null; payer?: string | null };
+/**
+ * To'lovda tanlangan kichik turlar (podvid) bo'yicha cheklar: "... RB" do'koni faqat o'zi tanlansa, boshqa chek — do'koni,
+ * provayderi yoki to'lovchisi tanlansa kiradi. Kontragentning o'zi ("Rebus") boshqa nomlar bilan birga tanlansa — faqat o'sha nomlar;
+ * yolg'iz o'zi tanlansa yoki taniqli nom bo'lmasa — hammasi.
+ */
+export function subtypeDealFilter(cpName: string, parts: string[], providerNames: string[]): (d: SubtypeDeal) => boolean {
+  const key = (x: unknown) => String(x || '').trim().toLowerCase();
+  const providers = new Set(providerNames.map(key));
+  const known = new Set(parts.filter((p) => isRbStoreName(p) || providers.has(key(p))).map(key));
+  known.delete(key(cpName));
+  if (!known.size) return () => true;
+  return (d) => (isRbStoreName(d.storeName) ? known.has(key(d.storeName)) : [d.storeName, d.providerName, d.payer].some((x) => known.has(key(x))));
+}
+
+/**
+ * Bo'sh avanslar qaysi cheklarni yopadi: har avans faqat o'z davri (va `covers` — o'z kichik turlari) cheklarini, eng eskisidan.
+ * Tor davr birinchi (oy → sanalar → barcha davrlar). `left` — chekda qolgan qarz, `rest` — davr bo'yicha ishlatilmagan avans.
+ */
+export function settleAdvances<D extends { id: string; date: Date | string; left: number } & SubtypeDeal>(
+  deals: D[],
+  advances: { id: string; ym: string; free: number; covers?: (d: SubtypeDeal) => boolean }[]
+) {
+  const left = new Map(deals.map((d) => [d.id, round2(Math.max(0, d.left))]));
+  const rest = new Map<string, number>();
+  const links: { ddsTransactionId: string; dealId: string; amount: number; fromYm: string }[] = [];
+  const width = (k: string) => +payPeriodRange(k).end - +payPeriodRange(k).start;
+  const rank = (k: string) => (isMonthKey(k) ? 0 : width(k));
+  for (const a of [...advances].sort((x, y) => rank(x.ym) - rank(y.ym))) {
+    const pool = deals.filter((d) => left.get(d.id)! > 0 && inPayPeriod(d.date, a.ym) && (!a.covers || a.covers(d)));
+    const r = allocateOldestFirst(round2(Math.max(0, a.free)), pool.map((d) => ({ id: d.id, date: d.date, left: left.get(d.id)! })));
+    for (const x of r.parts) {
+      links.push({ ddsTransactionId: a.id, dealId: x.id, amount: x.amount, fromYm: a.ym });
+      left.set(x.id, round2(left.get(x.id)! - x.amount));
+    }
+    if (r.rest > 0) rest.set(a.ym, round2((rest.get(a.ym) || 0) + r.rest));
+  }
+  return { left, rest, links };
+}
 
 /**
  * To'lov puli oylar bo'yicha: pul o'z oyiga (payMonth, bo'sh — to'lov sanasi oyi) tushadi; boshqa oyga faqat qo'lda
@@ -2384,32 +2417,41 @@ export function distributeMonth(
 }
 
 /**
- * Oylar jadvali: berishi kerak / to'langan / avans / qarz. Shu oyning bo'sh avansi shu oy qarzidan ayriladi (keyingi
- * oyga O'TMAYDI), shuning uchun har qatorda: berishi kerak − to'langan = qarz.
+ * Oylar jadvali: berishi kerak / to'langan / avans / qarz. Bo'sh avans faqat o'z davri qarzidan ayriladi (keyingi oyga
+ * O'TMAYDI), shuning uchun har qatorda: berishi kerak − to'langan = qarz. Oydan boshqa davr avansi — alohida qator.
+ * `within` — faqat shu davr, `outside` — shu davrdan tashqari, `keep` — faqat shu cheklar (avans hamma chek bo'yicha hisoblanadi).
  */
-export function providerMonthRows(
-  deals: { date: Date | string; expected: number; left: number }[],
-  advances: { ym: string; free: number }[]
+export function providerMonthRows<D extends { date: Date | string; expected: number; left: number } & SubtypeDeal>(
+  deals: D[],
+  advances: { ym: string; free: number; covers?: (d: SubtypeDeal) => boolean }[],
+  opts: { within?: string | null; outside?: string | null; keep?: (d: D) => boolean } = {}
 ) {
-  const map = new Map<string, { count: number; expected: number; left: number; free: number }>();
+  const list = deals.map((d, i) => ({ ...d, id: String(i) }));
+  const s = settleAdvances(list, advances.map((a) => ({ ...a, id: '' })));
+  const inside = (k: string, period: string) => +payPeriodRange(k).start >= +payPeriodRange(period).start && +payPeriodRange(k).end <= +payPeriodRange(period).end;
+  const map = new Map<string, { count: number; expected: number; debt: number; free: number }>();
   const at = (ym: string) => {
-    if (!map.has(ym)) map.set(ym, { count: 0, expected: 0, left: 0, free: 0 });
+    if (!map.has(ym)) map.set(ym, { count: 0, expected: 0, debt: 0, free: 0 });
     return map.get(ym)!;
   };
-  for (const d of deals) {
+  for (const d of list) {
+    if (opts.within && !inPayPeriod(d.date, opts.within)) continue;
+    if (opts.outside && inPayPeriod(d.date, opts.outside)) continue;
+    if (opts.keep && !opts.keep(d)) continue;
     const r = at(tashkentMonthKey(new Date(d.date)));
     r.count++;
     r.expected += d.expected;
-    r.left += Math.max(0, d.left);
+    r.debt += s.left.get(d.id)!;
   }
-  for (const a of advances) at(a.ym).free += a.free;
+  for (const [k, free] of s.rest) {
+    if (opts.within && !inside(k, opts.within)) continue;
+    if (opts.outside && inside(k, opts.outside)) continue;
+    at(k).free += free;
+  }
   const rows = [...map.entries()]
-    .sort(([a], [b]) => (a < b ? -1 : 1))
-    .map(([ym, r]) => {
-      const debt = round2(Math.max(0, r.left - r.free));
-      return { ym, count: r.count, expected: round2(r.expected), paid: round2(r.expected - debt), advance: round2(Math.max(0, r.free - r.left)), debt };
-    });
-  const sum = (k: 'count' | 'expected' | 'paid' | 'advance' | 'debt') => round2(rows.reduce((s, r) => s + r[k], 0));
+    .sort(([a], [b]) => Number(!isMonthKey(a)) - Number(!isMonthKey(b)) || (a < b ? -1 : 1))
+    .map(([ym, r]) => ({ ym, count: r.count, expected: round2(r.expected), paid: round2(r.expected - r.debt), advance: round2(r.free), debt: round2(r.debt) }));
+  const sum = (k: 'count' | 'expected' | 'paid' | 'advance' | 'debt') => round2(rows.reduce((a, r) => a + r[k], 0));
   return { rows, totals: { count: sum('count'), expected: sum('expected'), paid: sum('paid'), advance: sum('advance'), debt: sum('debt') } };
 }
 

@@ -479,7 +479,8 @@ export async function ddsEditScopeOf(tx: Tx, id: string) {
  * DDS yozuvini TAHRIRLASH (egasi, 15.12.2026). Faqat doiraga kiradigan maydonlar o'zgaradi; hisob yoki summa o'zgarsa
  * qoldiq eski hisobdan qaytarilib, yangisiga yoziladi. Eski va yangi sana davri tekshiriladi. Qaytaradi: { before, after, changed }.
  */
-export async function updateDds(id: string, input: UpdateDdsInput, actor?: PeriodActor) {
+/** `alsoInTx` — shu tranzaksiyada bajariladigan qo'shimcha o'zgarish (provayder to'lovi davri); o'zgargan maydon nomini qaytaradi */
+export async function updateDds(id: string, input: UpdateDdsInput, actor?: PeriodActor, alsoInTx?: (tx: Prisma.TransactionClient) => Promise<string | null>) {
   const result = await prisma.$transaction(async (tx) => {
     const { row: before, scope, reason } = await ddsEditScopeOf(tx, id);
     if (scope === 'BLOCKED') throw new LedgerError(reason || 'Bu yozuv tahrirlanmaydi', 409);
@@ -552,6 +553,8 @@ export async function updateDds(id: string, input: UpdateDdsInput, actor?: Perio
         changed.push('extra');
       }
     }
+    const also = alsoInTx ? await alsoInTx(tx) : null;
+    if (also) changed.push(also);
     if (!changed.length) return { before, after: before, changed };
     // Sana o'zgarmasa ham — tahrir o'sha oyda yoziladi
     if (!changed.includes('dateTime')) await assertPeriodWritable(before.dateTime, actor, tx);
@@ -570,7 +573,7 @@ export async function updateDds(id: string, input: UpdateDdsInput, actor?: Perio
     }
     if (sync.dateTime) await tx.salePayment.updateMany({ where: { ddsTransactionId: id }, data: { date: sync.dateTime } });
     return { before, after, changed };
-  });
+  }, { timeout: 30_000 });
   if (result.changed.length) emitRealtime('dds:updated', { id });
   return result;
 }

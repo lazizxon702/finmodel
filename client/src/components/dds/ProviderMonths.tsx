@@ -3,6 +3,7 @@ import axios from 'axios';
 import { Button, Field, Input, Select, cn } from '../ui';
 import { useTranslation } from '../../context/LanguageContext';
 import { useAuth } from '../../context/AuthContext';
+import { PayPeriodPicker, usePeriodLabel } from './PayPeriod';
 import { monthLabel, shiftYm } from '../../services/periods';
 import { formatDate, formatMoney, todayYmd } from '../../utils/format';
 import { apiErrorMessage } from '../dashboard/period';
@@ -30,6 +31,13 @@ const th = 'px-3 py-2 font-medium';
 const td = 'px-3 py-2';
 const num = 'px-3 py-2 text-right tabular-nums whitespace-nowrap';
 
+/** Do'konlar bo'yicha cheklar soni (ko'pi birinchi) */
+const storeCounts = (deals: DetailData['deals']) => {
+  const m = new Map<string, number>();
+  for (const d of deals) m.set(d.storeName || '—', (m.get(d.storeName || '—') || 0) + 1);
+  return [...m.entries()].sort((a, b) => b[1] - a[1]);
+};
+
 /**
  * Provayder qarzi oylar bo'yicha (TZ 24.12.2026): Oy | Cheklar | Berishi kerak | To'langan | Avans | Qarz.
  * Oy bosilsa — shu oy cheklari va to'lovlari; avans bo'lsa — "Qoldiqni keyingi oyga o'tkazish" (faqat admin / moliyachi).
@@ -40,6 +48,8 @@ export const ProviderMonths: React.FC = () => {
   const canCarry = user?.role === 'ADMIN' || user?.role === 'CFO';
   const [providers, setProviders] = useState<{ id: string; name: string }[]>([]);
   const [cpId, setCpId] = useState('');
+  const [period, setPeriod] = useState('ALL');
+  const periodLabel = usePeriodLabel();
   const [data, setData] = useState<MonthsData | null>(null);
   const [openYm, setOpenYm] = useState<string | null>(null);
   const [detail, setDetail] = useState<DetailData | null>(null);
@@ -76,13 +86,13 @@ export const ProviderMonths: React.FC = () => {
     if (!cpId) return;
     let off = false;
     axios
-      .get('/api/dds/provider-months', { params: { counterpartyId: cpId } })
+      .get('/api/dds/provider-months', { params: { counterpartyId: cpId, ...(period === 'ALL' ? {} : { period }) } })
       .then((res) => !off && setData(res.data))
       .catch((e) => !off && fail(e));
     return () => {
       off = true;
     };
-  }, [cpId, reload, fail]);
+  }, [cpId, period, reload, fail]);
 
   useEffect(() => {
     setDetail(null);
@@ -126,7 +136,7 @@ export const ProviderMonths: React.FC = () => {
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-end gap-3">
+      <div className="flex flex-wrap items-start gap-3">
         <Field label={t('providerMonths.provider')} htmlFor="pm-cp" className="w-full sm:w-60">
           <Select
             id="pm-cp"
@@ -143,8 +153,9 @@ export const ProviderMonths: React.FC = () => {
             ))}
           </Select>
         </Field>
-        {data && data.pool.length > 1 && <p className="pb-2 text-xs text-fg-muted">{t('providerMonths.pool', { list: data.pool.join(', ') })}</p>}
+        <PayPeriodPicker id="pm-period" className="w-full sm:w-64" value={period} onChange={setPeriod} />
       </div>
+      {data && data.pool.length > 1 && <p className="text-xs text-fg-muted">{t('providerMonths.pool', { list: data.pool.join(', ') })}</p>}
       {error && (
         <p role="alert" className="rounded-control bg-danger-soft px-3 py-2 text-sm text-danger">
           {error}
@@ -181,12 +192,12 @@ export const ProviderMonths: React.FC = () => {
                       onClick={() => setOpenYm(openYm === r.ym ? null : r.ym)}
                       className="whitespace-nowrap font-medium text-brand hover:underline"
                     >
-                      {openYm === r.ym ? '▾' : '▸'} {monthLabel(r.ym, language)}
+                      {openYm === r.ym ? '▾' : '▸'} {periodLabel(r.ym)}
                     </button>
                   </td>
                   {sums(r)}
                 </tr>
-                {r.advance > 0.5 && canCarry && (
+                {r.advance > 0.5 && canCarry && /^\d{4}-\d{2}$/.test(r.ym) && (
                   <tr>
                     <td colSpan={6} className="px-3 pb-3">
                       {carryYm !== r.ym ? (
@@ -222,6 +233,14 @@ export const ProviderMonths: React.FC = () => {
                         <p className="text-xs text-fg-muted">{t('common.loading')}</p>
                       ) : (
                         <div className="grid gap-4 lg:grid-cols-2">
+                          <p className="flex flex-wrap gap-x-4 gap-y-1 text-xs lg:col-span-2">
+                            <b>{t('payPeriod.by_store')}:</b>
+                            {storeCounts(detail.deals).map(([name, n]) => (
+                              <span key={name} className="tabular-nums">
+                                {name} · {n}
+                              </span>
+                            ))}
+                          </p>
                           <section>
                             <h4 className="mb-1 text-xs font-semibold">
                               {t('providerMonths.payments')} ({detail.payments.length})

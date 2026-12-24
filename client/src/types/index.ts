@@ -214,6 +214,8 @@ export interface Deal {
 }
 
 export interface DdsTransaction {
+  /** Provayder qaytargan pul: qaysi davr uchun ("2026-12" | "2026-12-01..2026-12-15" | "ALL") */
+  payMonth?: string | null;
   id: string;
   txNumber: string;
   isLate?: boolean;
