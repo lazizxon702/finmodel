@@ -30,6 +30,8 @@ export const EditSaleModal: React.FC<EditSaleModalProps> = ({ sale, onClose, onS
   const [requiresOverride, setRequiresOverride] = useState(false);
   const [existingDebtNotice, setExistingDebtNotice] = useState(0);
   const [adminOverrideCode, setAdminOverrideCode] = useState('');
+  // Yangi narx olingan puldan kam: ortiqcha pul taqdirini foydalanuvchi tanlaydi (taxmin qilinmaydi)
+  const [excessMode, setExcessMode] = useState<'' | 'CORRECT' | 'REFUND'>('');
 
   // Forma faqat oyna boshqa sotuv uchun ochilganda to'ldiriladi — xatodan keyingi qayta yuklash
   // (sale obyekti yangilanadi) kiritilgan qiymatlar va xato matnini o'chirib yubormaydi
@@ -46,6 +48,7 @@ export const EditSaleModal: React.FC<EditSaleModalProps> = ({ sale, onClose, onS
     setRequiresOverride(false);
     setExistingDebtNotice(0);
     setAdminOverrideCode('');
+    setExcessMode('');
   }, [sale?.id]);
 
   if (!sale) return null;
@@ -59,7 +62,7 @@ export const EditSaleModal: React.FC<EditSaleModalProps> = ({ sale, onClose, onS
     e.preventDefault();
     if (!form.buyerName.trim()) return setError(t('sales.edit.buyerRequired'));
     if (form.totalPrice <= 0) return setError(t('sales.edit.priceRequired'));
-    if (belowReceived) return setError(t('sales.editSale.errBelowReceived', { amount: formatMoney(received) }));
+    if (belowReceived && !excessMode) return setError(t('sales.editSale.excessRequired'));
     try {
       setSaving(true);
       setError('');
@@ -70,6 +73,7 @@ export const EditSaleModal: React.FC<EditSaleModalProps> = ({ sale, onClose, onS
         dueDate: form.dueDate || null,
         note: form.note.trim(),
         adminOverrideCode: adminOverrideCode || undefined,
+        excessMode: belowReceived ? excessMode : undefined,
       });
       onSaved();
       onClose();
@@ -132,15 +136,13 @@ export const EditSaleModal: React.FC<EditSaleModalProps> = ({ sale, onClose, onS
           <Field
             label={t('sales.new.totalPrice')}
             required
-            error={belowReceived ? t('sales.editSale.errBelowReceived', { amount: formatMoney(received) }) : undefined}
             hint={t('sales.new.totalPriceHint')}
           >
             <AmountInput
               value={form.totalPrice}
               onChange={(val) => setForm((prev) => ({ ...prev, totalPrice: val }))}
               placeholder={t('sales.form.salePricePlaceholder')}
-              aria-invalid={belowReceived}
-              className={cn(amountClass, belowReceived && 'border-danger')}
+              className={amountClass}
               required
             />
           </Field>
@@ -161,10 +163,33 @@ export const EditSaleModal: React.FC<EditSaleModalProps> = ({ sale, onClose, onS
           </Field>
         </div>
 
+        {belowReceived && form.totalPrice > 0 && (
+          <div role="radiogroup" className="space-y-2 rounded-card border border-line bg-surface-2 p-3.5">
+            <p className="text-xs font-semibold text-fg">
+              {t('sales.editSale.excessTitle', { received: formatMoney(received), excess: formatMoney(received - form.totalPrice) })}
+            </p>
+            {(['CORRECT', 'REFUND'] as const).map((mode) => (
+              <label key={mode} className="flex cursor-pointer items-start gap-2 text-xs text-fg-secondary">
+                <input
+                  type="radio"
+                  name="sale-excess"
+                  className="mt-0.5"
+                  checked={excessMode === mode}
+                  onChange={() => setExcessMode(mode)}
+                />
+                <span>
+                  <span className="block font-semibold text-fg">{t(`sales.editSale.excess${mode}`)}</span>
+                  {t(`sales.editSale.excess${mode}Hint`, { excess: formatMoney(received - form.totalPrice) })}
+                </span>
+              </label>
+            ))}
+          </div>
+        )}
+
         <div className="grid grid-cols-3 gap-3 rounded-card border border-line bg-surface-2 p-3 text-xs">
           <div>
             <span className="block text-fg-muted">{t('sales.new.sumReceived')}</span>
-            <span className="whitespace-nowrap text-sm font-semibold tabular-nums text-success">{formatMoney(received)}</span>
+            <span className="whitespace-nowrap text-sm font-semibold tabular-nums text-success">{formatMoney(belowReceived ? form.totalPrice : received)}</span>
           </div>
           <div>
             <span className="block text-fg-muted">{t('sales.new.sumDebt')}</span>

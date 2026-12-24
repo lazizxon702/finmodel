@@ -382,8 +382,11 @@ export const DdsPage: React.FC = () => {
 
   // Joriy filtr bo'yicha ko'rsatilgan yozuvlar aylanmasi
   const totalCount = transactions.length;
-  const filteredIncome = transactions.filter((tx) => tx.type === 'INCOME').reduce((sum, tx) => sum + (Number(tx.amount) || 0), 0);
-  const filteredExpense = transactions.filter((tx) => tx.type === 'EXPENSE').reduce((sum, tx) => sum + (Number(tx.amount) || 0), 0);
+  // Storno qilingan yozuv va uning teskari yozuvi, ichki o'tkazma — aylanmaga kirmaydi (server /summary bilan bir xil;
+  // egasi, 21.12.2026: "storno qilinganda umumiydan kamaymayapti")
+  const liveTx = transactions.filter((tx) => !tx.stornedAt && !tx.stornoOfId && !tx.transferPairId);
+  const filteredIncome = liveTx.filter((tx) => tx.type === 'INCOME').reduce((sum, tx) => sum + (Number(tx.amount) || 0), 0);
+  const filteredExpense = liveTx.filter((tx) => tx.type === 'EXPENSE').reduce((sum, tx) => sum + (Number(tx.amount) || 0), 0);
   const filteredNetFlow = filteredIncome - filteredExpense;
   const avgCheck = totalCount > 0 ? Math.round((filteredIncome + filteredExpense) / totalCount) : 0;
 

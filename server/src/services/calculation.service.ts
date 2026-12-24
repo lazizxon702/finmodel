@@ -1783,19 +1783,20 @@ export function distanceMeters(lat1: number, lng1: number, lat2: number, lng2: n
 }
 
 /**
- * Belgi qayerdan qo'yilgani: ofis IP ro'yxatida bo'lsa — "IP"; aks holda ofisdan radius ichidagi
- * geolokatsiya bo'lsa — "GEO" (zaxira, ops'ga ko'rinadi); ikkalasi ham bo'lmasa — null (rad etiladi).
+ * Belgi qayerdan qo'yilgani (egasi, 23.12.2026: "bundan buyog'iga geolokatsiya bilan"): FAQAT telefon joylashuvi —
+ * ofis nuqtasidan `officeRadiusM` ichida bo'lsa "GEO", aks holda null. Ofis IP endi qabul qilinmaydi (`ip` faqat jurnal uchun).
  */
-export function attendancePlace(ip: string, geo: { lat: number; lng: number } | null, rules: WorkRules): 'IP' | 'GEO' | null {
-  const ips = rules.officeIps.split(/[\s,;]+/).filter(Boolean);
-  const clean = ip.replace(/^::ffff:/, '');
-  if (clean && ips.includes(clean)) return 'IP';
+export function attendancePlace(_ip: string, geo: { lat: number; lng: number } | null, rules: WorkRules): 'IP' | 'GEO' | null {
+  const dist = officeDistance(geo, rules);
+  return dist !== null && dist <= Number(rules.officeRadiusM) ? 'GEO' : null;
+}
+
+/** Joylashuvdan ofis nuqtasigacha masofa (metr); ofis koordinatalari sozlanmagan yoki joylashuv yo'q bo'lsa — null */
+export function officeDistance(geo: { lat: number; lng: number } | null, rules: WorkRules): number | null {
   const lat = Number(rules.officeLat);
   const lng = Number(rules.officeLng);
-  if (geo && rules.officeLat && rules.officeLng && Number.isFinite(lat) && Number.isFinite(lng)) {
-    if (distanceMeters(lat, lng, geo.lat, geo.lng) <= Number(rules.officeRadiusM)) return 'GEO';
-  }
-  return null;
+  if (!geo || !rules.officeLat || !rules.officeLng || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  return distanceMeters(lat, lng, geo.lat, geo.lng);
 }
 
 // ─────────────────────────── Hamkor qarzi muddati va agentlarga to'lov (TZ 2.3, 3.6) ───────────────────────────

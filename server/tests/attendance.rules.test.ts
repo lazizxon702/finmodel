@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   WORK_RULE_DEFAULTS,
   attendancePlace,
+  officeDistance,
   checkInStatus,
   checkOutStatus,
   cleanWorkRule,
@@ -56,16 +57,15 @@ describe('Davomat qoidalari (TZ 4-bo\'lim)', () => {
     expect(unmarkedDayState('2026-11-30', 1, emp, { ymd: '2026-12-08', minutes: 0 }, R)).toBe('NONE');
   });
 
-  it('joy: ofis IP — "IP"; begona IP + radiusdagi geo — "GEO"; begona IP, geosiz yoki uzoqda — rad', () => {
-    const r = { ...R, officeIps: '84.54.1.10, 84.54.1.11', officeLat: '41.311081', officeLng: '69.240562', officeRadiusM: '100' };
-    expect(attendancePlace('84.54.1.11', null, r)).toBe('IP');
-    expect(attendancePlace('::ffff:84.54.1.10', null, r)).toBe('IP');
-    expect(attendancePlace('1.2.3.4', null, r)).toBeNull();
+  it('joy (23.12.2026 dan): faqat ofis radiusidagi geolokatsiya — "GEO"; ofis IP yetarli emas; geosiz yoki uzoqda — rad', () => {
+    const r = { ...R, officeIps: '84.54.1.10', officeLat: '41.311081', officeLng: '69.240562', officeRadiusM: '100' };
+    expect(attendancePlace('84.54.1.10', null, r)).toBeNull();
     expect(attendancePlace('1.2.3.4', { lat: 41.3115, lng: 69.2406 }, r)).toBe('GEO'); // ~47 m
-    expect(attendancePlace('1.2.3.4', { lat: 41.3131, lng: 69.2406 }, r)).toBeNull(); // ~225 m
+    expect(attendancePlace('84.54.1.10', { lat: 41.3131, lng: 69.2406 }, r)).toBeNull(); // ~225 m
+    expect(Math.round(officeDistance({ lat: 41.3131, lng: 69.2406 }, r)!)).toBeGreaterThan(200);
     // Koordinata sozlanmagan bo'lsa geo qabul qilinmaydi
     expect(attendancePlace('1.2.3.4', { lat: 41.3115, lng: 69.2406 }, { ...r, officeLat: '', officeLng: '' })).toBeNull();
-    expect(attendancePlace('', null, { ...r, officeIps: '' })).toBeNull();
+    expect(officeDistance(null, r)).toBeNull();
   });
 
   it('masofa (haversine) taxminan to\'g\'ri', () => {

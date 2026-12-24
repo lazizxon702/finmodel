@@ -30,24 +30,45 @@ async function prepareFile(file: File): Promise<{ dataBase64: string; mimeType: 
       r.onerror = () => reject(r.error);
       r.readAsDataURL(blob);
     });
-  const isImage = /^image\/(jpeg|png|webp)$/.test(file.type);
-  if (!isImage) return { dataBase64: await toB64(file), mimeType: file.type || 'application/octet-stream', fileName: file.name };
+  // iPhone/Telegram ba'zan fayl turini bo'sh beradi — kengaytmadan aniqlanadi
+  const ext = (file.name.split('.').pop() || '').toLowerCase();
+  const byExt: Record<string, string> = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', heic: 'image/heic', heif: 'image/heif', pdf: 'application/pdf' };
+  const type = file.type || byExt[ext] || 'application/octet-stream';
+  const raw = async () => ({ dataBase64: await toB64(file), mimeType: type, fileName: file.name });
+  const isImage = /^image\/(jpeg|png|webp)$/.test(type);
+  if (!isImage) return raw();
   const url = URL.createObjectURL(file);
   try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const i = new Image();
-      i.onload = () => resolve(i);
-      i.onerror = reject;
-      i.src = url;
-    });
+    // 1-usul: createImageBitmap (iPhone'da katta PNG'ni ham ochadi); 2-usul: <img> (10 s kutish)
+    const img: { width: number; height: number; src: CanvasImageSource } = await (async () => {
+      if (typeof createImageBitmap === 'function') {
+        try {
+          const bmp = await createImageBitmap(file);
+          return { width: bmp.width, height: bmp.height, src: bmp };
+        } catch {
+          /* 2-usulga o'tiladi */
+        }
+      }
+      const el = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const i = new Image();
+        const timer = setTimeout(() => reject(new Error('decode_timeout')), 10000);
+        i.onload = () => { clearTimeout(timer); resolve(i); };
+        i.onerror = () => { clearTimeout(timer); reject(new Error('decode_failed')); };
+        i.src = url;
+      });
+      return { width: el.naturalWidth || el.width, height: el.naturalHeight || el.height, src: el };
+    })();
     const scale = Math.min(1, 1600 / Math.max(img.width, img.height));
     const canvas = document.createElement('canvas');
     canvas.width = Math.round(img.width * scale);
     canvas.height = Math.round(img.height * scale);
-    canvas.getContext('2d')!.drawImage(img, 0, 0, canvas.width, canvas.height);
+    canvas.getContext('2d')!.drawImage(img.src, 0, 0, canvas.width, canvas.height);
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.8));
-    if (!blob) return { dataBase64: await toB64(file), mimeType: file.type, fileName: file.name };
+    if (!blob) return raw();
     return { dataBase64: await toB64(blob), mimeType: 'image/jpeg', fileName: file.name.replace(/\.\w+$/, '') + '.jpg' };
+  } catch {
+    // Brauzer rasmni ocha olmadi (xotira, format) — asl fayl yuboriladi (3 MB gacha)
+    return raw();
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -57,8 +78,20 @@ async function prepareFile(file: File): Promise<{ dataBase64: string; mimeType: 
 export async function uploadDealAttachment(dealId: string, kind: AttachmentKind, file: File): Promise<DealAttachmentMeta> {
   const prepared = await prepareFile(file);
   if (Math.ceil((prepared.dataBase64.length * 3) / 4) > MAX_BYTES) throw new Error('too_big');
-  const res = await axios.post(`/api/deals/${dealId}/attachments`, { kind, ...prepared });
-  return res.data;
+  // Telefon interneti uzilib qolsa — 3 marta urinadi (server xatosi 4xx bo'lsa qayta urinmaydi)
+  let lastErr: any;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const res = await axios.post(`/api/deals/${dealId}/attachments`, { kind, ...prepared }, { timeout: 60000 });
+      return res.data;
+    } catch (e: any) {
+      lastErr = e;
+      const st = e?.response?.status;
+      if (st && st < 500) break;
+      await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+    }
+  }
+  throw lastErr;
 }
 
 /** Fayl tanlash maydoni: turi + fayl (rasm yoki PDF). Yangi chek formasida ham, Batafsil'da ham ishlatiladi. */

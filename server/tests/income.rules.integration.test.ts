@@ -281,13 +281,14 @@ describe.skipIf(!LOCAL)('Kirim TZ — yo\'llar (faqat lokal baza)', () => {
   });
 
   it("umumiy summa (lump): cheksiz, qarzdan ayriladi, ortig'i oldindan to'lov va keyingi to'lovda ishlatiladi", async () => {
+    const store = await prisma.store.create({ data: { name: `${TAG}_lump_st` } });
     const provider = await prisma.provider.create({ data: { name: `${TAG}_lump` } });
     const cp = await prisma.counterparty.create({ data: { name: `${TAG}_lump`, group: 'PROVIDER', returnPct: 0.5 } });
     const mk = (i: number) =>
       prisma.deal.create({
         data: {
           dealNumber: 992_000_000 + i + (Date.now() % 1_000_000), date: new Date(`2001-06-1${i}T07:00:00Z`), createdById: userId, sellerName: TAG,
-          providerId: provider.id, customerName: `${TAG}_l${i}`, withdrawnLimit: 2_000_000, calculatedAmount: 900_000, approvalStatus: 'APPROVED',
+          providerId: provider.id, storeId: store.id, customerName: `${TAG}_l${i}`, withdrawnLimit: 2_000_000, calculatedAmount: 900_000, approvalStatus: 'APPROVED',
         },
       });
     const ids: string[] = [];
@@ -312,6 +313,7 @@ describe.skipIf(!LOCAL)('Kirim TZ — yo\'llar (faqat lokal baza)', () => {
       await prisma.deal.deleteMany({ where: { id: { in: ids } } });
       await prisma.counterparty.delete({ where: { id: cp.id } });
       await prisma.provider.delete({ where: { id: provider.id } });
+      await prisma.store.delete({ where: { id: store.id } });
     }
   });
 

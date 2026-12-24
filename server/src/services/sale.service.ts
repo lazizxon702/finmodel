@@ -10,7 +10,8 @@ import {
   TransactionType,
 } from '@prisma/client';
 import { prisma } from '../lib/prisma';
-import { LedgerError, createDdsInTx, deleteDdsInTx } from './ledger.service';
+import { LedgerError, createDdsInTx, deleteDdsInTx, reduceDdsAmountInTx } from './ledger.service';
+import { assertDayOpen } from './cashClose.service';
 import {
   SALE_DEBT_PAYMENT_CATEGORY,
   SALE_INCOME_CATEGORY,
@@ -446,18 +447,110 @@ export interface UpdateSaleInput {
   /** undefined — o'zgarmaydi; null — muddat olib tashlanadi */
   dueDate?: Date | null;
   note?: string | null;
+  /** Yangi narx olingan puldan kam bo'lsa — ortiqcha pul bilan nima qilinadi (tanlanmasa 400 EXCESS_CHOICE) */
+  excessMode?: SaleExcessMode;
+  userId?: string | null;
+  actor?: { role?: string | null; reason?: string | null };
 }
 
-/** Sotuvni tahrirlash (narx, xaridor, sana, muddat, izoh). Pul harakati yo'q; ulushlar qayta hisoblanadi. */
+/** CORRECT — summa xato yozilgan edi (kirim kamayadi); REFUND — pul xaridorga qaytarildi (bugungi chiqim) */
+export type SaleExcessMode = 'CORRECT' | 'REFUND';
+
+/** Olingan puldan ortiqcha qismni sotuvdan chiqaradi: kirimni kamaytirib (CORRECT) yoki xaridorga qaytarib (REFUND) */
+async function removeSaleExcessInTx(
+  tx: Tx,
+  sale: { id: string; saleNumber: number; buyerName: string },
+  excess: number,
+  mode: SaleExcessMode,
+  opts: { newTotal: number; userId?: string | null; actor?: { role?: string | null; reason?: string | null } }
+) {
+  const payments = await tx.salePayment.findMany({ where: { saleId: sale.id }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] });
+  const parts = allocateRefundByAccount(
+    excess,
+    payments.map((p) => ({ account: p.accountType, amount: Number(p.amount) || 0 }))
+  );
+  if (parts.reduce((s, p) => s + p.amount, 0) !== excess) {
+    throw new SaleError("Ortiqcha summani hisoblar bo'yicha taqsimlab bo'lmadi — to'lovlar tarixini tekshiring", 409);
+  }
+
+  if (mode === 'REFUND') {
+    const now = new Date();
+    await assertDayOpen(now, opts.actor?.role, tx);
+    for (const part of parts) {
+      const dds = await createDdsInTx(tx, {
+        actor: opts.actor,
+        dateTime: now,
+        type: TransactionType.EXPENSE,
+        account: part.account,
+        expenseType: ExpenseCategoryType.COGS,
+        categoryName: SALE_REFUND_CATEGORY,
+        sourcePerson: sale.buyerName,
+        amount: part.amount,
+        description: `Sotuv №${sale.saleNumber}: narx ${fmt(opts.newTotal)} UZS ga tushirildi — xaridorga ${fmt(part.amount)} UZS qaytarildi`,
+        createdById: opts.userId || null,
+        source: DdsSource.SALE_PAYMENT,
+      });
+      await tx.salePayment.create({
+        data: {
+          saleId: sale.id,
+          amount: -part.amount,
+          date: now,
+          accountType: part.account,
+          note: 'Narx tushirildi — xaridorga pul qaytarildi',
+          ddsTransactionId: dds.id,
+          createdById: opts.userId || null,
+        },
+      });
+    }
+    return;
+  }
+
+  // CORRECT: har hisobda eng yangi to'lovdan boshlab kamaytiriladi
+  for (const part of parts) {
+    let left = part.amount;
+    for (const p of payments) {
+      if (left <= 0) break;
+      const amount = Number(p.amount) || 0;
+      if (p.accountType !== part.account || amount <= 0) continue;
+      // Kassa yozuviga bog'lanmagan eski to'lov: kirimni bu yerdan to'g'rilab bo'lmaydi
+      if (!p.ddsTransactionId) {
+        throw new SaleError(
+          "Bu sotuvning to'lovi DDS yozuviga bog'lanmagan (eski to'lov) — kirimni avtomatik kamaytirib bo'lmaydi",
+          409
+        );
+      }
+      const dds = await tx.ddsTransaction.findUnique({ where: { id: p.ddsTransactionId }, select: { dateTime: true } });
+      if (dds) await assertDayOpen(dds.dateTime, opts.actor?.role, tx);
+      const take = Math.min(left, amount);
+      if (take === amount) {
+        await tx.salePayment.delete({ where: { id: p.id } });
+        await deleteDdsInTx(tx, p.ddsTransactionId, opts.actor);
+      } else {
+        await reduceDdsAmountInTx(tx, p.ddsTransactionId, amount - take, opts.actor);
+        await tx.salePayment.update({ where: { id: p.id }, data: { amount: amount - take } });
+      }
+      left -= take;
+    }
+  }
+}
+
+/**
+ * Sotuvni tahrirlash (narx, xaridor, sana, muddat, izoh); ulushlar qayta hisoblanadi.
+ * Pul harakati faqat yangi narx olingan puldan kam bo'lganda — tanlangan `excessMode` bo'yicha.
+ */
 export async function updateSale(saleId: string, patch: UpdateSaleInput) {
   return prisma.$transaction(async (tx) => {
     await lockSale(tx, saleId);
     const sale = await tx.sale.findUnique({ where: { id: saleId } });
     if (!sale) throw new SaleError('Sotuv topilmadi', 404);
 
-    if (patch.totalPrice !== undefined && patch.totalPrice < Number(sale.receivedAmount)) {
+    const received = Number(sale.receivedAmount) || 0;
+    const excess = patch.totalPrice !== undefined ? Math.max(0, received - patch.totalPrice) : 0;
+    if (excess > 0 && !patch.excessMode) {
       throw new SaleError(
-        `Umumiy narx (${fmt(patch.totalPrice)}) olingan summadan (${fmt(Number(sale.receivedAmount))}) kam bo'lishi mumkin emas`
+        `Xaridordan ${fmt(received)} UZS olingan — ortiqcha ${fmt(excess)} UZS nima bo'lishini tanlang: summa xato yozilganmi yoki pul qaytarildimi`,
+        400,
+        { code: 'EXCESS_CHOICE', excess }
       );
     }
 
@@ -492,6 +585,26 @@ export async function updateSale(saleId: string, patch: UpdateSaleInput) {
         ...(patch.note !== undefined ? { note: patch.note } : {}),
       },
     });
+    if (excess > 0 && patch.excessMode) {
+      const buyer = await tx.buyer.findUnique({ where: { id: buyerId ?? sale.buyerId }, select: { name: true } });
+      await removeSaleExcessInTx(
+        tx,
+        { id: saleId, saleNumber: sale.saleNumber, buyerName: buyer?.name ?? '' },
+        excess,
+        patch.excessMode,
+        { newTotal: patch.totalPrice!, userId: patch.userId, actor: patch.actor }
+      );
+      await tx.auditLog.create({
+        data: {
+          userId: patch.userId || null,
+          entity: 'Sale',
+          entityId: saleId,
+          action: 'UPDATE',
+          oldValues: { totalPrice: Number(sale.totalPrice), receivedAmount: received },
+          newValues: { totalPrice: patch.totalPrice!, receivedAmount: patch.totalPrice!, excessMode: patch.excessMode },
+        },
+      });
+    }
     await applySaleToDeals(tx, saleId);
   }, SALE_TX_OPTIONS);
 }

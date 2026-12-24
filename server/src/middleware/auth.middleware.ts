@@ -105,6 +105,14 @@ export const authenticateToken = async (req: AuthRequest, res: Response, next: N
       .json({ error: 'Foydalanuvchi bloklangan yoki o\'chirilgan. Administratorga murojaat qiling.', code: 'USER_BLOCKED' });
   }
 
+  // TV dashboard ekrani: faqat reyting va o'z hisobi — boshqa hech qanday ma'lumot ochilmaydi
+  if (user.role === Role.TV) {
+    const path = String(req.originalUrl || '').split('?')[0];
+    if (!path.startsWith('/api/tv/') && path !== '/api/auth/me') {
+      return res.status(403).json({ error: 'TV dashboard uchun faqat reyting ochiq' });
+    }
+  }
+
   // Rol va ism tokendan emas, bazadagi joriy qiymatdan olinadi
   req.user = { ...user };
   next();

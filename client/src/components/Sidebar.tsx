@@ -42,6 +42,7 @@ import {
   SlidersHorizontal,
   Target,
   Gauge,
+  Tv,
   Banknote,
   type LucideIcon,
 } from 'lucide-react';
@@ -71,7 +72,8 @@ export const ROLE_DEFAULT_HOME: Record<string, string> = {
   HR_MANAGER: '/hr',
   VIEWER: '/',
   MANAGER: '/deals',
-  CASHIER: '/dds'
+  CASHIER: '/dds',
+  TV: '/tv',
 };
 
 export const ROLE_PERMISSIONS: Record<string, string[]> = {
@@ -136,6 +138,9 @@ for (const role of ['ADMIN', 'COO', 'CFO', 'MANAGER', 'VIEWER', 'OPERATOR', 'REG
 // Registratorlar ish haqi KPI (TZ 21.12.2026): registrator — o'zi, moliyachi va admin — hammasi
 // Ish haqi (21.12.2026): HAMMA rol — ADMIN/CFO hamma xodimlarni, qolganlar o'z jamoasini ko'radi (server cheklaydi)
 for (const list of Object.values(ROLE_PERMISSIONS)) if (!list.includes('/payroll')) list.push('/payroll');
+// TV dashboard (24.12.2026): TV roli FAQAT shu sahifani ochadi; rahbarlar ham ko'ra oladi
+for (const role of ['ADMIN', 'COO', 'CFO', 'MANAGER']) ROLE_PERMISSIONS[role].push('/tv');
+ROLE_PERMISSIONS.TV = ['/tv'];
 
 /** Berilgan yo'l rol uchun ochiqmi. `/agents` ruxsati `/agents-swot` ni OCHMAYDI (aniq yoki ichki yo'l). */
 export function isPathAllowed(role: string | undefined, pathname: string): boolean {
@@ -193,6 +198,7 @@ export const MENU: MenuItem[] = [
   { to: '/staff', key: 'staff', icon: Network, group: 'team' },
   { to: '/performance', key: 'performance', icon: Gauge, group: 'team' },
   { to: '/payroll', key: 'payroll', icon: Banknote, group: 'team' },
+  { to: '/tv', key: 'tv', icon: Tv, group: 'team' },
   { to: '/agents', key: 'agents', icon: Users, group: 'team' },
   { to: '/agents-swot', key: 'agents_swot', icon: TrendingUp, group: 'team' },
   { to: '/team', key: 'team', icon: UsersRound, group: 'team' },
