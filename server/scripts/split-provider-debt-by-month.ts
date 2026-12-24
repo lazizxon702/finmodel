@@ -15,8 +15,8 @@ import { applyRateInTx, planRateApply, redistributeLumpMonth, type LumpTx } from
 
 const APPLY = process.argv.includes('--apply');
 const REBUS85 = process.argv.includes('--rebus85');
-/** "Umumiy summa" bilan kiritilganlar: 23.12 da tuzatilgan 13 ta Uzum va 24.12 dagi 11 ta Rebus */
-const LUMP = [2663, 2665, 2666, 2667, 2669, 2670, 2671, 2672, 2673, 2674, 2675, 2676, 2677, 2694, 2695, 2696, 2697, 2698, 2699, 2700, 2701, 2702, 2703, 2704].map((n) => `TX-${n}`);
+/** "Umumiy summa" bilan kiritilganlar: 23.12 da tuzatilgan 13 ta Uzum, 24.12 dagi 11 ta Rebus va 8 ta Uzum (eski versiyada kiritilgan) */
+const LUMP = [2663, 2665, 2666, 2667, 2669, 2670, 2671, 2672, 2673, 2674, 2675, 2676, 2677, 2694, 2695, 2696, 2697, 2698, 2699, 2700, 2701, 2702, 2703, 2704, 2733, 2734, 2735, 2736, 2737, 2738, 2739, 2740].map((n) => `TX-${n}`);
 const fmt = (n: number) => Math.round(n).toLocaleString('ru-RU');
 const RATE = { pct: 0.85, validFrom: new Date('2026-12-16T00:00:00+05:00'), validTo: null };
 
@@ -35,7 +35,7 @@ const RATE = { pct: 0.85, validFrom: new Date('2026-12-16T00:00:00+05:00'), vali
       if (k === 'providerScheme' && !migrated) {
         return patched(t[k], { findMany: () => t[k].findMany({ where: { isActive: true }, select: { kind: true, value: true, counterparty: true, payDays: true, validFrom: true, isActive: true, store: true, provider: true } }) });
       }
-      if (k === 'ddsLink' && !migrated) return patched(t[k], { findMany: (a: any) => { const { lump, ...rest } = a.where.ddsTransaction || {}; return t[k].findMany({ ...a, where: { ...a.where, ddsTransaction: { ...rest, ...(lump === false ? { txNumber: { notIn: LUMP } } : {}) } } }); } });
+      if (k === 'ddsLink') return patched(t[k], { findMany: (a: any) => { const { lump, ...rest } = a.where.ddsTransaction || {}; return t[k].findMany({ ...a, where: { ...a.where, ddsTransaction: { ...rest, ...(lump === false ? { txNumber: { notIn: LUMP } } : {}) } } }); } });
       if (k === 'deal' && newShare.size) return patched(t[k], { findMany: async (a: any) => (await t[k].findMany(a)).map((d: any) => (newShare.has(d.id) ? { ...d, shareAmount: newShare.get(d.id) } : d)) });
       return typeof t[k] === 'function' ? t[k].bind(t) : t[k];
     },
@@ -112,7 +112,7 @@ const RATE = { pct: 0.85, validFrom: new Date('2026-12-16T00:00:00+05:00'), vali
 
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const file = path.join(__dirname, '..', '..', 'backups', `provider-months-before-${stamp}.json`);
-  const rateDeals = REBUS85 ? await prisma.deal.findMany({ where: { id: { in: (await planRateApply(prisma, { counterparty: rebus, ...RATE })).items.map((i) => i.id) } } }) : [];
+  const rateDeals = REBUS85 ? await prisma.deal.findMany({ where: { id: { in: (await planRateApply(dry, { counterparty: rebus, ...RATE })).items.map((i) => i.id) } } }) : [];
   const links = await prisma.ddsLink.findMany({ where: { ddsTransactionId: { in: rows.map((r) => r.id) } } });
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify({ rows, links, rateDeals }, null, 1));
