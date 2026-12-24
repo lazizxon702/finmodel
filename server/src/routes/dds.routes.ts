@@ -44,6 +44,7 @@ import {
   isLumpPayer,
   incomeProblem,
   splitSubtypes,
+  REBUS_STORES,
   tashkentMonthKey,
   incomeTypeOf,
 } from '../services/calculation.service';
@@ -1025,6 +1026,8 @@ router.get('/income-meta', authenticateToken, requireRoles(WRITE_ROLES), async (
       types: INCOME_TYPES.map((x) => ({
         ...x,
         subtypes: x.code === 'PROVIDER_RETURN' ? [...x.subtypes, ...rbStores.filter((s) => !x.subtypes.includes(s))] : x.subtypes,
+        // Rebus tanlansa — faqat uning do'konlari chiqadi (egasi, 24.12.2026)
+        ...(x.code === 'PROVIDER_RETURN' ? { payerStores: { Rebus: REBUS_STORES } } : {}),
         multi: x.subtypes.length > 0,
         multiCounterparty: x.code === 'PROVIDER_RETURN' || x.code === 'CASH_FOR_GOODS',
       })),

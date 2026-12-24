@@ -104,7 +104,7 @@ interface LinkOptions {
 
 interface IncomeMeta {
   /** multi — kichik turdan bir nechtasi tanlanadi ("Rebus, Novza RB") */
-  types: { code: string; label: string; subtypes: string[]; groups: string[]; needsComment?: boolean; multi?: boolean; multiCounterparty?: boolean }[];
+  types: { code: string; label: string; subtypes: string[]; groups: string[]; needsComment?: boolean; multi?: boolean; multiCounterparty?: boolean; payerStores?: Record<string, string[]> }[];
   groups: { code: string; label: string }[];
   counterparties: { id: string; name: string; group: string; lump?: boolean }[];
   rate: { ymd: string; rate: number | null; exact: boolean };
@@ -329,6 +329,28 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
+  // Egasi 24.12.2026: "Rebus" tanlansa kontragent o'rnida faqat uning do'konlari chiqadi; pulni Rebus yuborgan
+  const payerStores = incomeDef?.payerStores || {};
+  const payerOf = (names: string[]) => names.find((x) => payerStores[x] && cpOptions.some((c) => c.name === x)) || null;
+  const payer = payerOf(subtypeList);
+  const payerStoreList = payer ? payerStores[payer] : [];
+  const allPayerStores = Object.values(payerStores).flat();
+  // Yuqori qatorda: to'lovchi do'konlari ("... RB") ko'rinmaydi — ular to'lovchi tanlanganda pastda chiqadi
+  const topSubtypes = (incomeDef?.subtypes || []).filter((x) => (payer ? !payerStoreList.includes(x) : !(allPayerStores.includes(x) && /\bRB$/i.test(x))));
+  const toggleSubtype = (x: string, chosen: boolean) => {
+    setErrors((e) => ({ ...e, incomeSubtype: undefined, counterparty: undefined }));
+    const next = payerOf([x]);
+    if (next && !chosen) {
+      // To'lovchi: hamma do'konlari belgilangan holda ochiladi, boshqa tanlovlar olinadi
+      setExtraCpIds([]);
+      patch({ incomeSubtype: [next, ...payerStores[next]].join(', '), counterpartyId: cpOptions.find((c) => c.name === next)!.id, storeId: '' });
+    } else if (payer) {
+      setExtraCpIds([]);
+      patch({ incomeSubtype: chosen ? '' : x, counterpartyId: '', storeId: '' });
+    } else {
+      patch({ incomeSubtype: (chosen ? subtypeList.filter((s) => s !== x) : [...subtypeList, x]).join(', '), storeId: '' });
+    }
+  };
   const needsStore =
     form.type === 'INCOME' && (typedIncome ? form.incomeType === 'PROVIDER_RETURN' && subtypeList.length > 0 && !(subtypeList.length === 1 && subtypeList[0] === 'Trust') : isStoreIncome);
 
@@ -571,7 +593,7 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
     if (!incomeDef) nextErrors.incomeType = t('ddsPage.inc_type_required');
     else {
       if (incomeDef.subtypes.length && !form.incomeSubtype) nextErrors.incomeSubtype = t('ddsPage.inc_subtype_required');
-      if (incomeDef.groups.length && !form.counterpartyId) nextErrors.counterparty = t('ddsPage.inc_counterparty_required');
+      if (incomeDef.groups.length && (!form.counterpartyId || (payer && !subtypeList.some((x) => payerStoreList.includes(x))))) nextErrors.counterparty = t('ddsPage.inc_counterparty_required');
     }
     const isTransfer = form.incomeType === 'TRANSFER';
     if (!isTransfer && form.currency === 'USD' && !(form.rate > 0)) nextErrors.rate = t('ddsPage.inc_rate_required');
@@ -778,7 +800,7 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
                   {/* Egasi 14.12.2026: bir nechta kichik tur; "... RB" do'konlari tanlansa — ularning cheklari ham ro'yxatga kiradi */}
                   <Field label={t('ddsPage.inc_subtype_multi')} required error={errors.incomeSubtype}>
                     <div className="flex flex-wrap gap-1.5" role="group" aria-label={t('ddsPage.inc_subtype')}>
-                      {incomeDef.subtypes.map((x) => {
+                      {topSubtypes.map((x) => {
                         const chosen = subtypeList.includes(x);
                         return (
                           <button
@@ -786,17 +808,13 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
                             type="button"
                             aria-pressed={chosen}
                             disabled={saving}
-                            onClick={() => {
-                              const next = chosen ? subtypeList.filter((s) => s !== x) : [...subtypeList, x];
-                              patch({ incomeSubtype: next.join(', '), storeId: '' });
-                              setErrors((e) => ({ ...e, incomeSubtype: undefined }));
-                            }}
+                            onClick={() => toggleSubtype(x, chosen)}
                             className={cn(
                               'rounded-full border px-3 py-1 text-xs font-medium transition-colors',
                               chosen ? 'border-brand bg-brand text-white' : 'border-line bg-surface text-fg-secondary hover:border-brand/60'
                             )}
                           >
-                            {x}
+                            {x === 'Payme RB' ? 'Payme' : x}
                           </button>
                         );
                       })}
@@ -823,7 +841,34 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
                 </Field>
               )}
             </div>
-            {incomeDef && incomeDef.groups.length > 0 && incomeDef.multiCounterparty && (
+            {payer && (
+              <Field label={t('ddsPage.inc_counterparty_multi')} required error={errors.counterparty} hint={t('ddsPage.inc_payer_stores_hint', { name: payer })}>
+                <div className="flex flex-wrap gap-1.5" role="group" aria-label={t('ddsPage.inc_counterparty')}>
+                  {payerStoreList.map((x) => {
+                    const chosen = subtypeList.includes(x);
+                    return (
+                      <button
+                        key={x}
+                        type="button"
+                        aria-pressed={chosen}
+                        disabled={saving}
+                        onClick={() => {
+                          setErrors((e) => ({ ...e, counterparty: undefined }));
+                          patch({ incomeSubtype: (chosen ? subtypeList.filter((s) => s !== x) : [...subtypeList, x]).join(', ') });
+                        }}
+                        className={cn(
+                          'rounded-full border px-3 py-1 text-xs font-medium transition-colors',
+                          chosen ? 'border-brand bg-brand text-white' : 'border-line bg-surface text-fg-secondary hover:border-brand/60'
+                        )}
+                      >
+                        {x}
+                      </button>
+                    );
+                  })}
+                </div>
+              </Field>
+            )}
+            {incomeDef && incomeDef.groups.length > 0 && incomeDef.multiCounterparty && !payer && (
               // Egasi 14.12.2026: bir nechta kontragent. Birinchi tanlangan — pulni yuborgan (asosiy), qolganlarining cheklari ham ro'yxatga kiradi
               <Field label={t('ddsPage.inc_counterparty_multi')} required error={errors.counterparty} hint={t('ddsPage.inc_counterparty_multi_hint')}>
                 <div className="flex flex-wrap gap-1.5" role="group" aria-label={t('ddsPage.inc_counterparty')}>

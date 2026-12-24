@@ -1960,6 +1960,9 @@ export function incomeProblem(input: {
     const parts = splitSubtypes(input.incomeSubtype);
     const allowed = [...def.subtypes, ...(def.code === 'PROVIDER_RETURN' ? input.extraSubtypes || [] : [])];
     if (!parts.length || parts.some((p) => !allowed.includes(p))) return `"${def.label}" uchun kichik tur tanlanishi shart`;
+    if (parts.includes('Rebus') && parts.some((p) => isRbStoreName(p) && !REBUS_STORES.includes(p))) {
+      return `${parts.filter((p) => isRbStoreName(p) && !REBUS_STORES.includes(p)).join(', ')} — Rebus emas: alohida kirim qilib yozing`;
+    }
   }
   if (def.groups.length) {
     if (!input.hasCounterparty) return 'Kontragent spravochnikdan tanlanishi shart (matn bilan yozilmaydi)';
@@ -2000,6 +2003,12 @@ export function splitSubtypes(s: string | null | undefined): string[] {
 export function isRbStoreName(name: string | null | undefined): boolean {
   return /\bRB$/i.test(String(name || '').trim());
 }
+
+/**
+ * Egasi 24.12.2026: Rebus to'laydigan do'konlar — kirim formasida "Rebus" tanlansa faqat shular chiqadi (yashirilgan yoki hali
+ * ochilmagan do'kon ham). Payme RB Rebus EMAS — alohida Payme.
+ */
+export const REBUS_STORES = ['Iman', 'Novza RB', 'Alif RB', 'Split RB', 'Variant RB', 'Paylater RB'];
 
 /** TZ "Справочники": boshlang'ich kontragentlar (jadval bo'sh bo'lsa bir marta yoziladi) */
 export const COUNTERPARTY_SEED: { name: string; group: CounterpartyGroup }[] = [

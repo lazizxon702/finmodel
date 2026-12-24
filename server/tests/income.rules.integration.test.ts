@@ -22,7 +22,7 @@ vi.mock('../src/middleware/auth.middleware', () => ({
 
 import { prisma } from '../src/lib/prisma';
 import { deleteDds } from '../src/services/ledger.service';
-import { INCOME_TYPES, incomeAmountUzs, incomeProblem, isRbStoreName, splitSubtypes } from '../src/services/calculation.service';
+import { REBUS_STORES, subtypeDealFilter, INCOME_TYPES, incomeAmountUzs, incomeProblem, isRbStoreName, splitSubtypes } from '../src/services/calculation.service';
 import { parseOverridePct } from '../src/services/incomeLink.service';
 import ddsRoutes from '../src/routes/dds.routes';
 
@@ -76,6 +76,14 @@ describe('kirim qoidalari (sof funksiyalar)', () => {
     expect(incomeProblem({ ...pr, incomeSubtype: 'Rebus, Novza RB' })).toMatch(/kichik tur/);
     expect(incomeProblem({ ...pr, incomeSubtype: 'Rebus, Novza RB', extraSubtypes: ['Novza RB'] })).toBeNull();
     expect(incomeProblem({ ...ok, incomeSubtype: 'Telefonlar, Novza RB', extraSubtypes: ['Novza RB'] })).toMatch(/kichik tur/); // faqat provayder to'lovida
+    // Payme RB — Rebus emas (egasi, 24.12.2026)
+    const rb = [...REBUS_STORES, 'Payme RB'];
+    expect(incomeProblem({ ...pr, incomeSubtype: ['Rebus', ...REBUS_STORES].join(', '), extraSubtypes: rb })).toBeNull();
+    expect(incomeProblem({ ...pr, incomeSubtype: 'Rebus, Payme RB', extraSubtypes: rb })).toMatch(/Payme RB — Rebus emas/);
+    expect(incomeProblem({ ...pr, incomeSubtype: 'Payme RB', extraSubtypes: rb })).toBeNull();
+    const keep = subtypeDealFilter('Rebus', ['Rebus', ...REBUS_STORES], ['Rebus', 'Iman']);
+    for (const storeName of REBUS_STORES) expect(keep({ storeName, payer: 'Rebus' })).toBe(true);
+    expect(keep({ storeName: 'Payme RB', providerName: 'Payme' })).toBe(false);
     expect(splitSubtypes(' Rebus , Novza RB,Rebus,')).toEqual(['Rebus', 'Novza RB']);
     expect(isRbStoreName('Novza RB')).toBe(true);
     expect(isRbStoreName('Rebus')).toBe(false);

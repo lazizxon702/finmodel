@@ -13,7 +13,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { LedgerError } from './ledgerError';
-import { allocateOldestFirst, calcShareAmount, inPayPeriod, isQodirStore, isRbStoreName, monthRange, nextMonthKey, normalizePayPeriod, paymentBuckets, payPeriodRange, providerMonthRows, resolveShareScheme, settleAdvances, splitSubtypes, subtypeDealFilter, tashkentMonthKey } from './calculation.service';
+import { REBUS_STORES, allocateOldestFirst, calcShareAmount, inPayPeriod, isQodirStore, isRbStoreName, monthRange, nextMonthKey, normalizePayPeriod, paymentBuckets, payPeriodRange, providerMonthRows, resolveShareScheme, settleAdvances, splitSubtypes, subtypeDealFilter, tashkentMonthKey } from './calculation.service';
 import { loadShareSchemes } from './profitRules.service';
 
 type Db = Prisma.TransactionClient | typeof prisma;
@@ -38,10 +38,10 @@ export function counterpartyNames(cp: { name: string; matchNames?: string | null
   return [...new Set(list)];
 }
 
-/** Faol "... RB" do'konlari nomlari (provayder to'lovida kichik tur sifatida tanlanadi) */
+/** "... RB" do'konlari nomlari (provayder to'lovida kichik tur sifatida tanlanadi): faollari + Rebus do'konlari (yashirilgani ham) */
 export async function rbStoreNames(db: Db = prisma): Promise<string[]> {
   const stores = await db.store.findMany({ where: { isActive: true }, select: { name: true }, orderBy: { name: 'asc' } });
-  return stores.map((s) => s.name).filter(isRbStoreName);
+  return [...new Set([...stores.map((s) => s.name), ...REBUS_STORES].filter(isRbStoreName))].sort();
 }
 
 /**
