@@ -39,6 +39,8 @@ const TAG = `zz_att_${Date.now()}`;
 const DAY = '2032-05-11'; // seshanba
 const at = (hm: string) => new Date(`${DAY}T${hm}:00+05:00`);
 const SELFIE = 'data:image/jpeg;base64,' + Buffer.alloc(6000, 7).toString('base64');
+/** Ofis nuqtasidan ~47 m (radius 100 m ichida) */
+const G = { lat: 41.3115, lng: 69.2406 };
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -88,19 +90,22 @@ describe.skipIf(!LOCAL)('Davomat API (faqat lokal baza)', () => {
 
   it('"Keldim": 08:00 dan oldin yo\'q; begona IP rad; selfisiz rad; kech qolish yo\'q — "Keldi"; kuniga bir marta', async () => {
     vi.setSystemTime(at('07:30'));
-    expect((await api(userId, 'REGISTRATURA', 'POST', '/api/attendance/check-in', { selfie: SELFIE })).status).toBe(400);
+    expect((await api(userId, 'REGISTRATURA', 'POST', '/api/attendance/check-in', { selfie: SELFIE, ...G })).status).toBe(400);
     vi.setSystemTime(at('10:01'));
-    const foreign = await api(userId, 'REGISTRATURA', 'POST', '/api/attendance/check-in', { selfie: SELFIE }, '5.5.5.5');
-    expect(foreign.status).toBe(403);
-    expect((foreign.data as any).code).toBe('PLACE');
+    // 23.12.2026: ofis IP endi yetarli emas — joylashuvsiz rad (NO_GEO), uzoqdan rad (PLACE)
+    const noGeo = await api(userId, 'REGISTRATURA', 'POST', '/api/attendance/check-in', { selfie: SELFIE });
+    expect(noGeo.status).toBe(403);
+    expect((noGeo.data as any).code).toBe('NO_GEO');
+    const far = await api(userId, 'REGISTRATURA', 'POST', '/api/attendance/check-in', { selfie: SELFIE, lat: 41.3131, lng: 69.2406 });
+    expect((far.data as any).code).toBe('PLACE');
     expect((await api(userId, 'REGISTRATURA', 'POST', '/api/attendance/check-in', { selfie: SELFIE, lat: 41.4, lng: 69.3 }, '5.5.5.5')).status).toBe(403);
-    const noSelfie = await api(userId, 'REGISTRATURA', 'POST', '/api/attendance/check-in', {});
+    const noSelfie = await api(userId, 'REGISTRATURA', 'POST', '/api/attendance/check-in', { ...G });
     expect((noSelfie.data as any).code).toBe('SELFIE');
-    const ok = await api(userId, 'REGISTRATURA', 'POST', '/api/attendance/check-in', { selfie: SELFIE });
+    const ok = await api(userId, 'REGISTRATURA', 'POST', '/api/attendance/check-in', { selfie: SELFIE, ...G });
     expect(ok.status).toBe(201);
     // Erkin ish vaqti (19.12.2026): kech qolish jarimasi yo'q
-    expect(ok.data).toMatchObject({ status: 'PRESENT', share: null, checkIn: '10:01', method: 'IP' });
-    expect((await api(userId, 'REGISTRATURA', 'POST', '/api/attendance/check-in', { selfie: SELFIE })).status).toBe(409);
+    expect(ok.data).toMatchObject({ status: 'PRESENT', share: null, checkIn: '10:01', method: 'GEO' });
+    expect((await api(userId, 'REGISTRATURA', 'POST', '/api/attendance/check-in', { selfie: SELFIE, ...G })).status).toBe(409);
     vi.setSystemTime(at('12:01'));
     const today = await api(userId, 'REGISTRATURA', 'GET', '/api/attendance/today');
     expect((today.data as any).workedMinutes).toBe(120);
@@ -171,7 +176,7 @@ describe.skipIf(!LOCAL)('Davomat API (faqat lokal baza)', () => {
     row = (grid.data as any).employees.find((e: any) => e.id === employeeId);
     expect(row.cells.find((c: any) => c.ymd === '2032-05-12').status).toBe('ABSENT');
     expect(row).toMatchObject({ workedMinutes: 420, normMinutes: 840, balanceMinutes: -420 });
-    expect((await api(userId, 'REGISTRATURA', 'POST', '/api/attendance/check-in', { selfie: SELFIE })).status).toBe(400);
+    expect((await api(userId, 'REGISTRATURA', 'POST', '/api/attendance/check-in', { selfie: SELFIE, ...G })).status).toBe(400);
   });
 
   it('erkin oyna 09:00–21:00: 08:30 kelsa 09:00 dan sanaladi; ertasi kun ko\'p ishlasa — oy balansi tenglashadi; dam olish normaga kirmaydi', async () => {
@@ -179,12 +184,12 @@ describe.skipIf(!LOCAL)('Davomat API (faqat lokal baza)', () => {
     // 12.05 — Sababsiz (normada qoladi), 13.05 (payshanba): 08:30–19:00 → 10 soat (09:00 dan)
     await api(bossId, 'COO', 'POST', '/api/attendance/day', { employeeId, ymd: '2032-05-12', status: 'UNEXCUSED', reason: 'Ogohlantirmasdan kelmadi' });
     vi.setSystemTime(new Date('2032-05-13T08:30:00+05:00'));
-    expect((await api(userId, 'REGISTRATURA', 'POST', '/api/attendance/check-in', { selfie: SELFIE })).data).toMatchObject({ status: 'PRESENT' });
+    expect((await api(userId, 'REGISTRATURA', 'POST', '/api/attendance/check-in', { selfie: SELFIE, ...G })).data).toMatchObject({ status: 'PRESENT' });
     vi.setSystemTime(new Date('2032-05-13T19:00:00+05:00'));
-    expect((await api(userId, 'REGISTRATURA', 'POST', '/api/attendance/check-out', { selfie: SELFIE })).data).toMatchObject({ status: 'PRESENT' });
+    expect((await api(userId, 'REGISTRATURA', 'POST', '/api/attendance/check-out', { selfie: SELFIE, ...G })).data).toMatchObject({ status: 'PRESENT' });
     // 14.05 (juma): 18:00 kelib "Ketdim" bosmagan — 21:00 da yopiladi (3 soat)
     vi.setSystemTime(new Date('2032-05-14T18:00:00+05:00'));
-    await api(userId, 'REGISTRATURA', 'POST', '/api/attendance/check-in', { selfie: SELFIE });
+    await api(userId, 'REGISTRATURA', 'POST', '/api/attendance/check-in', { selfie: SELFIE, ...G });
     // 15.05 — shanba, dam olish
     vi.setSystemTime(new Date('2032-05-15T22:00:00+05:00'));
     const grid = await api(bossId, 'COO', 'GET', '/api/attendance/month?ym=2032-05');

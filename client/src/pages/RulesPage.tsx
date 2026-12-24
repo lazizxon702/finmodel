@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import axios from 'axios';
 import { SlidersHorizontal, Save } from 'lucide-react';
 import { useTranslation } from '../context/LanguageContext';
+import { getGeo } from '../components/attendance/AttendanceCard';
 import { Button, Card, CardHeader, Field, Input, LoadingBlock, PageHeader } from '../components/ui';
 
 type Rules = Record<string, string>;
@@ -20,7 +21,6 @@ const GROUPS: { title: string; keys: { key: string; type: 'time' | 'number' | 't
   {
     title: 'rules.group_office',
     keys: [
-      { key: 'officeIps', type: 'text' },
       { key: 'officeLat', type: 'text' },
       { key: 'officeLng', type: 'text' },
       { key: 'officeRadiusM', type: 'number' },
@@ -45,7 +45,6 @@ export const RulesPage: React.FC = () => {
   const { t } = useTranslation();
   const [rules, setRules] = useState<Rules | null>(null);
   const [defaults, setDefaults] = useState<Rules>({});
-  const [myIp, setMyIp] = useState('');
   const [canEdit, setCanEdit] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -56,7 +55,6 @@ export const RulesPage: React.FC = () => {
       const res = await axios.get('/api/staff/rules');
       setRules(res.data.rules);
       setDefaults(res.data.defaults || {});
-      setMyIp(res.data.myIp || '');
       setCanEdit(!!res.data.canEdit);
     } catch (e: any) {
       setError(e?.response?.data?.error || t('staff.error'));
@@ -83,10 +81,17 @@ export const RulesPage: React.FC = () => {
     }
   };
 
-  const addMyIp = () => {
-    if (!rules || !myIp) return;
-    const list = rules.officeIps.split(/[\s,;]+/).filter(Boolean);
-    if (!list.includes(myIp)) setRules({ ...rules, officeIps: [...list, myIp].join(', ') });
+  // Ofisda turib bosiladi: telefon/kompyuter joylashuvi ofis nuqtasi bo'ladi ("Saqlash" bosilgach kuchga kiradi)
+  const [locating, setLocating] = useState(false);
+  const useMyPlace = async () => {
+    if (!rules) return;
+    setLocating(true);
+    setError('');
+    const geo = await getGeo();
+    setLocating(false);
+    if (!geo) return setError(t('att.geo_required'));
+    setRules({ ...rules, officeLat: geo.lat.toFixed(6), officeLng: geo.lng.toFixed(6) });
+    setNotice(t('rules.place_set'));
   };
 
   return (
@@ -128,12 +133,17 @@ export const RulesPage: React.FC = () => {
                     />
                   </Field>
                 ))}
-                {g.title === 'rules.group_office' && myIp && (
+                {g.title === 'rules.group_office' && (
                   <div className="rounded-control bg-surface-2 px-3 py-2.5 text-sm text-fg-secondary">
-                    <p>{t('rules.my_ip', { ip: myIp })}</p>
+                    <p>{t('rules.place_hint')}</p>
+                    {rules.officeLat && rules.officeLng && (
+                      <a className="mt-1 inline-block text-brand underline" target="_blank" rel="noreferrer" href={`https://maps.google.com/?q=${rules.officeLat},${rules.officeLng}`}>
+                        {t('rules.place_map')}
+                      </a>
+                    )}
                     {canEdit && (
-                      <Button variant="secondary" size="sm" className="mt-2" onClick={addMyIp}>
-                        {t('rules.add_my_ip')}
+                      <Button variant="secondary" size="sm" className="mt-2 block" onClick={useMyPlace} loading={locating}>
+                        {t('rules.use_my_place')}
                       </Button>
                     )}
                   </div>

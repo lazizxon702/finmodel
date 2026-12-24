@@ -5,7 +5,7 @@ import { AuthRequest, authenticateToken } from '../middleware/auth.middleware';
 import { clientIp } from '../lib/clientIp';
 import {
   attendanceBalance,
-  attendancePlace,
+  attendancePlace, officeDistance,
   attendanceWindow,
   dayCountsForNorm,
   formatHours,
@@ -102,20 +102,18 @@ function parseGeo(b: any): { lat: number; lng: number } | null {
   return { lat, lng };
 }
 
-/** Belgi qo'yish joyi tekshiruvi: ofis IP yoki (zaxira) ofis radiusidagi geolokatsiya */
+/** Belgi qo'yish joyi tekshiruvi (23.12.2026 dan): faqat ofis radiusidagi geolokatsiya; ofis IP qabul qilinmaydi */
 function requirePlace(ip: string, geo: { lat: number; lng: number } | null, rules: WorkRules): 'IP' | 'GEO' {
   const place = attendancePlace(ip, geo, rules);
   if (place) return place;
-  if (!rules.officeIps && !(rules.officeLat && rules.officeLng)) {
-    throw bad("Ofis IP manzili sozlanmagan — admin Sozlamalarda ofis IP manzilini qo'shishi kerak", 403, 'PLACE_SETUP');
+  if (!(rules.officeLat && rules.officeLng)) {
+    throw bad("Ofis joylashuvi sozlanmagan — admin Sozlamalarda ofis koordinatalarini kiritishi kerak", 403, 'PLACE_SETUP');
   }
-  throw bad(
-    geo
-      ? "Belgi faqat ofisdan qo'yiladi: IP manzil ofisniki emas va joylashuvingiz ofis radiusidan tashqarida"
-      : "Belgi faqat ofisdan qo'yiladi: IP manzil ofisniki emas. Ofisda bo'lsangiz — joylashuvga ruxsat bering",
-    403,
-    'PLACE'
-  );
+  if (!geo) {
+    throw bad("Joylashuv aniqlanmadi — telefonda joylashuvni (GPS) yoqing va saytga joylashuvga ruxsat bering", 403, 'NO_GEO');
+  }
+  const dist = Math.round(officeDistance(geo, rules) ?? 0);
+  throw bad(`Belgi faqat ofisdan qo'yiladi: siz ofisdan ${dist} m uzoqdasiz (ruxsat — ${rules.officeRadiusM} m)`, 403, 'PLACE');
 }
 
 /**

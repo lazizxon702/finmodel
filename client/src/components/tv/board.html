@@ -1,0 +1,298 @@
+<style>
+:host{position:fixed;inset:0;z-index:40;display:block;overflow:hidden;background:var(--bg);color:var(--ink);font:600 20px/1.35 Manrope,system-ui,sans-serif;color-scheme:dark;--bg:#090b10;--card:#12151d;--card2:#191d28;--line:#262b38;--ink:#f5f2ec;--mute:#8e93a3;--acc:#2f7bff;--acc2:#5fb0ff;--ice:#8fe1ff;--gold:#ffcf5c;--silver:#cfd6e2;--bronze:#d99a6c;--up:#4fd18b;--down:#ff5d6c}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+.n{font-family:Unbounded,Manrope,sans-serif;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+#stage{position:absolute;left:0;top:0;width:1920px;height:1080px;transform-origin:0 0;padding:28px 36px;display:grid;grid-template-rows:84px 196px 1fr 168px;gap:22px;overflow:hidden;
+background:radial-gradient(1000px 560px at 10% -12%,#2f7bff38,transparent 70%),radial-gradient(900px 600px at 100% 115%,#5fb0ff26,transparent 70%),linear-gradient(180deg,#070b16,#090d18)}
+#stage::before{content:"";position:absolute;inset:0;background-image:linear-gradient(#ffffff06 1px,transparent 1px),linear-gradient(90deg,#ffffff06 1px,transparent 1px);background-size:48px 48px;pointer-events:none}
+.c{position:relative;background:linear-gradient(180deg,#161a24,#11141c);border:1px solid var(--line);border-radius:22px;box-shadow:0 20px 50px #0007,inset 0 1px 0 #ffffff0d}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+<div id="stage">
+
+<style>
+header{display:flex;align-items:center;gap:22px;position:relative}
+.mark{width:62px;height:62px;border-radius:18px;background:linear-gradient(135deg,#1f5eff,#5fb0ff);display:grid;place-items:center;font:800 30px Unbounded,sans-serif;color:#fff;box-shadow:0 10px 30px #2f7bff66;position:relative}
+.mark::after{content:"";position:absolute;top:-16px;right:-14px;width:36px;height:28px;background:linear-gradient(200deg,#ffffff 0 28%,#1f5eff 30%);clip-path:polygon(0 100%,100% 100%,78% 0);transform:rotate(18deg);filter:drop-shadow(0 2px 2px #0006)}
+.brand b{display:block;font:800 30px/1 Unbounded,sans-serif;letter-spacing:-.02em}
+.brand span{color:var(--mute);font-size:18px}
+.sp{flex:1}
+.chip{display:flex;align-items:center;gap:10px;padding:10px 18px;border-radius:99px;background:var(--card2);border:1px solid var(--line);font-size:18px;color:var(--mute)}
+.chip.live{color:var(--ink)}
+.dot{width:11px;height:11px;border-radius:50%;background:var(--up);box-shadow:0 0 0 0 #4fd18b99;animation:pulse 2s infinite}
+@keyframes pulse{70%{box-shadow:0 0 0 12px transparent}100%{box-shadow:0 0 0 0 transparent}}
+.clock{font:700 46px/1 Unbounded,sans-serif;letter-spacing:-.03em}
+.date{color:var(--mute);font-size:17px;line-height:1.25;text-align:right}
+.ctl{position:fixed;right:14px;bottom:14px;z-index:60;display:flex;gap:8px}
+.ctl button{font:700 14px Manrope,sans-serif;color:var(--ink);background:#191d28ee;border:1px solid var(--line);border-radius:10px;padding:10px 14px;min-height:44px;cursor:pointer}
+.ctl{opacity:.35;transition:opacity .2s}.ctl:hover,.ctl:focus-within{opacity:1}
+.dot.off{background:var(--down);animation:none}
+.empty{color:var(--mute);font-size:20px;padding:24px 4px}
+.ctl button:focus-visible{outline:3px solid var(--ice)}
+.ny{font:700 18px Manrope,sans-serif;padding:8px 16px;border-radius:99px;background:linear-gradient(90deg,#1f5eff33,#ffcf5c22);border:1px solid #5fb0ff55;color:#e8f1ff}.ny b{color:var(--gold)}.ny{display:flex;align-items:center;gap:8px}.ti{width:30px;height:30px;margin:-6px 0;filter:drop-shadow(0 3px 4px #0008)}
+.bi{width:18px;height:18px;vertical-align:-4px;margin-right:6px}
+.sample{font-size:15px;color:var(--mute);border:1px dashed var(--line);padding:6px 12px;border-radius:99px}
+</style>
+<header>
+  <div class="mark">M</div>
+  <div class="brand"><b>MacMobi</b><span>Agentlar reytingi · yechilgan limit</span></div>
+  <span class="ny" id="ny"><svg viewBox="0 0 48 48" class="ti"><defs><linearGradient id="iX" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4fe0a0"/><stop offset="1" stop-color="#0d8a5a"/></linearGradient></defs><path d="M24 7l9 11h-4l8 10h-5l8 10H8l8-10h-5l8-10h-4z" fill="url(#iX)"/><rect x="21" y="38" width="6" height="6" rx="1" fill="#7a4a22"/><path d="M24 2l1.5 3.2 3.5.5-2.5 2.4.6 3.4L24 9.9l-3.1 1.6.6-3.4L19 5.7l3.5-.5z" fill="#ffcf5c"/><circle cx="20" cy="22" r="2" fill="#ffcf5c"/><circle cx="28" cy="27" r="2" fill="#5fb0ff"/><circle cx="18" cy="33" r="2" fill="#fff"/><circle cx="30" cy="35" r="2" fill="#ffcf5c"/><circle cx="25" cy="15" r="1.6" fill="#fff"/></svg>Yangi yil muborak! <b id="nyd"></b></span><span class="sample" id="sample" hidden>Sinov ma'lumotlari</span>
+  <div class="sp"></div>
+  <div class="chip"><span id="mon"></span> · <span id="wk"></span></div>
+  <div class="chip live"><span class="dot" id="dot"></span><span id="live">Ulanmoqda…</span></div>
+  <div class="clock" id="clock">--:--</div>
+  <div class="date" id="date"></div>
+</header>
+
+<style>
+.kpis{display:grid;grid-template-columns:1.55fr 1fr 1fr 1fr;gap:22px}
+.k{padding:24px 28px;display:flex;flex-direction:column;overflow:hidden}
+.k .l{color:var(--mute);font-size:18px;display:flex;justify-content:space-between}
+.k .v{font:700 50px/1.05 Unbounded,sans-serif;letter-spacing:-.03em;margin-top:10px;white-space:nowrap}
+.k .v small{font:700 22px Manrope,sans-serif;color:var(--mute);margin-left:6px;letter-spacing:0}
+.k .s{margin-top:auto;font-size:17px;color:var(--mute);display:flex;gap:10px;align-items:center}
+.k svg{position:absolute;right:0;bottom:0;width:46%;height:44%;opacity:.55}
+.k .v,.k .s,.k .l{position:relative;z-index:1}
+.pill{font-weight:800;border-radius:8px;padding:2px 8px;font-size:15px}
+.pill.up{background:#4fd18b22;color:var(--up)}.pill.dn{background:#ff5d6c22;color:var(--down)}
+.k.hero{background:linear-gradient(135deg,#1747d8,#2f7bff 50%,#5fb0ff);border:0;color:#fff;box-shadow:0 24px 60px #2f7bff55}
+.k.hero .l,.k.hero .s{color:#dbe8ff}.k.hero .v{font-size:72px}
+.k.hero .pill{background:#ffffff26;color:#fff}
+.k.hero .v small{color:#cfe0ff}
+</style>
+<section class="kpis">
+  <div class="c k hero"><div class="l"><span>Bugun yechilgan limit</span><span id="kTc"></span></div><div class="v" id="kT">0</div><div class="s" id="kTs"></div><svg id="spT" viewBox="0 0 300 100" preserveAspectRatio="none"></svg></div>
+  <div class="c k"><div class="l"><span>Shu hafta</span></div><div class="v" id="kW">0</div><div class="s" id="kWs"></div><svg id="spW" viewBox="0 0 300 100" preserveAspectRatio="none"></svg></div>
+  <div class="c k"><div class="l"><span>Shu oy</span></div><div class="v" id="kM">0</div><div class="s" id="kMs"></div><svg id="spM" viewBox="0 0 300 100" preserveAspectRatio="none"></svg></div>
+  <div class="c k"><div class="l"><span>Bugungi bitimlar</span></div><div class="v" id="kD">0</div><div class="s" id="kDs"></div><svg id="spD" viewBox="0 0 300 100" preserveAspectRatio="none"></svg></div>
+</section>
+
+<style>
+.main{display:grid;grid-template-columns:780px 1fr 1fr;gap:22px;min-height:0}
+.bd{padding:22px 24px;display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.bd h2{margin:0 0 16px;font:700 24px Unbounded,sans-serif;display:flex;align-items:center;gap:12px}
+.bd h2 em{font:700 15px Manrope,sans-serif;font-style:normal;color:var(--mute);margin-left:auto}
+.ico{width:52px;height:52px;border-radius:15px;display:grid;place-items:center;background:linear-gradient(160deg,#232a3d,#141926);border:1px solid #ffffff14;box-shadow:inset 0 1px 0 #ffffff1a,0 8px 18px #0006}
+.ico svg{width:38px;height:38px;filter:drop-shadow(0 4px 6px #0008)}
+.av{border-radius:50%;display:grid;place-items:center;font:800 18px Unbounded,sans-serif;color:#0b0d12;flex:none}
+/* podium */
+.pod{display:grid;grid-template-columns:1fr 1.15fr 1fr;gap:14px;align-items:end;margin-bottom:16px}
+.pc{border-radius:18px;padding:16px 12px 14px;text-align:center;background:var(--card2);border:1px solid var(--line);position:relative;transition:transform .6s}
+.pc .av{width:78px;height:78px;margin:-50px auto 10px;font-size:26px;box-shadow:0 0 0 5px var(--card2),0 0 0 8px var(--rc)}
+.pc.p1{background:linear-gradient(180deg,#ffcf5c26,var(--card2) 70%);border-color:#ffcf5c66;padding-top:22px}
+.pc.p1 .av{width:96px;height:96px;font-size:32px;margin-top:-62px}
+.pc .md{position:absolute;top:10px;left:12px;font:800 15px Unbounded,sans-serif;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;color:#111;background:var(--rc)}
+.pc .nm{font-size:22px;font-weight:800}
+.pc .ag{font-size:15px;color:var(--mute)}
+.pc .am{font:700 25px Unbounded,sans-serif;margin-top:8px;letter-spacing:-.02em}
+.pc.p1 .am{font-size:31px;color:var(--gold)}
+.pc .ct{font-size:15px;color:var(--mute);margin-top:2px}
+/* rows */
+.rows{display:flex;flex-direction:column;gap:9px}
+.r{display:grid;grid-template-columns:36px 44px 1fr auto 52px;align-items:center;gap:14px;padding:9px 14px;border-radius:14px;background:var(--card2);border:1px solid #ffffff08;position:relative;overflow:hidden}
+.r .bar{position:absolute;left:0;bottom:0;height:3px;background:linear-gradient(90deg,var(--ice),#7cc8ff00);transition:width 1s}
+.r .pl{font:700 18px Unbounded,sans-serif;color:var(--mute);text-align:center}
+.r .av{width:44px;height:44px;font-size:16px}
+.r .nm{font-weight:800;font-size:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.r .nm small{font-weight:600;font-size:14px;color:var(--mute);margin-left:8px}
+.r .am{font:700 21px Unbounded,sans-serif;letter-spacing:-.02em;white-space:nowrap}
+.r .ch{font-size:14px;font-weight:800;text-align:right}
+.ch.u{color:var(--up)}.ch.d{color:var(--down)}.ch.z{color:#ffffff30}
+.flash{animation:fl 1.6s}
+@keyframes fl{0%{background:#2f7bff55;border-color:var(--acc2)}100%{}}
+/* race */
+.race .r{grid-template-columns:36px 44px 1fr auto}
+.race .r .tr{grid-column:3/5;height:10px;border-radius:99px;background:#0b0d12;overflow:hidden;margin-top:-2px}
+.race .r .tr i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#7cc8ff,#ffcf5c);transition:width 1s}
+.race .r{row-gap:6px}
+.race .r .pl,.race .r .av{grid-row:span 2}
+.race .ok{border-color:#ffcf5c88;background:linear-gradient(90deg,#ffcf5c22,var(--card2))}
+.race .ok .tr i{background:linear-gradient(90deg,#ffcf5c,#ff9a5a)}
+.race .ok .am{color:var(--gold)}
+.badge{font:800 12px Unbounded,sans-serif;background:var(--gold);color:#1a1200;border-radius:6px;padding:2px 7px;margin-left:8px;vertical-align:3px}
+.pct{color:var(--mute);font-size:14px;margin-left:8px;font-weight:700}
+</style>
+<section class="main">
+  <div class="c bd"><h2><span class="ico"><svg viewBox="0 0 48 48"><defs><linearGradient id="iT" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff3c2"/><stop offset=".45" stop-color="#ffcf5c"/><stop offset="1" stop-color="#d8890f"/></linearGradient></defs><path d="M15 12H8.5c0 7.5 3.4 10.8 8 11.6M33 12h6.5c0 7.5-3.4 10.8-8 11.6" stroke="#e9a52b" stroke-width="3.2" fill="none" stroke-linecap="round"/><path d="M14 7h20v9c0 8.5-4.4 14.5-10 14.5S14 24.5 14 16z" fill="url(#iT)"/><path d="M17.5 9.5h3v7.5c0 3.4 1 6.3 2.4 8-3.6-1-5.4-4.6-5.4-8.6z" fill="#fff" opacity=".5"/><path d="M24 11.5l1.9 3.8 4.2.6-3 3 .7 4.1-3.8-2-3.8 2 .7-4.1-3-3 4.2-.6z" fill="#fffbe6"/><rect x="21" y="29.5" width="6" height="5.5" fill="#c67a0c"/><rect x="13.5" y="35" width="21" height="7" rx="2.4" fill="#7a3f10"/><rect x="18" y="37.4" width="12" height="2.2" rx="1.1" fill="#ffcf5c"/></svg></span>Bugungi reyting<em id="tCnt"></em></h2>
+    <div class="pod" id="pod"></div>
+    <div class="rows" id="bT"></div></div>
+  <div class="c bd"><h2><span class="ico"><svg viewBox="0 0 48 48"><defs><linearGradient id="iC" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6fb6ff"/><stop offset="1" stop-color="#1f5eff"/></linearGradient></defs><rect x="6" y="9" width="36" height="33" rx="7" fill="#f4f7ff"/><path d="M6 16a7 7 0 0 1 7-7h22a7 7 0 0 1 7 7v4H6z" fill="url(#iC)"/><rect x="14" y="5" width="4.4" height="10" rx="2.2" fill="#24304d"/><rect x="29.6" y="5" width="4.4" height="10" rx="2.2" fill="#24304d"/><g fill="#c6d6f5"><rect x="11" y="24" width="5" height="4" rx="1.2"/><rect x="19" y="24" width="5" height="4" rx="1.2"/><rect x="27" y="24" width="5" height="4" rx="1.2"/><rect x="35" y="24" width="3" height="4" rx="1.2"/><rect x="11" y="31" width="5" height="4" rx="1.2"/><rect x="19" y="31" width="5" height="4" rx="1.2"/></g><rect x="27" y="30" width="7" height="6" rx="1.6" fill="#2f7bff"/><path d="M8 13c2-3 5-4 9-4" stroke="#fff" stroke-width="1.6" opacity=".6" fill="none" stroke-linecap="round"/></svg></span>Haftalik reyting<em id="wRange"></em></h2><div class="rows" id="bW"></div></div>
+  <div class="c bd race"><h2><span class="ico"><svg viewBox="0 0 48 48"><defs><radialGradient id="iG" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#8fd0ff"/><stop offset="1" stop-color="#1747d8"/></radialGradient></defs><circle cx="22" cy="26" r="18" fill="url(#iG)"/><circle cx="22" cy="26" r="13" fill="#f4f7ff"/><circle cx="22" cy="26" r="8.4" fill="#2f7bff"/><circle cx="22" cy="26" r="3.8" fill="#ffcf5c"/><path d="M22 26L39 9" stroke="#3a2a12" stroke-width="2.6" stroke-linecap="round"/><path d="M37 5l1.2 5.6L44 12l-5 1.8-1.8 5-1.6-5.4-5.2-1.6 5-1.8z" fill="#ffcf5c"/><path d="M10 17c2-3 5-5 9-6" stroke="#fff" stroke-width="2" opacity=".55" fill="none" stroke-linecap="round"/></svg></span>Oylik · 500 mln poygasi<em id="mRange"></em></h2><div class="rows" id="bM"></div></div>
+</section>
+
+<style>
+.foot{display:grid;grid-template-columns:780px 1fr;gap:22px}
+.hr{padding:16px 22px 10px;display:flex;flex-direction:column}
+.hr .l{color:var(--mute);font-size:16px;display:flex;justify-content:space-between}
+.hr .l b{color:var(--ink)}
+#hc{flex:1;width:100%}
+.feed{padding:16px 22px;overflow:hidden;display:flex;flex-direction:column}
+.feed .l{color:var(--mute);font-size:16px;margin-bottom:10px}
+.fl{display:flex;gap:14px}
+.fi{flex:1;display:flex;gap:12px;align-items:center;padding:12px 14px;border-radius:14px;background:var(--card2);border:1px solid #ffffff08}
+.fi.new{animation:slide .7s cubic-bezier(.2,1.2,.4,1)}
+@keyframes slide{from{transform:translateX(-40px);opacity:0}}
+.fi .av{width:44px;height:44px;font-size:16px}
+.fi b{display:block;font-size:18px}
+.fi span{font-size:14px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
+.fi .am{margin-left:auto;font:700 17px Unbounded,sans-serif;color:var(--gold);white-space:nowrap}
+</style>
+<section class="foot">
+  <div class="c hr"><div class="l"><span>Bugun soatlar bo'yicha</span><span>Eng faol soat: <b id="peak">—</b></span></div><svg id="hc" viewBox="0 0 740 110" preserveAspectRatio="none"></svg></div>
+  <div class="c feed"><div class="l">So'nggi bitimlar</div><div class="fl" id="fl"></div></div>
+</section>
+
+<style>
+.lights{position:absolute;left:0;right:0;top:0;height:40px;z-index:3;pointer-events:none}
+.lights svg{width:100%;height:100%}
+.lights circle{animation:tw 1.6s infinite alternate}
+@keyframes tw{from{opacity:.35}to{opacity:1}}
+#snow{position:absolute;inset:0;z-index:4;pointer-events:none}
+#santa{position:absolute;left:0;top:0;width:300px;z-index:5;pointer-events:none;opacity:0;filter:drop-shadow(0 8px 14px #0008)}
+#santa .lg{animation:gal .32s infinite alternate ease-in-out;transform-box:fill-box;transform-origin:20% 0}
+@keyframes gal{from{transform:rotate(-14deg)}to{transform:rotate(14deg)}}
+#santa #deerA,#santa #deerB{animation:bob .32s infinite alternate ease-in-out}
+@keyframes bob{to{translate:0 -3px}}
+#santa .wv{animation:wave .6s infinite alternate;transform-box:fill-box;transform-origin:bottom left}
+@keyframes wave{from{transform:rotate(-10deg)}to{transform:rotate(25deg)}}
+.c{z-index:1}
+</style>
+<div class="lights" id="lightsBox"><svg id="lights" viewBox="0 0 1920 40" preserveAspectRatio="none"></svg></div>
+<canvas id="snow" width="1920" height="1080"></canvas>
+<svg id="santa" viewBox="0 0 660 210" aria-hidden="true">
+ <defs>
+  <linearGradient id="dBody" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a3a22"/><stop offset=".55" stop-color="#8f6440"/><stop offset="1" stop-color="#c9a073"/></linearGradient>
+  <linearGradient id="dBody2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4c301b"/><stop offset=".55" stop-color="#7d5534"/><stop offset="1" stop-color="#b48b5f"/></linearGradient>
+  <linearGradient id="dLeg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6e4a2c"/><stop offset="1" stop-color="#3a2414"/></linearGradient>
+  <linearGradient id="ant" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#8a6a45"/><stop offset="1" stop-color="#efe0c0"/></linearGradient>
+  <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff0b0"/><stop offset=".5" stop-color="#e8b23a"/><stop offset="1" stop-color="#9a6a12"/></linearGradient>
+  <linearGradient id="slB" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3f86ff"/><stop offset=".6" stop-color="#1747d8"/><stop offset="1" stop-color="#0b2a8a"/></linearGradient>
+  <linearGradient id="coat" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4a90ff"/><stop offset=".6" stop-color="#1e56e0"/><stop offset="1" stop-color="#0d2f99"/></linearGradient>
+  <radialGradient id="skin" cx=".45" cy=".4" r=".7"><stop offset="0" stop-color="#ffd9bf"/><stop offset=".7" stop-color="#f0b58f"/><stop offset="1" stop-color="#d98f6a"/></radialGradient>
+  <radialGradient id="fur" cx=".4" cy=".35" r=".8"><stop offset="0" stop-color="#ffffff"/><stop offset=".7" stop-color="#eef2f7"/><stop offset="1" stop-color="#c9d1dc"/></radialGradient>
+  <linearGradient id="sack" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#c49463"/><stop offset=".6" stop-color="#8f6236"/><stop offset="1" stop-color="#5e3d1f"/></linearGradient>
+  <filter id="soft"><feGaussianBlur stdDeviation=".6"/></filter>
+ </defs>
+
+ <g stroke="#c8952e" stroke-width="2.2" fill="none" stroke-linecap="round"><path d="M232 140 C300 120 380 100 444 92"/><path d="M232 142 C330 110 470 86 606 78"/></g>
+ <!-- ===== Reindeer (2), facing right ===== -->
+ <g id="deerA" transform="translate(300,46)">
+  <g class="lg" style="animation-delay:-.1s"><path d="M58 70 C46 80 34 86 22 90" stroke="url(#dLeg)" stroke-width="8" stroke-linecap="round" fill="none"/><path d="M22 90 L12 92" stroke="#2a1a0e" stroke-width="5" stroke-linecap="round"/></g>
+  <g class="lg" style="animation-delay:-.25s"><path d="M140 66 C148 78 152 86 146 98" stroke="url(#dLeg)" stroke-width="7" stroke-linecap="round" fill="none"/><path d="M146 98 L141 104" stroke="#2a1a0e" stroke-width="5" stroke-linecap="round"/></g>
+  <path d="M38 58 C48 42 92 38 120 44 C134 47 144 42 150 32 C154 24 160 16 168 14 C176 12 184 16 189 21 C192 25 190 28 185 28 C177 28 172 31 168 37 C162 47 156 56 150 62 C142 72 122 76 100 76 C80 77 60 77 47 72 C38 69 32 65 38 58Z" fill="url(#dBody)"/>
+  <path d="M152 36 C158 30 164 30 168 37 C162 48 156 58 150 63 C146 54 148 44 152 36Z" fill="#eadcc4" opacity=".9"/>
+  <path d="M60 74 C80 78 110 78 132 70" stroke="#e8d6b6" stroke-width="4" fill="none" opacity=".55" filter="url(#soft)"/>
+  <path d="M38 56 c-6 -5 -12 -3 -14 1 c5 1 9 1 14 -1z" fill="#efe3cc"/>
+  <ellipse cx="164" cy="19" rx="7" ry="3.5" transform="rotate(-35 164 19)" fill="#6b4527"/>
+  <circle cx="176" cy="20" r="2.2" fill="#140c06"/><circle cx="176.7" cy="19.3" r=".7" fill="#fff"/>
+  <ellipse cx="189" cy="23.5" rx="3.2" ry="2.6" fill="#1d120a"/>
+  <g stroke="url(#ant)" stroke-linecap="round" fill="none">
+   <path d="M168 16 C165 4 158 -4 148 -10" stroke-width="3.4"/><path d="M161 3 C155 2 150 -2 147 -7" stroke-width="2.4"/><path d="M155 -4 C152 -10 152 -16 154 -20" stroke-width="2.2"/>
+   <path d="M171 15 C173 4 179 -3 188 -6" stroke-width="3"/><path d="M177 3 C181 -1 185 -2 189 -1" stroke-width="2.2"/><path d="M181 -2 C182 -8 186 -12 190 -13" stroke-width="2"/>
+  </g>
+  <path d="M146 44 C150 56 148 66 142 72" stroke="url(#gold)" stroke-width="5" fill="none"/><path d="M96 44 C98 58 98 68 96 77" stroke="url(#gold)" stroke-width="5" fill="none"/>
+  <circle cx="147" cy="58" r="3.6" fill="url(#gold)"/><circle cx="143" cy="66" r="3.2" fill="url(#gold)"/>
+  <g class="lg" style="animation-delay:-.32s"><path d="M70 72 C62 84 58 92 64 102" stroke="url(#dLeg)" stroke-width="7" stroke-linecap="round" fill="none"/><path d="M64 102 L70 106" stroke="#2a1a0e" stroke-width="5" stroke-linecap="round"/></g>
+  <g class="lg" style="animation-delay:-.02s"><path d="M148 62 C162 70 172 76 180 84" stroke="url(#dLeg)" stroke-width="8" stroke-linecap="round" fill="none"/><path d="M180 84 L188 88" stroke="#2a1a0e" stroke-width="5" stroke-linecap="round"/></g>
+ </g>
+ <g id="deerB" transform="translate(470,34) scale(.94)">
+  <g class="lg" style="animation-delay:-.2s"><path d="M58 70 C46 80 34 86 22 90" stroke="url(#dLeg)" stroke-width="8" stroke-linecap="round" fill="none"/><path d="M22 90 L12 92" stroke="#2a1a0e" stroke-width="5" stroke-linecap="round"/></g>
+  <g class="lg" style="animation-delay:-.05s"><path d="M140 66 C148 78 152 86 146 98" stroke="url(#dLeg)" stroke-width="7" stroke-linecap="round" fill="none"/><path d="M146 98 L141 104" stroke="#2a1a0e" stroke-width="5" stroke-linecap="round"/></g>
+  <path d="M38 58 C48 42 92 38 120 44 C134 47 144 42 150 32 C154 24 160 16 168 14 C176 12 184 16 189 21 C192 25 190 28 185 28 C177 28 172 31 168 37 C162 47 156 56 150 62 C142 72 122 76 100 76 C80 77 60 77 47 72 C38 69 32 65 38 58Z" fill="url(#dBody2)"/>
+  <path d="M152 36 C158 30 164 30 168 37 C162 48 156 58 150 63 C146 54 148 44 152 36Z" fill="#e2d2b6" opacity=".9"/>
+  <path d="M60 74 C80 78 110 78 132 70" stroke="#e0cca8" stroke-width="4" fill="none" opacity=".5" filter="url(#soft)"/>
+  <path d="M38 56 c-6 -5 -12 -3 -14 1 c5 1 9 1 14 -1z" fill="#efe3cc"/>
+  <ellipse cx="164" cy="19" rx="7" ry="3.5" transform="rotate(-35 164 19)" fill="#5a3a22"/>
+  <circle cx="176" cy="20" r="2.2" fill="#140c06"/><circle cx="176.7" cy="19.3" r=".7" fill="#fff"/>
+  <ellipse cx="189" cy="23.5" rx="3.2" ry="2.6" fill="#1d120a"/>
+  <g stroke="url(#ant)" stroke-linecap="round" fill="none">
+   <path d="M168 16 C165 4 158 -4 148 -10" stroke-width="3.4"/><path d="M161 3 C155 2 150 -2 147 -7" stroke-width="2.4"/><path d="M155 -4 C152 -10 152 -16 154 -20" stroke-width="2.2"/>
+   <path d="M171 15 C173 4 179 -3 188 -6" stroke-width="3"/><path d="M177 3 C181 -1 185 -2 189 -1" stroke-width="2.2"/><path d="M181 -2 C182 -8 186 -12 190 -13" stroke-width="2"/>
+  </g>
+  <path d="M146 44 C150 56 148 66 142 72" stroke="url(#gold)" stroke-width="5" fill="none"/><path d="M96 44 C98 58 98 68 96 77" stroke="url(#gold)" stroke-width="5" fill="none"/>
+  <circle cx="147" cy="58" r="3.6" fill="url(#gold)"/><circle cx="143" cy="66" r="3.2" fill="url(#gold)"/>
+  <g class="lg" style="animation-delay:-.12s"><path d="M70 72 C62 84 58 92 64 102" stroke="url(#dLeg)" stroke-width="7" stroke-linecap="round" fill="none"/><path d="M64 102 L70 106" stroke="#2a1a0e" stroke-width="5" stroke-linecap="round"/></g>
+  <g class="lg" style="animation-delay:-.28s"><path d="M148 62 C162 70 172 76 180 84" stroke="url(#dLeg)" stroke-width="8" stroke-linecap="round" fill="none"/><path d="M180 84 L188 88" stroke="#2a1a0e" stroke-width="5" stroke-linecap="round"/></g>
+ </g>
+ <!-- reins -->
+
+
+ <!-- ===== Sleigh + Qorbobo ===== -->
+ <g transform="translate(0,30)">
+  <!-- sack with gifts -->
+  <path d="M42 96 C26 80 30 40 56 30 C70 24 92 26 102 40 C112 56 108 84 96 98Z" fill="url(#sack)"/>
+  <path d="M56 32 C62 22 80 20 90 30" stroke="#5e3d1f" stroke-width="4" fill="none"/>
+  <path d="M52 60 C60 70 78 74 92 66" stroke="#6e4826" stroke-width="2" fill="none" opacity=".6"/>
+  <rect x="58" y="10" width="22" height="20" rx="2" fill="#2fbf71" transform="rotate(-10 69 20)"/><path d="M69 9v22M58 20h22" stroke="#ffcf5c" stroke-width="3" transform="rotate(-10 69 20)"/>
+  <rect x="80" y="16" width="18" height="16" rx="2" fill="#8fe1ff" transform="rotate(12 89 24)"/><path d="M89 16v16M80 24h18" stroke="#fff" stroke-width="2.6" transform="rotate(12 89 24)"/>
+  <!-- Santa body -->
+  <path d="M112 100 C104 74 112 50 134 44 C158 38 176 52 178 78 C179 90 176 98 172 104Z" fill="url(#coat)"/>
+  <path d="M140 46 C138 64 140 84 146 104" stroke="#f3f6fb" stroke-width="8" fill="none" stroke-linecap="round"/><path d="M122 60 C126 72 126 84 122 96" stroke="#0d2f99" stroke-width="3" fill="none" opacity=".5"/><path d="M164 58 C170 70 172 82 168 96" stroke="#0d2f99" stroke-width="3" fill="none" opacity=".45"/>
+  <path d="M116 90 C134 94 156 94 176 88" stroke="#141820" stroke-width="7" fill="none"/>
+  <rect x="140" y="85" width="12" height="10" rx="2" fill="none" stroke="url(#gold)" stroke-width="3"/>
+  <!-- arm holding reins -->
+  <path d="M166 62 C186 66 204 82 220 104" stroke="url(#coat)" stroke-width="15" stroke-linecap="round" fill="none"/>
+  <ellipse cx="219" cy="104" rx="9" ry="7" transform="rotate(40 219 104)" fill="url(#fur)"/>
+  <ellipse cx="229" cy="112" rx="7.5" ry="6.5" fill="#1b2a52"/><path d="M224 108c3-3 8-3 10 1" stroke="#33497d" stroke-width="2" fill="none"/>
+  <!-- head -->
+  <circle cx="148" cy="30" r="15" fill="url(#skin)"/>
+  <circle cx="157" cy="34" r="4" fill="#f08a7a" opacity=".55"/>
+  <!-- beard -->
+  <g fill="url(#fur)"><circle cx="146" cy="44" r="10"/><circle cx="156" cy="46" r="9"/><circle cx="138" cy="48" r="8"/><circle cx="148" cy="54" r="9"/><circle cx="140" cy="58" r="6.5"/><circle cx="156" cy="56" r="7"/><circle cx="148" cy="62" r="6"/></g>
+  <path d="M146 37 C152 34 160 35 164 39 C158 41 152 41 146 37Z" fill="#fff"/>
+  <circle cx="163" cy="33" r="3.4" fill="#e9a07f"/>
+  <path d="M152 24 c3 -2 7 -2 10 0" stroke="#fff" stroke-width="2.6" stroke-linecap="round" fill="none"/>
+  <ellipse cx="157" cy="28" rx="1.8" ry="2" fill="#1a1a1a"/>
+  <!-- hat -->
+  <path d="M132 22 C134 4 156 -4 168 6 C176 12 180 22 176 30 C170 20 160 16 150 18 Z" fill="url(#coat)"/>
+  <path d="M170 10 C182 8 190 16 190 26" stroke="#1e56e0" stroke-width="9" stroke-linecap="round" fill="none"/>
+  <circle cx="191" cy="29" r="6.5" fill="url(#fur)"/>
+  <path d="M131 23 C142 15 160 14 172 20" stroke="url(#fur)" stroke-width="10" stroke-linecap="round" fill="none"/>
+  <!-- sleigh body -->
+  <path d="M86 104 L250 104 C262 104 272 96 274 82 C276 70 284 62 296 64 C286 66 282 74 282 84 C280 108 266 124 240 126 L120 126 C100 126 88 118 86 104Z" fill="url(#slB)"/>
+  <path d="M90 104 L250 104" stroke="url(#gold)" stroke-width="5"/>
+  <path d="M86 104 C80 92 82 80 92 74 C88 86 92 96 100 104Z" fill="url(#slB)"/>
+  <path d="M120 114 c10 -8 24 -8 34 0 c-10 4 -24 4 -34 0z M196 114 c10 -8 24 -8 34 0 c-10 4 -24 4 -34 0z" fill="none" stroke="url(#gold)" stroke-width="2.4"/>
+  <circle cx="175" cy="114" r="4" fill="url(#gold)"/>
+  <path d="M100 108 C140 110 220 110 262 104" stroke="#ffffff" stroke-opacity=".22" stroke-width="3" fill="none"/>
+  <!-- runners -->
+  <path d="M120 126 V140 M236 126 V140" stroke="url(#gold)" stroke-width="5"/>
+  <path d="M70 140 H262 C284 140 296 128 294 112 C292 102 284 98 278 104" stroke="url(#gold)" stroke-width="6" fill="none" stroke-linecap="round"/>
+  <path d="M70 140 C58 140 54 128 64 124" stroke="url(#gold)" stroke-width="6" fill="none" stroke-linecap="round"/>
+ </g>
+</svg>
+</div>
+
+<style>
+#cel{position:fixed;inset:0;z-index:50;display:none;place-items:center;background:radial-gradient(circle at 50% 45%,#0d2a6ef2 0%,#070b16f5 65%)}
+#cel.on{display:grid;animation:fade .5s}
+@keyframes fade{from{opacity:0}}
+#cv{position:absolute;inset:0;width:100%;height:100%}
+.cb{position:relative;text-align:center}
+.ring{width:min(30vh,30vw);height:min(30vh,30vw);margin:0 auto 3vh;border-radius:50%;display:grid;place-items:center;font:800 min(11vh,11vw) Unbounded,sans-serif;color:#fff;background:linear-gradient(135deg,#ffcf5c,#2f7bff);box-shadow:0 0 0 1.2vh #ffcf5c33,0 0 12vh #ffcf5c66;animation:pop 1s cubic-bezier(.2,1.6,.4,1)}
+.cb .t1{font:800 min(3.4vh,2.4vw) Unbounded,sans-serif;color:var(--gold);letter-spacing:.02em}
+.cb .t2{font:800 min(10vh,7vw)/1.05 Unbounded,sans-serif;margin:1vh 0;animation:pop 1s .15s both cubic-bezier(.2,1.6,.4,1)}
+.cb .t3{font:800 min(5.6vh,4vw)/1 Unbounded,sans-serif;background:linear-gradient(90deg,var(--gold),#8fe1ff);-webkit-background-clip:text;background-clip:text;color:transparent}
+.cb .t4{font:700 min(3vh,2vw) Manrope,sans-serif;color:var(--mute);margin-top:2vh}
+@keyframes pop{0%{transform:scale(.2);opacity:0}100%{transform:scale(1);opacity:1}}
+</style>
+<style>
+/* Unbounded shrifti keng: katta raqamlar va 6 qator sig'ishi uchun moslash */
+.k .v{font-size:44px;line-height:1.2}.k.hero .v{font-size:56px}.k .v small{font-size:20px}
+.pc{padding:14px 8px 8px}.pc.p1{padding-top:14px}
+.pc .am{font-size:20px;white-space:nowrap;margin-top:2px}.pc.p1 .am{font-size:24px}
+.pc .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pod{margin-bottom:8px}
+.bd{padding-top:18px;padding-bottom:16px}
+.bd h2{font-size:21px;white-space:nowrap;margin-bottom:10px}
+.rows{gap:7px}.r{padding:5px 12px;gap:12px;grid-template-columns:30px 44px 1fr auto 34px}
+.r .am{font-size:18px}.r .nm{font-size:19px}
+.race .r{grid-template-columns:30px 44px 1fr auto;row-gap:3px}
+.fi .am{font-size:15px}
+.ctl{opacity:.25}
+</style>
+<div id="cel" role="alert"><canvas id="cv"></canvas><div class="cb"><div class="ring" id="cAv">—</div><div class="t1">TABRIKLAYMIZ!</div><div class="t2" id="cName">—</div><div class="t3">500 000 000 dan oshdi!</div><div class="t4" id="cSub"></div></div></div>
+
+<div class="ctl"><button id="snd" aria-pressed="false"><svg viewBox="0 0 24 24" class="bi"><path d="M4 9h4l5-4v14l-5-4H4z" fill="#8fe1ff"/><path d="M16 9c1.5 1.6 1.5 4.4 0 6M18.5 6.5c3 3.2 3 7.8 0 11" stroke="#8fe1ff" stroke-width="2" fill="none" stroke-linecap="round"/></svg><span>Ovozni yoqish</span></button><button id="exit"></button><button id="test" hidden><svg viewBox="0 0 24 24" class="bi"><path d="M3 21l5-13 8 8z" fill="#ffcf5c"/><path d="M6 13l5 5M4.5 17l2.5 2.5" stroke="#d8890f" stroke-width="1.6"/><circle cx="17" cy="5" r="1.6" fill="#5fb0ff"/><circle cx="20" cy="11" r="1.4" fill="#fff"/><path d="M13 3c0 2 1 3 3 3M19 14c2 0 3 1 3 3M14 9l4-4" stroke="#8fe1ff" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>500 mln — sinash</button></div>
+

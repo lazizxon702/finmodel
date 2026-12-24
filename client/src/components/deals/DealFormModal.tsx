@@ -479,8 +479,9 @@ export const DealFormModal: React.FC<Props> = ({ deal, prefill, stores, provider
         for (const p of pendingFiles) {
           try {
             await uploadDealAttachment(res.data.id, p.kind, p.file);
-          } catch {
-            failed.push(p.file.name);
+          } catch (e: any) {
+            const why = e?.message === 'too_big' ? '3 MB+' : e?.response?.data?.error || (e?.response ? `HTTP ${e.response.status}` : 'internet');
+            failed.push(`${p.file.name} (${why})`);
           }
         }
         if (failed.length) window.alert(t('dealsPage.att_upload_failed', { names: failed.join(', ') }));

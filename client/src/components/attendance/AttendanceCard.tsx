@@ -38,14 +38,14 @@ interface Today {
   workedMinutes?: number;
 }
 
-/** Brauzer joylashuvi (ixtiyoriy zaxira: ofis IP mos kelmasa server radius bo'yicha tekshiradi). Rad etilsa — null. */
-function getGeo(): Promise<{ lat: number; lng: number } | null> {
+/** Brauzer joylashuvi — 23.12.2026 dan MAJBURIY (server ofis radiusini tekshiradi). Rad etilsa yoki topilmasa — null. */
+export function getGeo(): Promise<{ lat: number; lng: number } | null> {
   return new Promise((resolve) => {
     if (!navigator.geolocation) return resolve(null);
     navigator.geolocation.getCurrentPosition(
       (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
       () => resolve(null),
-      { enableHighAccuracy: true, timeout: 7000, maximumAge: 60000 }
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
     );
   });
 }
@@ -123,7 +123,11 @@ export const AttendanceCard: React.FC<{ hideWhenUnlinked?: boolean; onChanged?: 
       setLocating(true);
       const geo = await getGeo();
       setLocating(false);
-      await axios.post(`/api/attendance/check-${mode}`, { selfie, ...(geo || {}) });
+      if (!geo) {
+        setError(t('att.geo_required'));
+        return;
+      }
+      await axios.post(`/api/attendance/check-${mode}`, { selfie, ...geo });
       setMode(null);
       load();
       onChanged?.();

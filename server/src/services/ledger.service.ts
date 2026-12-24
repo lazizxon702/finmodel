@@ -303,6 +303,21 @@ export async function deleteDdsInTx(tx: Tx, id: string, actor?: PeriodActor) {
 }
 
 /**
+ * DDS yozuvi summasini BERILGAN tranzaksiya ichida kamaytiradi (sana, hisob, turi o'zgarmaydi) va hisob qoldig'ini tuzatadi.
+ * Sotuv narxi xato yozilganda sotuv to'lovining kirimi shu bilan to'g'rilanadi. Yangi summa 0 bo'lsa — deleteDdsInTx ishlatiladi.
+ */
+export async function reduceDdsAmountInTx(tx: Tx, id: string, amount: number, actor?: PeriodActor) {
+  const existing = await tx.ddsTransaction.findUnique({ where: { id } });
+  if (!existing) throw new LedgerError('Tranzaksiya topilmadi', 404);
+  const old = Number(existing.amount);
+  if (!(amount > 0) || amount >= old) throw new LedgerError("Yangi summa 0 dan katta va eskisidan kichik bo'lishi kerak");
+  await assertPeriodWritable(existing.dateTime, actor, tx);
+  const updated = await tx.ddsTransaction.update({ where: { id }, data: { amount } });
+  await applyBalance(tx, existing.account, balanceDelta(existing.type, amount) - balanceDelta(existing.type, old));
+  return updated;
+}
+
+/**
  * STORNO (Kirim TZ, 11.12.2026): o'tkazilgan yozuv O'CHIRILMAYDI — teskari yozuv yaratiladi (kirim → chiqim, o'sha hisob va summa),
  * asl yozuvga `stornedAt` qo'yiladi, tarixda ikkalasi qoladi. Trust / do'kon daftaridagi bog'liq to'lov bekor bo'ladi (qarz qaytadi).
  * Sotuv to'loviga bog'langan yozuv storno qilinmaydi (sotuv bo'limidan qaytariladi).

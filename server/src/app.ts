@@ -50,6 +50,7 @@ import attendanceRoutes from './routes/attendance.routes';
 import metaRoutes from './routes/meta.routes';
 import performanceRoutes from './routes/performance.routes';
 import productModelsRoutes from './routes/productModels.routes';
+import tvRoutes from './routes/tv.routes';
 import payrollRoutes, { dealErrorRouter } from './routes/payroll.routes';
 
 const app = express();
@@ -108,6 +109,7 @@ app.use('/api/meta', metaRoutes);
 app.use('/api/performance', performanceRoutes);
 app.use('/api/product-models', productModelsRoutes);
 app.use('/api/payroll', payrollRoutes);
+app.use('/api/tv', tvRoutes);
 
 // Health check
 app.get('/api/health', (req, res) => {

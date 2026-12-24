@@ -25,7 +25,7 @@ import { DealSplitError, splitDealByItems } from '../services/dealSplit.service'
  * Sotuvlar (ko'p tovarli sotuv):
  *   GET  /api/sales                 — sotuvlar ro'yxati (+ eski, bitta tovarli sotuvlar `legacy:true` bilan) va jami
  *   POST /api/sales                 — yangi sotuv: bir nechta ombor qatori, bitta narx, bitta to'lov
- *   PUT  /api/sales/:id             — narx / xaridor / sana / muddat / izoh (pul harakatisiz)
+ *   PUT  /api/sales/:id             — narx / xaridor / sana / muddat / izoh (narx olingan puldan kam bo'lsa — excessMode: CORRECT | REFUND)
  *   POST /api/sales/:id/payments    — sotuv qarziga to'lov (DDS kirimi)
  *   POST /api/sales/:id/return      — omborga qaytarish (to'liq yoki qisman; pul ham qaytariladi)
  */
@@ -489,6 +489,12 @@ router.put('/:id', authenticateToken, requireRoles(SALE_ROLES), async (req: Auth
     if (!isBlank(body.saleDate)) patch.saleDate = parseEventDate(body.saleDate, 'Sotuv sanasi');
     if (body.dueDate !== undefined) patch.dueDate = isBlank(body.dueDate) ? null : parseDateInput(body.dueDate, 'Qarz muddati');
     if (body.note !== undefined) patch.note = parseNote(body.note);
+    if (!isBlank(body.excessMode)) {
+      if (body.excessMode !== 'CORRECT' && body.excessMode !== 'REFUND') throw new HttpError(400, "Ortiqcha pul tanlovi noto'g'ri");
+      patch.excessMode = body.excessMode;
+    }
+    patch.userId = req.user?.id;
+    patch.actor = periodActor(req);
     // Kredit nazorati updateSale ichida (xaridor almashsa yoki qarz oshsa); kod to'g'ri bo'lsa chetlab o'tiladi
     patch.overrideOk = await verifyAdminOverride(body.adminOverrideCode);
 
@@ -500,6 +506,7 @@ router.put('/:id', authenticateToken, requireRoles(SALE_ROLES), async (req: Auth
       await updateSale(id, patch);
     }
     emitRealtime('deals:updated', { action: 'sale-updated', saleId: id });
+    if (patch.excessMode) emitRealtime('dds:updated', {});
 
     return res.json({ sale: await loadSaleRow(id) });
   } catch (error: any) {

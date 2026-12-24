@@ -49,6 +49,7 @@ import { StaffPage } from './pages/StaffPage';
 import { RulesPage } from './pages/RulesPage';
 import { AttendancePage } from './pages/AttendancePage';
 import { PerformancePage } from './pages/PerformancePage';
+import { TvPage } from './pages/TvPage';
 import { PayrollPage } from './pages/PayrollPage';
 import { installPeriodReasonRetry } from './services/periods';
 import { AttendanceCard } from './components/attendance/AttendanceCard';
@@ -190,7 +191,7 @@ const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 };
 
 // Protected route guard with strict role-based access control
-const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+const ProtectedRoute: React.FC<{ children: React.ReactNode; bare?: boolean }> = ({ children, bare }) => {
   const { user, isLoading } = useAuth();
   const location = useLocation();
 
@@ -216,7 +217,8 @@ const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) =
     return <Navigate to={defaultHome} replace />;
   }
 
-  return <AppLayout>{children}</AppLayout>;
+  // bare — menyusiz to'liq ekran (TV dashboard)
+  return bare ? <>{children}</> : <AppLayout>{children}</AppLayout>;
 };
 
 export const App: React.FC = () => {
@@ -267,6 +269,7 @@ export const App: React.FC = () => {
                 <Route path="/references" element={<ProtectedRoute><ReferencesPage /></ProtectedRoute>} />
                 <Route path="/leads" element={<ProtectedRoute><LeadsPage /></ProtectedRoute>} />
                 <Route path="/hr" element={<ProtectedRoute><HrManagementPage /></ProtectedRoute>} />
+                <Route path="/tv" element={<ProtectedRoute bare><TvPage /></ProtectedRoute>} />
                 <Route path="/users" element={<ProtectedRoute><UsersPage /></ProtectedRoute>} />
                 <Route path="/handover" element={<Navigate to="/" replace />} />
 

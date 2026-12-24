@@ -12,7 +12,8 @@ export type Role =
   | 'SELLER'
   | 'HR_MANAGER'
   | 'AGENT'
-  | 'REGISTRATURA';
+  | 'REGISTRATURA'
+  | 'TV';
 
 export type DealStatus =
   | 'IN_WAREHOUSE'

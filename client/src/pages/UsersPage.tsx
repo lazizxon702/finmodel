@@ -66,6 +66,7 @@ export const USER_ROLES = [
   'SELLER',
   'HR_MANAGER',
   'VIEWER',
+  'TV',
 ] as const;
 
 interface FormState {

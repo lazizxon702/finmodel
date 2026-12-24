@@ -511,7 +511,7 @@ describe.skipIf(!LOCAL)("Sotuvlar API — ko'p tovarli sotuv (lokal baza)", () =
     expect(await prisma.ddsTransaction.count({ where: { id: dds[1].id } })).toBe(1);
   });
 
-  it("sotuvni tahrirlash: narx, xaridor, izoh; narx olingan summadan kam bo'lmaydi", async () => {
+  it("sotuvni tahrirlash: narx, xaridor, izoh; olingan puldan kam narx tanlovsiz o'tmaydi", async () => {
     const before = await balances();
     expect((await api('admin', 'PUT', `/api/sales/${mainSaleId}`, { totalPrice: 6_999_999 })).status).toBe(400);
     expect((await api('admin', 'PUT', `/api/sales/${mainSaleId}`, { totalPrice: 0 })).status).toBe(400);
@@ -530,6 +530,60 @@ describe.skipIf(!LOCAL)("Sotuvlar API — ko'p tovarli sotuv (lokal baza)", () =
     // Tahrir pul harakatini keltirib chiqarmaydi
     expect(await balances()).toEqual(before);
     expect(await saleDds(mainSaleId)).toHaveLength(2);
+  });
+
+  it("narx olingan puldan kam: CORRECT — kirim kamayadi, REFUND — bugungi chiqim", async () => {
+    const before = await balances();
+    const mk = async (n: string) => {
+      const d = await mkDeal(20_000_000);
+      const r = await api('admin', 'POST', '/api/sales', {
+        dealIds: [d], totalPrice: 33_000_000, buyerName: buyer(n), paidAmount: 30_000_000, paymentType: 'CASH', saleDate: DAY,
+      });
+      expect(r.status).toBe(201);
+      const id = r.data.sale.id;
+      expect((await api('admin', 'POST', `/api/sales/${id}/payments`, { amount: 3_000_000, accountType: 'CASH', date: DAY })).status).toBe(200);
+      return id as string;
+    };
+    const url = (id: string) => `/api/sales/${id}`;
+
+    const a = await mk('xato');
+    const no = await api('admin', 'PUT', url(a), { totalPrice: 25_000_000 });
+    expect(no.status).toBe(400);
+    expect(no.data).toMatchObject({ code: 'EXCESS_CHOICE', excess: 8_000_000 });
+    expect((await api('admin', 'PUT', url(a), { totalPrice: 25_000_000, excessMode: 'x' })).status).toBe(400);
+    expect((await balances()).CASH).toBe(before.CASH + 33_000_000);
+
+    // 3 mln lik oxirgi to'lov o'chadi, 30 mln lik 25 mln bo'ladi
+    const ok = await api('admin', 'PUT', url(a), { totalPrice: 25_000_000, excessMode: 'CORRECT' });
+    expect(ok.status).toBe(200);
+    expect(ok.data.sale).toMatchObject({ totalPrice: 25_000_000, receivedAmount: 25_000_000, debtRemainder: 0, paymentStatus: 'PAID' });
+    expect((await balances()).CASH).toBe(before.CASH + 25_000_000);
+    expect((await saleDds(a)).map((d) => [d.type, num(d.amount)])).toEqual([['INCOME', 25_000_000]]);
+    const row = await expectSaleConsistent(a);
+    expect(num(row.deals[0].profit)).toBe(5_000_000);
+    expect((await api('admin', 'POST', `${url(a)}/return`, {})).status).toBe(200);
+    expect(await balances()).toEqual(before);
+
+    const b = await mk('qaytdi');
+    const rf = await api('admin', 'PUT', url(b), { totalPrice: 32_000_000, excessMode: 'REFUND' });
+    expect(rf.status).toBe(200);
+    expect(rf.data.sale).toMatchObject({ totalPrice: 32_000_000, receivedAmount: 32_000_000, debtRemainder: 0 });
+    const out = (await saleDds(b)).filter((d) => d.type === 'EXPENSE');
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({ account: 'CASH', expenseType: 'COGS', categoryName: REFUND_CATEGORY });
+    expect(num(out[0].amount)).toBe(1_000_000);
+    await expectSaleConsistent(b);
+
+    // Kassaga bog'lanmagan eski to'lov: CORRECT rad etiladi, hech narsa o'zgarmaydi
+    const pay = await prisma.salePayment.findFirst({ where: { saleId: b, amount: 3_000_000 } });
+    await prisma.salePayment.update({ where: { id: pay!.id }, data: { ddsTransactionId: null } });
+    expect((await api('admin', 'PUT', url(b), { totalPrice: 31_000_000, excessMode: 'CORRECT' })).status).toBe(409);
+    expect(num((await prisma.sale.findUnique({ where: { id: b } }))!.totalPrice)).toBe(32_000_000);
+    await prisma.salePayment.update({ where: { id: pay!.id }, data: { ddsTransactionId: pay!.ddsTransactionId } });
+    await prisma.auditLog.deleteMany({ where: { entity: 'Sale', entityId: { in: [a, b] } } });
+
+    expect((await api('admin', 'POST', `${url(b)}/return`, {})).status).toBe(200);
+    expect(await balances()).toEqual(before);
   });
 
   it("qisman qaytarish: ortiqcha pul xaridorga qaytadi (manfiy to'lov, COGS chiqimi, qoldiq)", async () => {
