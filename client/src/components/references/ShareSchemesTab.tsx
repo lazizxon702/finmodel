@@ -21,6 +21,7 @@ interface Scheme {
   counterparty: string | null;
   payDays: number | null;
   validFrom: string | null;
+  validTo: string | null;
   isActive: boolean;
   note: string | null;
   updatedAt: string;
@@ -46,6 +47,7 @@ const emptyForm = () => ({
   counterparty: '',
   payDays: '',
   validFrom: '',
+  validTo: '',
   isActive: true,
   note: '',
 });
@@ -100,6 +102,7 @@ export const ShareSchemesTab: React.FC<Props> = ({ stores, providers, canEdit })
             counterparty: s.counterparty || '',
             payDays: s.payDays === null || s.payDays === undefined ? '' : String(s.payDays),
             validFrom: isoToTashkentYmd(s.validFrom) || '',
+            validTo: isoToTashkentYmd(s.validTo) || '',
             isActive: s.isActive,
             note: s.note || '',
           }
@@ -125,6 +128,7 @@ export const ShareSchemesTab: React.FC<Props> = ({ stores, providers, canEdit })
       counterparty: form.counterparty.trim(),
       payDays: form.payDays === '' ? null : Number(form.payDays),
       validFrom: form.validFrom || null,
+      validTo: form.validTo || null,
       isActive: form.isActive,
       note: form.note.trim(),
     };
@@ -217,6 +221,7 @@ export const ShareSchemesTab: React.FC<Props> = ({ stores, providers, canEdit })
                 </Td>
                 <Td numeric className="text-fg-muted">
                   {ymdLabel(s.validFrom) || '—'}
+                  {s.validTo && ` — ${ymdLabel(s.validTo)}`}
                 </Td>
                 <Td align="center">
                   <div className="inline-flex items-center gap-1">
@@ -301,6 +306,9 @@ export const ShareSchemesTab: React.FC<Props> = ({ stores, providers, canEdit })
           </Field>
           <Field label={t('profitTz.valid_from')}>
             <Input type="date" value={form.validFrom} onChange={(e) => setForm({ ...form, validFrom: e.target.value })} />
+          </Field>
+          <Field label={t('providerMonths.rate_to')}>
+            <Input type="date" value={form.validTo} onChange={(e) => setForm({ ...form, validTo: e.target.value })} />
           </Field>
           <label className="flex min-h-touch cursor-pointer items-center gap-2 self-end text-sm text-fg-secondary">
             <input

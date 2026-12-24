@@ -4,6 +4,7 @@
  */
 import { Prisma, PrismaClient } from '@prisma/client';
 import { prisma } from '../lib/prisma';
+import { withCounterpartyRates } from './calculation.service';
 import type { AgentRateItem, CommissionRuleItem, LockedShareScheme, ProfitRules, ShareSchemeItem, ShareSchemeKind } from './calculation.service';
 
 type Db = PrismaClient | Prisma.TransactionClient;
@@ -11,8 +12,11 @@ type Db = PrismaClient | Prisma.TransactionClient;
 export async function loadShareSchemes(db: Db = prisma): Promise<ShareSchemeItem[]> {
   // Avtotestda lokal bazadagi sxemalar eski testlarga aralashmasin — faqat SHARE_SCHEMES=on bilan
   if (process.env.VITEST && process.env.SHARE_SCHEMES !== 'on') return [];
-  const rows = await db.providerScheme.findMany({ where: { isActive: true }, include: { store: true, provider: true } });
-  return rows.map((r) => ({
+  const [rows, rates] = await Promise.all([
+    db.providerScheme.findMany({ where: { isActive: true }, include: { store: true, provider: true } }),
+    db.counterpartyRate.findMany({ where: { isActive: true }, include: { counterparty: { select: { name: true } } }, orderBy: { createdAt: 'desc' } }),
+  ]);
+  const schemes: ShareSchemeItem[] = rows.map((r) => ({
     storeName: r.store?.name || null,
     providerName: r.provider?.name || null,
     kind: r.kind,
@@ -20,8 +24,11 @@ export async function loadShareSchemes(db: Db = prisma): Promise<ShareSchemeItem
     counterparty: r.counterparty,
     payDays: r.payDays,
     validFrom: r.validFrom,
+    validTo: r.validTo,
     isActive: r.isActive,
   }));
+  // Kontragent foizi sana oralig'ida (TZ 24.12.2026) — sxemalardan ustun
+  return withCounterpartyRates(schemes, rates.map((r) => ({ counterparty: r.counterparty.name, pct: Number(r.pct), validFrom: r.validFrom, validTo: r.validTo })));
 }
 
 export async function loadAgentRates(db: Db = prisma): Promise<AgentRateItem[]> {

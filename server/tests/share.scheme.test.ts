@@ -8,9 +8,15 @@ import {
   CalculationService,
   dealMargin,
   dealMoneyView,
+  distributeMonth,
   isLumpPayer,
+  monthRange,
+  nextMonthKey,
+  paymentBuckets,
+  providerMonthRows,
   resolveAgentRate,
   resolveShareScheme,
+  withCounterpartyRates,
   type ProfitRules,
   type ShareSchemeItem,
 } from '../src/services/calculation.service';
@@ -141,5 +147,57 @@ describe("Umumiy summa bilan to'lov (Uzum, Rebus — 23.12.2026)", () => {
   });
   it('sukut bo\'yicha faqat Rebus va Uzum', () => {
     expect(['Rebus', ' uzum ', 'Iman', 'Trust', null].map(isLumpPayer)).toEqual([true, true, false, false, false]);
+  });
+});
+
+describe('Provayder qarzi oyma-oy (TZ 24.12.2026)', () => {
+  const nov = { id: 'n1', left: 500, date: '2026-11-20T12:00:00+05:00' };
+  const d1 = { id: 'd1', left: 300, date: '2026-12-01T00:30:00+05:00' }; // Toshkentda dekabr, UTC da hali noyabr
+  const d2 = { id: 'd2', left: 400, date: '2026-12-31T23:30:00+05:00' };
+  it('oy chegarasi Toshkent vaqti bilan; yil almashadi', () => {
+    const { start, end } = monthRange('2026-12');
+    for (const d of [d1, d2]) expect(+new Date(d.date) >= +start && +new Date(d.date) <= +end).toBe(true);
+    expect(+new Date('2027-01-01T00:00:00+05:00') > +end).toBe(true);
+    expect([nextMonthKey('2026-12'), nextMonthKey('2026-09')]).toEqual(['2027-01', '2026-10']);
+  });
+  it("to'lov puli: o'z oyida qoladi, faqat qo'lda o'tkazma bilan ko'chadi, bog'lanish o'z oyidan ayriladi", () => {
+    const t = { payMonth: '2026-12', dateTime: '2027-01-03T12:00:00+05:00', amount: 1000, links: [{ amount: 600, fromYm: '2026-12' }, { amount: 50, fromYm: '2027-01' }], carries: [{ fromYm: '2026-12', toYm: '2027-01', amount: 300 }] };
+    const b = paymentBuckets(t);
+    expect(b.get('2026-12')).toEqual({ amount: 700, free: 100 });
+    expect(b.get('2027-01')).toEqual({ amount: 300, free: 250 });
+    // Oy yozilmagan eski yozuv — to'lov sanasining oyi
+    expect([...paymentBuckets({ ...t, payMonth: null, links: [], carries: [] }).keys()]).toEqual(['2027-01']);
+  });
+  it("oy ichida FIFO; boshqa to'lov cheklariga (pool) tegmaydi; ortig'i qoladi", () => {
+    const r = distributeMonth([{ id: 'p1', amount: 350, pool: new Set(['d1', 'd2']) }, { id: 'p2', amount: 500, pool: new Set(['d2']) }], [d2, d1]);
+    expect(r.links).toEqual([
+      { ddsTransactionId: 'p1', dealId: 'd1', amount: 300 },
+      { ddsTransactionId: 'p1', dealId: 'd2', amount: 50 },
+      { ddsTransactionId: 'p2', dealId: 'd2', amount: 350 },
+    ]);
+    expect(r.rest).toBe(150);
+  });
+  it("jadval: dekabr avansi noyabr qarzini kamaytirmaydi; berishi kerak − to'langan = qarz", () => {
+    const x = (d: { date: string; left: number }, expected: number) => ({ date: d.date, left: d.left, expected });
+    const { rows, totals } = providerMonthRows([x(nov, 500), x(d1, 1000), { ...x(d2, 400), left: 0 }], [{ ym: '2026-12', free: 450 }]);
+    expect(rows).toEqual([
+      { ym: '2026-11', count: 1, expected: 500, paid: 0, advance: 0, debt: 500 },
+      { ym: '2026-12', count: 2, expected: 1400, paid: 1400, advance: 150, debt: 0 },
+    ]);
+    expect(totals).toEqual({ count: 3, expected: 1900, paid: 1400, advance: 150, debt: 500 });
+  });
+  it("TZ misoli: 1 356 812 300 − 1 264 572 250 = 92 240 050", () => {
+    expect(providerMonthRows([{ date: d1.date, expected: 1_356_812_300, left: 92_240_050 }], []).rows[0]).toMatchObject({ paid: 1_264_572_250, debt: 92_240_050 });
+  });
+  it("foiz sana oralig'ida: 16.12 dan Rebus 85% — Alif RB va Variant RB, boshqalarga ta'sir qilmaydi", () => {
+    const list = withCounterpartyRates(SCHEMES, [{ counterparty: 'rebus', pct: 0.85, validFrom: '2026-12-16T00:00:00+05:00', validTo: '2026-12-31T23:59:59+05:00' }]);
+    const at = (store: string, provider: string, date: string) => resolveShareScheme(store, provider, list, `${date}T12:00:00+05:00`)?.value;
+    expect([at('Alif RB', 'Alif Offline', '2026-12-15'), at('Alif RB', 'Alif Offline', '2026-12-16'), at('Variant RB', 'Variant online', '2026-12-20'), at('Alif RB', 'Alif Offline', '2027-01-02')]).toEqual([0.87, 0.85, 0.85, 0.87]);
+    expect([at('Trust', 'Trust 1', '2026-12-20'), at('Planet Phone', 'x', '2026-12-20')]).toEqual([0.015, 0.03]);
+  });
+  it("sxemaning o'z tugash sanasi", () => {
+    const list: ShareSchemeItem[] = [{ storeName: 'Alif RB', kind: 'PERCENT', value: 0.85, counterparty: 'Rebus', validFrom: '2026-12-16T00:00:00+05:00', validTo: '2026-12-20T23:59:59+05:00' }];
+    expect(resolveShareScheme('Alif RB', 'x', list, '2026-12-20T20:00:00+05:00')?.value).toBe(0.85);
+    expect(resolveShareScheme('Alif RB', 'x', list, '2026-12-21T01:00:00+05:00')).toBeNull();
   });
 });

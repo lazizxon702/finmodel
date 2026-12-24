@@ -451,6 +451,11 @@ model DdsTransaction {
   reviewReason   String?
   confirmedAt    DateTime?
   confirmedById  String?
+  // Provayder qarzi oyma-oy (TZ 24.12.2026): to'lov qaysi oy cheklari uchun ("2026-12"; bo'sh — to'lov sanasining oyi)
+  // va "umumiy summa" usulida kiritilganmi (taqsimotni tizim qiladi)
+  payMonth       String?
+  lump           Boolean         @default(false)
+  carries        AdvanceCarry[]
   // Qo'shimcha mezonlar (egasi, 15.12.2026): [{ id, name, value }] — DdsCriterion spravochnigidan
   extra          Json?
 
@@ -1120,6 +1125,42 @@ model Counterparty {
   // Xaridor kartochkasi: Sotuvlar bo'limidagi xaridor (Buyer.id) — to'lov uning sotuv qarzidan ayriladi
   buyerId    String?
   debtCards  DebtCard[]
+  rates      CounterpartyRate[]
+  carries    AdvanceCarry[]
+}
+
+/// Provayder foizi sana oralig'i bo'yicha (TZ 24.12.2026): shu kontragentning hamma foizli sxemalaridan ustun
+model CounterpartyRate {
+  id             String       @id @default(uuid())
+  counterpartyId String
+  counterparty   Counterparty @relation(fields: [counterpartyId], references: [id], onDelete: Cascade)
+  pct            Decimal
+  validFrom      DateTime?
+  validTo        DateTime?
+  note           String?
+  isActive       Boolean      @default(true)
+  createdAt      DateTime     @default(now())
+
+  @@index([counterpartyId])
+}
+
+/// Oy avansini keyingi oyga qo'lda o'tkazish (TZ 24.12.2026) — pul harakati EMAS, faqat to'lov qaysi oyga tegishli ekani
+model AdvanceCarry {
+  id               String         @id @default(uuid())
+  counterpartyId   String
+  counterparty     Counterparty   @relation(fields: [counterpartyId], references: [id], onDelete: Cascade)
+  ddsTransactionId String
+  ddsTransaction   DdsTransaction @relation(fields: [ddsTransactionId], references: [id], onDelete: Cascade)
+  fromYm           String
+  toYm             String
+  amount           Decimal
+  date             DateTime
+  note             String
+  createdById      String?
+  createdAt        DateTime       @default(now())
+
+  @@index([counterpartyId])
+  @@index([ddsTransactionId])
 }
 
 // Kirim TZ: kirim nimaga bog'langan — chek (DEAL), sotuv (SALE) yoki qarz kartochkasi (DEBT). Bitta kirim bir nechta qatorga bo'linadi.
@@ -1132,6 +1173,8 @@ model DdsLink {
   saleId           String?
   debtCardId       String?
   amount           Decimal
+  // Provayder to'lovi: pul qaysi oy hisobidan olindi (bo'sh — to'lovning o'z oyi)
+  fromYm           String?
   createdAt        DateTime       @default(now())
 
   @@index([ddsTransactionId])
@@ -1215,6 +1258,7 @@ model ProviderScheme {
   counterparty String?
   payDays      Int?
   validFrom    DateTime?
+  validTo      DateTime?
   isActive     Boolean   @default(true)
   note         String?
   createdAt    DateTime  @default(now())

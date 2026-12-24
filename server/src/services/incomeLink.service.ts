@@ -13,7 +13,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { LedgerError } from './ledgerError';
-import { allocateLump, allocateOldestFirst, calcShareAmount, isQodirStore, isRbStoreName, resolveShareScheme, splitSubtypes } from './calculation.service';
+import { allocateLump, allocateOldestFirst, calcShareAmount, isMonthKey, isQodirStore, isRbStoreName, monthRange, nextMonthKey, paymentBuckets, providerMonthRows, resolveShareScheme, splitSubtypes, tashkentMonthKey } from './calculation.service';
 import { loadShareSchemes } from './profitRules.service';
 
 type Db = Prisma.TransactionClient | typeof prisma;
@@ -30,7 +30,7 @@ export const RETURN_DIFF_TOLERANCE = 0.01;
  * noyabr cheklari alohida ko'chirish bosqichida). Avtotestda cheklanmaydi (testlar eski sanalar bilan yozadi).
  */
 export const INCOME_LINK_START_YMD = '2026-11-01'; // TZ 13.12.2026: noyabr va dekabr cheklari ham kutilgan kirimga kiradi
-const linkStartDate = () => (process.env.VITEST ? undefined : new Date(`${INCOME_LINK_START_YMD}T00:00:00+05:00`));
+export const linkStartDate = () => (process.env.VITEST ? undefined : new Date(`${INCOME_LINK_START_YMD}T00:00:00+05:00`));
 
 /** Kontragentga tegishli do'kon/provayder nomlari (kichik harfda): o'z nomi + matchNames (vergul bilan) */
 export function counterpartyNames(cp: { name: string; matchNames?: string | null }): string[] {
@@ -282,8 +282,10 @@ export interface LinkPlan {
   shareLock?: { pct: number; counterparty: string; deals: { dealId: string; amount: number }[] } | null;
   /** Umumiy summa: oldingi avans kirimlarining shu paytda yopilgan cheklarga bog'lanishi */
   advanceLinks?: { ddsTransactionId: string; dealId: string; amount: number }[];
-  /** Umumiy summa: to'lovdan keyin qolgan qarz */
+  /** Umumiy summa: to'lovdan keyin shu oyda qolgan qarz */
   debtLeft?: number;
+  /** Umumiy summa: to'lov qaysi oy uchun ("2026-12") */
+  month?: string;
 }
 
 /**
@@ -367,27 +369,52 @@ export async function planDealLinks(
   };
 }
 
-/** Kontragent avansi: provayder to'lovi kirimlarining cheklarga bog'lanmagan qismi (eng eskisi birinchi) */
-export async function counterpartyAdvances(cpId: string, db: Db = prisma) {
+/**
+ * Kontragent avansi OY bo'yicha: provayder to'lovi kirimlarining cheklarga bog'lanmagan qismi (eng eskisi birinchi).
+ * Bitta to'lov ikki qatorda chiqishi mumkin (bir qismi keyingi oyga o'tkazilgan bo'lsa). `ym` berilsa — faqat shu oy.
+ */
+export async function counterpartyAdvances(cpId: string, db: Db = prisma, ym?: string) {
   const txs = await db.ddsTransaction.findMany({
     where: { counterpartyId: cpId, type: 'INCOME', incomeType: { in: ['PROVIDER_RETURN', 'CASH_FOR_GOODS'] }, stornedAt: null, stornoOfId: null },
-    orderBy: { dateTime: 'asc' },
-    select: { id: true, txNumber: true, dateTime: true, amount: true, links: { where: { kind: 'DEAL' }, select: { amount: true } } },
+    orderBy: [{ dateTime: 'asc' }, { txNumber: 'asc' }],
+    select: {
+      id: true, txNumber: true, dateTime: true, amount: true, payMonth: true,
+      links: { where: { kind: 'DEAL' }, select: { amount: true, fromYm: true } },
+      carries: { select: { fromYm: true, toYm: true, amount: true } },
+    },
   });
-  const rows = txs
-    .map((t) => ({ id: t.id, txNumber: t.txNumber, dateTime: t.dateTime, amount: Number(t.amount), free: r2(Number(t.amount) - t.links.reduce((s, l) => s + Number(l.amount), 0)) }))
-    .filter((t) => t.free > 0.5);
+  const rows = txs.flatMap((t) =>
+    [...paymentBuckets({
+      ...t, amount: Number(t.amount),
+      links: t.links.map((l) => ({ amount: Number(l.amount), fromYm: l.fromYm })),
+      carries: t.carries.map((c) => ({ ...c, amount: Number(c.amount) })),
+    })].map(([month, b]) => ({ id: t.id, txNumber: t.txNumber, dateTime: t.dateTime, amount: Number(t.amount), ym: month, free: b.free }))
+  ).filter((r) => r.free > 0.5 && (!ym || r.ym === ym));
   return { rows, total: r2(rows.reduce((s, r) => s + r.free, 0)) };
 }
 
+/** To'lov oyi: "2026-12". Berilmasa — to'lov sanasining oyi. Boshlanishidan oldingi va juda keyingi oy — xato */
+export function payMonthOf(raw: unknown, paidAt: Date): string {
+  if (raw === undefined || raw === null || raw === '') return tashkentMonthKey(paidAt);
+  if (!isMonthKey(raw)) throw new LedgerError("\"Qaysi oy uchun\" noto'g'ri (masalan 2026-12)");
+  if (!process.env.VITEST && (raw < INCOME_LINK_START_YMD.slice(0, 7) || raw > nextMonthKey(tashkentMonthKey(new Date())))) {
+    throw new LedgerError(`"Qaysi oy uchun": ${INCOME_LINK_START_YMD.slice(0, 7)} dan keyingi oygacha tanlanadi`);
+  }
+  return raw;
+}
+
 /**
- * Umumiy summa bilan to'lov (egasi, 23.12.2026: Uzum, Rebus): chek tanlanmaydi — summa kontragentning umumiy qarzidan
- * ayriladi (ichkarida eng eski chekdan yopiladi, hisobotlar ishlashi uchun), ortgani — oldindan to'lov. Izoh va tasdiq shart emas.
+ * Umumiy summa bilan to'lov (egasi 23.12.2026; oyma-oy — TZ 24.12.2026): chek tanlanmaydi. Pul FAQAT tanlangan oy cheklarini
+ * eng eskisidan yopadi, ortgani shu oyning avansi. Boshqa oyga o'zi o'tmaydi (`carryAdvance`). Izoh va tasdiq shart emas.
  */
-export async function planLumpPayment(db: Db, input: { cp: { id: string; name: string; matchNames?: string | null; returnPct?: unknown }; amount: number }): Promise<LinkPlan> {
+export async function planLumpPayment(
+  db: Db,
+  input: { cp: { id: string; name: string; matchNames?: string | null; returnPct?: unknown }; amount: number; month: string }
+): Promise<LinkPlan> {
+  const { start, end } = monthRange(input.month);
   const [deals, adv] = await Promise.all([
-    providerDeals(input.cp, { onlyUnpaid: true, from: linkStartDate() }, db),
-    counterpartyAdvances(input.cp.id, db),
+    providerDeals(input.cp, { onlyUnpaid: true, from: start, to: end }, db),
+    counterpartyAdvances(input.cp.id, db, input.month),
   ]);
   const r = allocateLump(input.amount, adv.rows, deals.filter((d) => !d.sold).map((d) => ({ id: d.dealId, left: d.left, date: d.date })));
   return {
@@ -398,10 +425,11 @@ export async function planLumpPayment(db: Db, input: { cp: { id: string; name: s
     diff: r2(input.amount - r.debt),
     advance: r.prepaid,
     debtLeft: r.debtLeft,
+    month: input.month,
   };
 }
 
-/** "Avansni taqsimlash": kontragent avansini tanlangan cheklarga (eng eskisi birinchi) bog'laydi */
+/** "Avansni taqsimlash": kontragent avansini tanlangan cheklarga (eng eskisi birinchi) bog'laydi — har oy avansi faqat o'z oyi cheklariga */
 export async function allocateAdvanceInTx(
   tx: Prisma.TransactionClient,
   cp: { id: string; name: string; matchNames?: string | null; returnPct?: unknown },
@@ -412,23 +440,17 @@ export async function allocateAdvanceInTx(
   const all = await providerDeals(cp, { onlyUnpaid: true, from: linkStartDate() }, tx);
   const chosen = all.filter((d) => dealIds.includes(d.dealId) && !d.sold);
   if (!chosen.length) throw new LedgerError("Qoldig'i bor chek tanlanmagan");
-  const plan = allocateOldestFirst(adv.total, chosen.map((c) => ({ id: c.dealId, left: c.left, date: c.date })));
-  // Har chek bo'lagini avans kirimlaridan (eng eskisidan) yopamiz
-  const pool = adv.rows.map((r) => ({ ...r }));
-  let created = 0;
-  for (const part of plan.parts) {
-    let need = part.amount;
-    for (const src of pool) {
-      if (need <= 0.004) break;
-      const take = r2(Math.min(need, src.free));
-      if (take <= 0) continue;
-      await tx.ddsLink.create({ data: { ddsTransactionId: src.id, kind: 'DEAL', dealId: part.id, amount: take } });
-      src.free = r2(src.free - take);
-      need = r2(need - take);
-      created++;
-    }
-  }
-  return { links: created, allocated: r2(adv.total - plan.rest), left: plan.rest };
+  const data = [...new Set(chosen.map((d) => tashkentMonthKey(d.date)))].flatMap((ym) =>
+    allocateLump(
+      0,
+      adv.rows.filter((r) => r.ym === ym),
+      chosen.filter((d) => tashkentMonthKey(d.date) === ym).map((d) => ({ id: d.dealId, left: d.left, date: d.date }))
+    ).advanceLinks.map((l) => ({ ...l, kind: 'DEAL', fromYm: ym }))
+  );
+  if (!data.length) throw new LedgerError("Tanlangan cheklar oyida avans yo'q — boshqa oy avansi avval \"Qoldiqni keyingi oyga o'tkazish\" bilan o'tkaziladi");
+  await tx.ddsLink.createMany({ data });
+  const allocated = r2(data.reduce((s, l) => s + l.amount, 0));
+  return { links: data.length, allocated, left: r2(adv.total - allocated) };
 }
 
 /**
@@ -484,8 +506,8 @@ export async function applyLinksInTx(
   }
   // Chek bog'lanishlari bitta so'rov bilan (umumiy summa yuzlab chekni yopishi mumkin — tranzaksiya vaqti tugamasin)
   const dealRows = [
-    ...links.filter((l) => l.kind === 'DEAL').map((l) => ({ ddsTransactionId: dds.id, kind: 'DEAL' as const, dealId: l.dealId || null, amount: l.amount })),
-    ...(input.plan?.advanceLinks || []).map((l) => ({ ddsTransactionId: l.ddsTransactionId, kind: 'DEAL' as const, dealId: l.dealId, amount: l.amount })),
+    ...links.filter((l) => l.kind === 'DEAL').map((l) => ({ ddsTransactionId: dds.id, kind: 'DEAL' as const, dealId: l.dealId || null, amount: l.amount, fromYm: input.plan?.month || null })),
+    ...(input.plan?.advanceLinks || []).map((l) => ({ ddsTransactionId: l.ddsTransactionId, kind: 'DEAL' as const, dealId: l.dealId, amount: l.amount, fromYm: input.plan?.month || null })),
   ];
   if (dealRows.length) await tx.ddsLink.createMany({ data: dealRows });
   for (const l of links.filter((x) => x.kind !== 'DEAL')) {
@@ -553,10 +575,16 @@ export async function linkOptions(
     buyer: Awaited<ReturnType<typeof buyerOfCounterparty>>;
     /** Oldindan to'lov (cheklarga hali yozilmagan pul) — umumiy summa rejimida qarzdan ayrib ko'rsatiladi */
     advance: number;
-  } = { deals: [], debtCards: [], buyer: null, advance: 0 };
-  if (typeCode === 'PROVIDER_RETURN') out.advance = (await counterpartyAdvances(cp.id)).total;
+    /** Umumiy summa rejimi: qarz oylar bo'yicha (TZ 24.12.2026) */
+    months: ReturnType<typeof providerMonthRows>['rows'];
+  } = { deals: [], debtCards: [], buyer: null, advance: 0, months: [] };
   if (typeCode === 'PROVIDER_RETURN' || typeCode === 'CASH_FOR_GOODS') {
-    const own = (await providerDeals(cp, { onlyUnpaid: true, from: linkStartDate() })).filter((d) => !d.sold);
+    const [allOwn, adv] = await Promise.all([providerDeals(cp, { from: linkStartDate() }), counterpartyAdvances(cp.id)]);
+    const own = allOwn.filter((d) => !d.sold && d.left > 0.5);
+    if (typeCode === 'PROVIDER_RETURN') {
+      out.advance = adv.total;
+      out.months = providerMonthRows(allOwn.filter((d) => !d.sold), adv.rows).rows;
+    }
     if (opts.otherDeals) {
       // O'z cheklari tepada, boshqa kontragentlarniki — pastda ("foreign" belgisi bilan)
       const ownIds = new Set(own.map((d) => d.dealId));

@@ -2085,6 +2085,7 @@ export interface ShareSchemeItem {
   /** Kutish muddati (kun) — chek sanasi + shu kun: muddati o'tgan ulush */
   payDays?: number | null;
   validFrom?: Date | string | null;
+  validTo?: Date | string | null;
   isActive?: boolean;
 }
 
@@ -2138,7 +2139,8 @@ export function resolveShareScheme(
     if (rs && rs !== s && rs !== sRaw) continue;
     if (rp && rp !== p && rp !== pRaw) continue;
     const from = toTime(it.validFrom) ?? -Infinity;
-    if (from > at) continue;
+    const until = toTime(it.validTo);
+    if (from > at || (until !== null && at > until)) continue;
     const score = rs && rp ? 3 : rp ? 2 : 1;
     if (!best || score > best.score || (score === best.score && from > best.from)) best = { score, from, item: it };
   }
@@ -2319,6 +2321,123 @@ export function allocateLump(
   }
   const net = round2(debt - oldAdvance - amount);
   return { newLinks, advanceLinks, debt, oldAdvance, debtLeft: Math.max(0, net), prepaid: Math.max(0, round2(-net)) };
+}
+
+// ─────────────── Provayder qarzi oyma-oy (TZ 24.12.2026) ───────────────
+
+/** "2026-12" → oy chegaralari (Toshkent) */
+export function monthRange(ym: string): { start: Date; end: Date } {
+  const [y, m] = ym.split('-').map(Number);
+  const next = nextMonthKey(ym);
+  return { start: new Date(`${y}-${String(m).padStart(2, '0')}-01T00:00:00+05:00`), end: new Date(new Date(`${next}-01T00:00:00+05:00`).getTime() - 1) };
+}
+export function nextMonthKey(ym: string): string {
+  const [y, m] = ym.split('-').map(Number);
+  return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
+}
+export const isMonthKey = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(v);
+
+/**
+ * To'lov puli oylar bo'yicha: pul o'z oyiga (payMonth, bo'sh — to'lov sanasi oyi) tushadi; boshqa oyga faqat qo'lda
+ * o'tkazma (carries) bilan ko'chadi; bog'lanish pulni `fromYm` oyidan (bo'sh — o'z oyidan) ishlatadi.
+ */
+export function paymentBuckets(t: {
+  payMonth?: string | null;
+  dateTime: Date | string;
+  amount: number;
+  links: { amount: number; fromYm?: string | null }[];
+  carries: { fromYm: string; toYm: string; amount: number }[];
+}): Map<string, { amount: number; free: number }> {
+  const home = t.payMonth || tashkentMonthKey(new Date(t.dateTime));
+  const out = new Map<string, { amount: number; free: number }>();
+  const add = (ym: string, amount: number, free: number) => {
+    const b = out.get(ym) || { amount: 0, free: 0 };
+    out.set(ym, { amount: round2(b.amount + amount), free: round2(b.free + free) });
+  };
+  add(home, t.amount, t.amount);
+  for (const c of t.carries) {
+    add(c.fromYm, -c.amount, -c.amount);
+    add(c.toYm, c.amount, c.amount);
+  }
+  for (const l of t.links) add(l.fromYm || home, 0, -l.amount);
+  return out;
+}
+
+/** Bitta oy: to'lovlar (berilgan tartibda) shu oy cheklarini eng eskisidan yopadi. `pool` — to'lov yopa oladigan cheklar */
+export function distributeMonth(
+  payments: { id: string; amount: number; pool: Set<string> }[],
+  deals: { id: string; left: number; date: Date | string }[]
+) {
+  const left = new Map(deals.map((d) => [d.id, d.left]));
+  const links: { ddsTransactionId: string; dealId: string; amount: number }[] = [];
+  let rest = 0;
+  for (const p of payments) {
+    const r = allocateOldestFirst(p.amount, deals.filter((d) => p.pool.has(d.id)).map((d) => ({ ...d, left: left.get(d.id)! })));
+    for (const x of r.parts) {
+      links.push({ ddsTransactionId: p.id, dealId: x.id, amount: x.amount });
+      left.set(x.id, round2(left.get(x.id)! - x.amount));
+    }
+    rest = round2(rest + r.rest);
+  }
+  return { links, rest };
+}
+
+/**
+ * Oylar jadvali: berishi kerak / to'langan / avans / qarz. Shu oyning bo'sh avansi shu oy qarzidan ayriladi (keyingi
+ * oyga O'TMAYDI), shuning uchun har qatorda: berishi kerak − to'langan = qarz.
+ */
+export function providerMonthRows(
+  deals: { date: Date | string; expected: number; left: number }[],
+  advances: { ym: string; free: number }[]
+) {
+  const map = new Map<string, { count: number; expected: number; left: number; free: number }>();
+  const at = (ym: string) => {
+    if (!map.has(ym)) map.set(ym, { count: 0, expected: 0, left: 0, free: 0 });
+    return map.get(ym)!;
+  };
+  for (const d of deals) {
+    const r = at(tashkentMonthKey(new Date(d.date)));
+    r.count++;
+    r.expected += d.expected;
+    r.left += Math.max(0, d.left);
+  }
+  for (const a of advances) at(a.ym).free += a.free;
+  const rows = [...map.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .map(([ym, r]) => {
+      const debt = round2(Math.max(0, r.left - r.free));
+      return { ym, count: r.count, expected: round2(r.expected), paid: round2(r.expected - debt), advance: round2(Math.max(0, r.free - r.left)), debt };
+    });
+  const sum = (k: 'count' | 'expected' | 'paid' | 'advance' | 'debt') => round2(rows.reduce((s, r) => s + r[k], 0));
+  return { rows, totals: { count: sum('count'), expected: sum('expected'), paid: sum('paid'), advance: sum('advance'), debt: sum('debt') } };
+}
+
+/**
+ * Kontragent foizi sana oralig'ida ("16.12 dan Rebus — 85%"): shu kontragentning har foizli sxemasidan (PERCENT/MINUS)
+ * shu davr uchun nusxa yasaladi va ro'yxat BOSHIGA qo'yiladi — resolveShareScheme teng holatda birinchisini oladi.
+ */
+export function withCounterpartyRates(
+  schemes: ShareSchemeItem[],
+  rates: { counterparty: string; pct: number; validFrom?: Date | string | null; validTo?: Date | string | null }[]
+): ShareSchemeItem[] {
+  if (!rates.length) return schemes;
+  const start = (v?: Date | string | null) => toTime(v) ?? -Infinity;
+  const derived: ShareSchemeItem[] = [];
+  for (const r of [...rates].sort((a, b) => (start(a.validFrom) === start(b.validFrom) ? 0 : start(b.validFrom) > start(a.validFrom) ? 1 : -1))) {
+    for (const s of schemes) {
+      if (s.kind !== 'PERCENT' && s.kind !== 'MINUS') continue;
+      if (schemeKey(s.counterparty) !== schemeKey(r.counterparty)) continue;
+      const until = [toTime(s.validTo), toTime(r.validTo)].filter((x): x is number => x !== null);
+      derived.push({
+        ...s,
+        kind: 'PERCENT',
+        value: r.pct,
+        validFrom: start(s.validFrom) > start(r.validFrom) ? s.validFrom : r.validFrom ?? null,
+        validTo: until.length ? new Date(Math.min(...until)) : null,
+      });
+    }
+  }
+  return [...derived, ...schemes];
 }
 
 /** O'xshash ismlar (TZ 13.12.2026: "Umirzoq", "umirzoq", "Umarzoq" — xaridor takrorlanmasin): kalit teng, biri ikkinchisini o'z ichiga oladi yoki 2 harfdan kam farq */

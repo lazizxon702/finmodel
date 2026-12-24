@@ -6,7 +6,9 @@ import { Response, Router } from 'express';
 import { Role } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { authenticateToken, AuthRequest, requireRoles } from '../middleware/auth.middleware';
-import { SHARE_SCHEME_KINDS } from '../services/calculation.service';
+import { SHARE_SCHEME_KINDS, tashkentMonthKey } from '../services/calculation.service';
+import { assertPeriodWritable } from '../services/period.service';
+import { applyRateInTx, planRateApply } from '../services/providerMonths.service';
 
 const router = Router();
 const READ_ROLES: Role[] = [Role.ADMIN, Role.CFO, Role.MANAGER, Role.COO, Role.VIEWER, Role.CASHIER];
@@ -17,6 +19,10 @@ const dayStart = (v: unknown): Date | null => {
   const s = String(v).slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) throw new Error("Sana noto'g'ri (YYYY-MM-DD)");
   return new Date(`${s}T00:00:00+05:00`);
+};
+const dayEnd = (v: unknown): Date | null => {
+  const d = dayStart(v);
+  return d ? new Date(d.getTime() + 86_400_000 - 1) : null;
 };
 /** 87 yoki 0.87 → 0.87; 1.5 → 0.015 (MINUS uchun ham foizda kiritiladi) */
 const pctOf = (v: unknown): number => {
@@ -39,6 +45,7 @@ const schemeView = (r: any) => ({
   counterparty: r.counterparty,
   payDays: r.payDays,
   validFrom: r.validFrom,
+  validTo: r.validTo,
   isActive: r.isActive,
   note: r.note,
   updatedAt: r.updatedAt,
@@ -57,6 +64,8 @@ function parseScheme(body: any, partial = false) {
   if (body.counterparty !== undefined) data.counterparty = String(body.counterparty || '').trim() || null;
   if (body.payDays !== undefined) data.payDays = body.payDays === '' || body.payDays === null ? null : Math.max(0, Math.round(Number(body.payDays) || 0));
   if (body.validFrom !== undefined) data.validFrom = dayStart(body.validFrom);
+  if (body.validTo !== undefined) data.validTo = dayEnd(body.validTo);
+  if (data.validFrom && data.validTo && data.validFrom > data.validTo) throw new Error("Tugash sanasi boshlanishidan oldin");
   if (body.isActive !== undefined) data.isActive = Boolean(body.isActive);
   if (body.note !== undefined) data.note = String(body.note || '').trim() || null;
   return data;
@@ -94,6 +103,78 @@ router.put('/:id', authenticateToken, requireRoles(EDIT_ROLES), async (req: Auth
 router.get('/:id/history', authenticateToken, requireRoles(READ_ROLES), async (req, res: Response) => {
   const rows = await prisma.auditLog.findMany({ where: { entity: 'ProviderScheme', entityId: req.params.id }, orderBy: { createdAt: 'desc' }, include: { user: { select: { fullName: true } } } });
   return res.json(rows.map((r: any) => ({ at: r.createdAt, by: r.user?.fullName || null, action: r.action, old: r.oldValues, new: r.newValues })));
+});
+
+// ── Kontragent foizi sana oralig'i bo'yicha (TZ 24.12.2026: "16.12 dan Rebus — 85%") ──
+const cpRateView = (r: any) => ({
+  id: r.id, counterpartyId: r.counterpartyId, counterpartyName: r.counterparty?.name || null,
+  pct: Math.round(Number(r.pct) * 10000) / 100, validFrom: r.validFrom, validTo: r.validTo, note: r.note, isActive: r.isActive,
+});
+const RATE_INCLUDE = { counterparty: { select: { name: true } } } as const;
+
+router.get('/counterparty-rates', authenticateToken, requireRoles(READ_ROLES), async (_req, res: Response) => {
+  const rows = await prisma.counterpartyRate.findMany({ where: { isActive: true }, include: RATE_INCLUDE, orderBy: [{ validFrom: 'desc' }, { createdAt: 'desc' }] });
+  return res.json(rows.map(cpRateView));
+});
+
+router.post('/counterparty-rates', authenticateToken, requireRoles(EDIT_ROLES), async (req: AuthRequest, res: Response) => {
+  try {
+    const b = req.body || {};
+    const cp = await prisma.counterparty.findUnique({ where: { id: String(b.counterpartyId || '') } });
+    if (!cp) throw new Error('Provayderni tanlang');
+    const pct = pctOf(b.pct);
+    if (!(pct > 0)) throw new Error('Foizni kiriting');
+    const validFrom = dayStart(b.validFrom);
+    const validTo = dayEnd(b.validTo);
+    if (!validFrom) throw new Error('Boshlanish sanasini kiriting');
+    if (validTo && validFrom > validTo) throw new Error('Tugash sanasi boshlanishidan oldin');
+    const row = await prisma.counterpartyRate.create({ data: { counterpartyId: cp.id, pct, validFrom, validTo, note: String(b.note || '').trim() || null }, include: RATE_INCLUDE });
+    await audit(req.user!.id, 'CounterpartyRate', row.id, 'CREATE', null, cpRateView(row));
+    return res.status(201).json(cpRateView(row));
+  } catch (e: any) {
+    return res.status(400).json({ error: e.message || 'Xatolik' });
+  }
+});
+
+// Foizni o'chirish: yangi cheklarga ta'sir qilmaydi, oldin hisoblangan cheklar o'zgarmaydi
+router.delete('/counterparty-rates/:id', authenticateToken, requireRoles(EDIT_ROLES), async (req: AuthRequest, res: Response) => {
+  const row = await prisma.counterpartyRate.findUnique({ where: { id: req.params.id }, include: RATE_INCLUDE });
+  if (!row) return res.status(404).json({ error: 'Topilmadi' });
+  await prisma.counterpartyRate.update({ where: { id: row.id }, data: { isActive: false } });
+  await audit(req.user!.id, 'CounterpartyRate', row.id, 'DELETE', cpRateView(row), null);
+  return res.json({ success: true });
+});
+
+// GET .../apply — nechta eski chek o'zgaradi (yozilmaydi); POST .../apply — yozadi va shu oylar to'lovlarini qayta taqsimlaydi
+const rateById = (id: string) => prisma.counterpartyRate.findFirst({ where: { id, isActive: true }, include: RATE_INCLUDE });
+const applyView = ({ items, ...p }: Awaited<ReturnType<typeof planRateApply>>) => ({ ...p, deals: items.map((i) => i.dealNumber) });
+
+router.get('/counterparty-rates/:id/apply', authenticateToken, requireRoles(EDIT_ROLES), async (req: AuthRequest, res: Response) => {
+  const rate = await rateById(req.params.id);
+  if (!rate) return res.status(404).json({ error: 'Topilmadi' });
+  return res.json(applyView(await planRateApply(prisma, rate)));
+});
+
+router.post('/counterparty-rates/:id/apply', authenticateToken, requireRoles(EDIT_ROLES), async (req: AuthRequest, res: Response) => {
+  try {
+    const rate = await rateById(req.params.id);
+    if (!rate) return res.status(404).json({ error: 'Topilmadi' });
+    const preview = await planRateApply(prisma, rate);
+    if (Number(req.body?.expectedCount) !== preview.count) return res.status(409).json({ error: "Cheklar soni o'zgardi — qayta tekshiring" });
+    // Davr: tekshiruvdagi oy — sabab bilan, yopilgan oy — yozilmaydi
+    const reason = typeof req.body?.periodReason === 'string' ? req.body.periodReason : null;
+    const seen = new Set<string>();
+    for (const d of preview.items) {
+      const ym = tashkentMonthKey(d.date);
+      if (!seen.has(ym)) await assertPeriodWritable(d.date, { role: req.user!.role, reason });
+      seen.add(ym);
+    }
+    const done = await prisma.$transaction((tx) => applyRateInTx(tx, rate), { timeout: 120_000, maxWait: 20_000 });
+    await audit(req.user!.id, 'CounterpartyRate', rate.id, 'APPLY', { deals: done.items.map((i) => [i.dealNumber, i.oldShare]) }, { ...cpRateView(rate), ...applyView(done) });
+    return res.json(applyView(done));
+  } catch (e: any) {
+    return res.status(e.status || 400).json({ error: e.message || 'Xatolik', ...(e.code ? { code: e.code } : {}) });
+  }
 });
 
 // ── Agentlik agent foizlari ──

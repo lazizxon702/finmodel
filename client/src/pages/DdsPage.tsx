@@ -58,6 +58,7 @@ import { CheckTransferModal, type CheckTransferResult } from '../components/dds/
 import { DdsFormModal } from '../components/dds/DdsFormModal';
 import { CashOpeningModal } from '../components/dds/CashOpeningModal';
 import { DayCloseModal } from '../components/dds/DayCloseModal';
+import { monthLabel } from '../services/periods';
 import { IncomeDirectoryModal } from '../components/dds/IncomeDirectoryModal';
 import { DdsEditModal } from '../components/dds/DdsEditModal';
 import { DdsCriteriaModal } from '../components/dds/DdsCriteriaModal';
@@ -100,7 +101,7 @@ const dealList = (links: { dealNumber?: number | null }[]) => {
 
 export const DdsPage: React.FC = () => {
   const { user } = useAuth();
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
   const role = user?.role || '';
   const isAdmin = role === 'ADMIN';
   const canWrite = DDS_WRITE_ROLES.includes(role);
@@ -274,8 +275,8 @@ export const DdsPage: React.FC = () => {
         ? t('ddsPage.saved_agent', { tx: created.txNumber, count: created.linked.agentDeals })
         : created?.linked?.debtLeft != null
         ? created.linked.advance > 0
-          ? t('ddsPage.saved_lump_prepaid', { tx: created.txNumber, advance: formatMoney(created.linked.advance) })
-          : t('ddsPage.saved_lump', { tx: created.txNumber, left: formatMoney(created.linked.debtLeft) })
+          ? t('ddsPage.saved_lump_prepaid', { tx: created.txNumber, month: monthLabel(created.linked.payMonth, language), advance: formatMoney(created.linked.advance) })
+          : t('ddsPage.saved_lump', { tx: created.txNumber, month: monthLabel(created.linked.payMonth, language), left: formatMoney(created.linked.debtLeft) })
         : created?.linked?.advance > 0
         ? t('ddsPage.saved_advance', { tx: created.txNumber, deals: created.linked.deals || 0, advance: formatMoney(created.linked.advance) })
         : t('ddsPage.saved', { tx: created?.txNumber || '' }),

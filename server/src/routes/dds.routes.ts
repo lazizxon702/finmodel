@@ -1,4 +1,5 @@
 import { AGENT_PAYOUT_CATEGORY, agencyDeals, applyAgentLinksInTx, planAgentPayout } from '../services/agentPayout.service';
+import { carryAdvanceInTx, providerMonthDetail, providerMonths } from '../services/providerMonths.service';
 import { Router, Response, NextFunction } from 'express';
 import { AccountType, DdsSource, ExpenseCategoryType, Prisma, Role, TransactionType } from '@prisma/client';
 import { prisma } from '../lib/prisma';
@@ -58,6 +59,7 @@ import {
   cleanProof,
   linkOptions,
   planDealLinks,
+  payMonthOf,
   planLumpPayment,
   parseOverridePct,
   rbStoreNames,
@@ -653,7 +655,7 @@ router.post('/', authenticateToken, requireRoles(WRITE_ROLES), async (req: AuthR
         const overridePct = parseOverridePct(body.returnPct);
         if (overridePct && typeof overridePct === 'object') return res.status(400).json({ error: overridePct.error, code: 'INCOME_RULE' });
         // Umumiy summa (Uzum, Rebus — egasi 23.12.2026): chek tanlanmaydi, qarzdan ayriladi, ortgani oldindan to'lov
-        if (body.lump === true && def.code === 'PROVIDER_RETURN') linkPlan = await planLumpPayment(prisma, { cp: linkPool.cp, amount: amt });
+        if (body.lump === true && def.code === 'PROVIDER_RETURN') linkPlan = await planLumpPayment(prisma, { cp: linkPool.cp, amount: amt, month: payMonthOf(body.payMonth, resolveDateTime(body.dateTime) || new Date()) });
         else linkPlan = await planDealLinks(prisma, {
           overridePct: typeof overridePct === 'number' ? overridePct : null,
           otherDeals: body.otherDeals === true,
@@ -783,6 +785,8 @@ router.post('/', authenticateToken, requireRoles(WRITE_ROLES), async (req: AuthR
           needsReview: !!reviewReason,
           reviewReason,
         });
+        // Provayder to'lovi qaysi oy uchun (TZ 24.12.2026)
+        if (linkPlan?.month) await tx.ddsTransaction.update({ where: { id: row.id }, data: { payMonth: linkPlan.month, lump: true } });
         if (linkCtx) await applyLinksInTx(tx, row, { ...linkCtx, plan: linkPlan, dueDate });
         if (agentPlan) await applyAgentLinksInTx(tx, row.id, agentPlan.links);
         return row;
@@ -842,6 +846,7 @@ router.post('/', authenticateToken, requireRoles(WRITE_ROLES), async (req: AuthR
         expected: linkPlan?.expected ?? null,
         // Umumiy summa rejimi: to'lovdan keyin qolgan qarz
         debtLeft: linkPlan?.debtLeft ?? null,
+        payMonth: linkPlan?.month ?? null,
         agentDeals: agentPlan?.links.length || 0,
       },
       balances,
@@ -1104,6 +1109,48 @@ router.post('/advances/allocate', authenticateToken, requireRoles(WRITE_ROLES), 
     return res.json(result);
   } catch (error: any) {
     return sendError(res, error, 'Avansni taqsimlashda xatolik');
+  }
+});
+
+// ── Provayder qarzi oyma-oy (TZ 24.12.2026) ──
+const providerOf = async (id: unknown) => {
+  const cp = await prisma.counterparty.findUnique({ where: { id: String(id || '') } });
+  if (!cp || cp.group !== 'PROVIDER') throw new LedgerError('Provayder topilmadi', 404);
+  return cp;
+};
+const MONTH_READ_ROLES: Role[] = [...WRITE_ROLES, Role.COO, Role.VIEWER];
+
+// GET /api/dds/provider-months?counterpartyId= — oylar jadvali; &month=2026-12 — shu oy cheklari va to'lovlari
+router.get('/provider-months', authenticateToken, requireRoles(MONTH_READ_ROLES), async (req: AuthRequest, res: Response) => {
+  try {
+    if (!req.query.counterpartyId) {
+      const rows = await prisma.counterparty.findMany({ where: { group: 'PROVIDER', isActive: true }, orderBy: { name: 'asc' }, select: { id: true, name: true } });
+      return res.json({ providers: rows });
+    }
+    const cp = await providerOf(req.query.counterpartyId);
+    return res.json(req.query.month ? await providerMonthDetail(cp, String(req.query.month)) : await providerMonths(cp));
+  } catch (error: any) {
+    return sendError(res, error, "Oylar bo'yicha qarzni yuklashda xatolik");
+  }
+});
+
+// POST /api/dds/provider-months/carry { counterpartyId, month, date, note } — "Qoldiqni keyingi oyga o'tkazish" (pul harakati yaratilmaydi)
+router.post('/provider-months/carry', authenticateToken, requireRoles(STORNO_ROLES), async (req: AuthRequest, res: Response) => {
+  try {
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const cp = await providerOf(body.counterpartyId);
+    const date = resolveDateTime(body.date) || new Date();
+    const result = await prisma.$transaction(
+      (tx) => carryAdvanceInTx(tx, cp, { ym: String(body.month || ''), date, note: String(body.note || ''), userId: req.user!.id }),
+      { timeout: 30_000 }
+    );
+    await prisma.auditLog
+      .create({ data: { userId: req.user!.id, entity: 'Counterparty', entityId: cp.id, action: 'ADVANCE_CARRY', newValues: { ...result, date, note: String(body.note || '').trim() } as any } })
+      .catch(() => undefined);
+    emitRealtime('dds:updated', {});
+    return res.json(result);
+  } catch (error: any) {
+    return sendError(res, error, "Qoldiqni o'tkazishda xatolik");
   }
 });
 

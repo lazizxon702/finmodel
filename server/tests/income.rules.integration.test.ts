@@ -292,7 +292,7 @@ describe.skipIf(!LOCAL)('Kirim TZ — yo\'llar (faqat lokal baza)', () => {
       });
     const ids: string[] = [];
     const pay = (amount: number) =>
-      call('POST', '/api/dds', 'CASHIER', { type: 'INCOME', account: 'CASH', incomeType: 'PROVIDER_RETURN', incomeSubtype: 'Rebus', counterpartyId: cp.id, amount, lump: true });
+      call('POST', '/api/dds', 'CASHIER', { type: 'INCOME', account: 'CASH', incomeType: 'PROVIDER_RETURN', incomeSubtype: 'Rebus', counterpartyId: cp.id, amount, lump: true, payMonth: '2001-06' });
     try {
       ids.push((await mk(1)).id, (await mk(2)).id);
       const a = await pay(1_500_000);
@@ -306,6 +306,16 @@ describe.skipIf(!LOCAL)('Kirim TZ — yo\'llar (faqat lokal baza)', () => {
       expect(o.json.advance).toBe(300_000);
       const c = await pay(200_000);
       expect(c.json.linked).toMatchObject({ debtLeft: 500_000, advance: 0 });
+      // Oyma-oy (TZ 24.12.2026): iyul puli iyun qarziga tegmaydi, ortig'i iyul avansi; keyingi oyga faqat qo'lda o'tadi
+      const months = async () => (await call('GET', `/api/dds/provider-months?counterpartyId=${cp.id}`, 'CASHIER')).json.rows;
+      const july = await call('POST', '/api/dds', 'CASHIER', { type: 'INCOME', account: 'CASH', incomeType: 'PROVIDER_RETURN', incomeSubtype: 'Rebus', counterpartyId: cp.id, amount: 70_000, lump: true, payMonth: '2001-07' });
+      expect(july.json.linked).toMatchObject({ debtLeft: 0, advance: 70_000, payMonth: '2001-07' });
+      expect(await months()).toMatchObject([{ ym: '2001-06', expected: 3_000_000, paid: 2_500_000, debt: 500_000 }, { ym: '2001-07', advance: 70_000 }]);
+      const carry = { counterpartyId: cp.id, month: '2001-07', date: '2001-07-31', note: 'sinov' };
+      expect((await call('POST', '/api/dds/provider-months/carry', 'CASHIER', carry)).status).toBe(403);
+      expect((await call('POST', '/api/dds/provider-months/carry', 'ADMIN', carry)).json).toMatchObject({ toYm: '2001-08', amount: 70_000 });
+      expect((await call('POST', '/api/dds/provider-months/carry', 'ADMIN', carry)).status).toBe(409);
+      expect((await months()).map((r: any) => [r.ym, r.advance])).toEqual([['2001-06', 0], ['2001-08', 70_000]]);
     } finally {
       const mine = await prisma.ddsTransaction.findMany({ where: { counterpartyId: cp.id }, select: { id: true } });
       for (const r of mine) await deleteDds(r.id).catch(() => undefined);

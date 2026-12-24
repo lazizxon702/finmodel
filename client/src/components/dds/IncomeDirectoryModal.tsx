@@ -5,6 +5,8 @@ import { AmountInput } from '../AmountInput';
 import { Button, Field, Input, Modal, SegmentedControl, Select, cn, controlClass } from '../ui';
 import { formatMoney } from '../../utils/format';
 import { apiErrorMessage } from '../dashboard/period';
+import { ProviderMonths } from './ProviderMonths';
+import { ProviderRates } from './ProviderRates';
 
 interface Counterparty {
   id: string;
@@ -33,7 +35,7 @@ interface Props {
   canEdit: boolean;
 }
 
-type Tab = 'cards' | 'providers';
+type Tab = 'cards' | 'months' | 'providers';
 const KINDS: DebtCard['kind'][] = ['THEY_OWE', 'WE_OWE', 'CAPITAL'];
 const dmy = (s: string | null) => (s ? String(s).slice(0, 10).split('-').reverse().join('.') : '—');
 
@@ -110,6 +112,7 @@ export const IncomeDirectoryModal: React.FC<Props> = ({ open, onClose, canEdit }
           onChange={setTab}
           items={[
             { value: 'cards', label: t('incomeDirectory.tab_cards') },
+            { value: 'months', label: t('incomeDirectory.tab_months') },
             { value: 'providers', label: t('incomeDirectory.tab_providers') },
           ]}
         />
@@ -194,8 +197,11 @@ export const IncomeDirectoryModal: React.FC<Props> = ({ open, onClose, canEdit }
           </>
         )}
 
+        {tab === 'months' && <ProviderMonths />}
+
         {tab === 'providers' && (
           <>
+            {canEdit && <ProviderRates providers={providers} />}
             <p className="text-xs leading-relaxed text-fg-muted">{t('incomeDirectory.providers_hint')}</p>
             <div className="max-h-[55vh] space-y-2 overflow-auto">
               {providers.map((cp) => {

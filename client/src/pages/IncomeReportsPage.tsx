@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { ProviderMonths } from '../components/dds/ProviderMonths';
 import axios from 'axios';
 import { ArrowLeft, ChevronDown, ChevronRight, Download, FileBarChart } from 'lucide-react';
 import { useTranslation } from '../context/LanguageContext';
@@ -641,6 +642,10 @@ const ProvidersTab: React.FC<{ period: Params; t: T }> = ({ period, t }) => {
   const { data, loading, error } = useReport<ProvidersData>(PATHS.providers, period, t);
   return (
     <>
+      <Card>
+        <h3 className="mb-3 text-sm font-semibold">{t('incomeDirectory.tab_months')}</h3>
+        <ProviderMonths />
+      </Card>
       <ErrorLine text={error} />
       {loading && !data ? (
         <LoadingBlock />
