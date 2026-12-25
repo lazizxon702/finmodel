@@ -35,8 +35,8 @@ export interface AgentPayoutState {
   period: string | null;
 }
 
-interface AgentDebt {
-  totals: { count: number; expected: number; paid: number; advance: number; debt: number };
+interface AgentsDebt {
+  agents: { id: string; name: string; count: number; debt: number; advance: number }[];
   others: { ym: string; debt: number; advance: number }[];
 }
 
@@ -67,7 +67,7 @@ export const AgentPayoutPicker: React.FC<Props> = ({ value, onChange, onDeals, d
   const [agencies, setAgencies] = useState<{ id: string; name: string }[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState(false);
-  const [debt, setDebt] = useState<AgentDebt | null>(null);
+  const [debt, setDebt] = useState<AgentsDebt | null>(null);
   const periodLabel = usePeriodLabel();
   const period = value.period || defaultPeriod;
 
@@ -102,20 +102,20 @@ export const AgentPayoutPicker: React.FC<Props> = ({ value, onChange, onDeals, d
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value.agencyId, value.onlyReceived, value.lump]);
 
-  // Umumiy summa: tanlangan davr bo'yicha agentga qarzimiz
+  // Umumiy summa: tanlangan davr bo'yicha hamma agentlarga qarzimiz (ro'yxat va jami)
   useEffect(() => {
     setDebt(null);
-    if (!value.agencyId || !value.lump) return;
+    if (!value.lump) return;
     let cancelled = false;
     setLoadError(false);
     axios
-      .get('/api/dds/agent-months', { params: { agencyId: value.agencyId, period } })
+      .get('/api/dds/agent-months', { params: { period } })
       .then((res) => !cancelled && setDebt(res.data))
       .catch(() => !cancelled && setLoadError(true));
     return () => {
       cancelled = true;
     };
-  }, [value.agencyId, value.lump, period]);
+  }, [value.lump, period]);
 
   const items: ChecklistItem[] = useMemo(
     () =>
@@ -145,9 +145,11 @@ export const AgentPayoutPicker: React.FC<Props> = ({ value, onChange, onDeals, d
   const selectedLeft = agentSelectedLeft(deals, value.dealIds);
   const manualSum = manualTotal(value.dealIds, value.amounts);
   const over = amount > selectedLeft + 0.5;
-  const agencyName = agencies.find((a) => a.id === value.agencyId)?.name || '';
-  const net = debt ? Math.round(debt.totals.debt > 0.5 ? debt.totals.debt : -debt.totals.advance) : 0;
-  const after = net - amount;
+  // Summa yozilishi bilan tanlangan agent qatori va jami kamayadi; qarzdan ortig'i — shu davr avansi
+  const total = debt ? debt.agents.reduce((s, a) => s + a.debt, 0) : 0;
+  const picked = debt?.agents.find((a) => a.id === value.agencyId);
+  const pays = picked && amount > 0 ? amount : 0;
+  const covered = Math.min(pays, picked?.debt || 0);
 
   return (
     <div className="space-y-3 rounded-control border border-line bg-surface-2/50 p-3">
@@ -156,7 +158,7 @@ export const AgentPayoutPicker: React.FC<Props> = ({ value, onChange, onDeals, d
           id="dds-ap-agency"
           value={value.agencyId}
           disabled={disabled}
-          onChange={(e) => onChange({ agencyId: e.target.value, dealIds: [], amounts: {}, period: null })}
+          onChange={(e) => onChange({ agencyId: e.target.value, dealIds: [], amounts: {} })}
         >
           <option value="">{t('ddsPage.inc_choose')}</option>
           {agencies.map((a) => (
@@ -166,44 +168,69 @@ export const AgentPayoutPicker: React.FC<Props> = ({ value, onChange, onDeals, d
           ))}
         </Select>
       </Field>
-      {value.agencyId && (
-        <SegmentedControl<'LUMP' | 'DEALS'>
-          ariaLabel={t('ddsPage.lump_mode')}
-          fullWidth
-          value={value.lump ? 'LUMP' : 'DEALS'}
-          onChange={(v) => onChange({ lump: v === 'LUMP', dealIds: [], amounts: {} })}
-          items={[
-            { value: 'LUMP', label: t('ddsPage.lump_on'), disabled },
-            { value: 'DEALS', label: t('ddsPage.lump_off'), disabled },
-          ]}
-        />
-      )}
-      {value.agencyId && value.lump && (
+      <SegmentedControl<'LUMP' | 'DEALS'>
+        ariaLabel={t('ddsPage.lump_mode')}
+        fullWidth
+        value={value.lump ? 'LUMP' : 'DEALS'}
+        onChange={(v) => onChange({ lump: v === 'LUMP', dealIds: [], amounts: {} })}
+        items={[
+          { value: 'LUMP', label: t('ddsPage.lump_on'), disabled },
+          { value: 'DEALS', label: t('ddsPage.lump_off'), disabled },
+        ]}
+      />
+      {value.lump && (
         <>
-          <PayPeriodPicker key={value.agencyId} id="dds-ap-period" required value={period} disabled={disabled} onChange={(p) => onChange({ period: p })} />
+          <PayPeriodPicker id="dds-ap-period" required value={period} disabled={disabled} onChange={(p) => onChange({ period: p })} />
           {!debt ? (
             !loadError && <p className="text-xs text-fg-muted">{t('common.loading')}</p>
           ) : (
             <div className="space-y-1 rounded-control border border-line bg-surface px-3 py-2 text-sm">
-              <p className="flex justify-between gap-3">
-                <span className="text-fg-secondary">
-                  {t('agentMonths.accrued')} <span className="text-xs text-fg-muted">· {t('payPeriod.cheques', { count: debt.totals.count })}</span>
-                </span>
-                <span className="tabular-nums">{formatMoney(debt.totals.expected)}</span>
-              </p>
-              <p className="flex justify-between gap-3">
-                <span className="text-fg-secondary">{t('agentMonths.paid')}</span>
-                <span className="tabular-nums">{formatMoney(debt.totals.paid)}</span>
-              </p>
+              <p className="text-xs font-medium text-fg-secondary">{t('payPeriod.row', { period: periodLabel(period) })}</p>
+              {debt.agents
+                .filter((a) => a.count > 0 || a.advance > 0.5 || a.id === value.agencyId)
+                .map((a) => {
+                  const on = a.id === value.agencyId;
+                  const net = (a.debt > 0.5 ? a.debt : -a.advance) - (on ? pays : 0);
+                  return (
+                    <button
+                      key={a.id}
+                      type="button"
+                      disabled={disabled}
+                      aria-pressed={on}
+                      onClick={() => onChange({ agencyId: a.id, dealIds: [], amounts: {} })}
+                      className={cn('-mx-2 flex w-[calc(100%+1rem)] justify-between gap-3 rounded-control px-2 py-0.5 text-left', on ? 'bg-brand-soft font-medium' : 'hover:bg-surface-2')}
+                    >
+                      <span className={on ? 'text-fg' : 'text-fg-secondary'}>
+                        {a.name} <span className="text-xs text-fg-muted">· {t('payPeriod.cheques', { count: a.count })}</span>
+                      </span>
+                      <span className={cn('tabular-nums', net < -0.5 && 'text-info')}>
+                        {net < -0.5 && `${t('providerMonths.advance')} `}
+                        {formatMoney(Math.abs(net))}
+                      </span>
+                    </button>
+                  );
+                })}
               <p className="flex justify-between gap-3 border-t border-line pt-1">
-                <span className="font-medium">{t(net >= 0 ? 'agentMonths.total' : 'agentMonths.total_advance', { name: agencyName })}</span>
-                <b className="tabular-nums">{formatMoney(Math.abs(net))}</b>
+                <span className="font-medium">{t('agentMonths.all_total')}</span>
+                <b className="tabular-nums">{formatMoney(total)}</b>
               </p>
-              {amount > 0 && (
-                <p className="flex justify-between gap-3">
-                  <span className="text-fg-secondary">{t(after >= 0 ? 'ddsPage.lump_left' : 'ddsPage.lump_prepaid_after')}</span>
-                  <b className={cn('tabular-nums', after < 0 && 'text-info')}>{formatMoney(Math.abs(after))}</b>
-                </p>
+              {pays > 0 && (
+                <>
+                  <p className="flex justify-between gap-3">
+                    <span className="text-fg-secondary">{t('agentMonths.this_payment', { name: picked!.name })}</span>
+                    <span className="tabular-nums text-danger">−{formatMoney(pays)}</span>
+                  </p>
+                  <p className="flex justify-between gap-3">
+                    <span className="font-medium">{t('agentMonths.all_left')}</span>
+                    <b className="tabular-nums">{formatMoney(total - covered)}</b>
+                  </p>
+                  {pays - covered > 0.5 && (
+                    <p className="flex justify-between gap-3 text-info">
+                      <span>{t('ddsPage.lump_prepaid_after')}</span>
+                      <b className="tabular-nums">{formatMoney(pays - covered)}</b>
+                    </p>
+                  )}
+                </>
               )}
               {debt.others.length > 0 && (
                 <details className="border-t border-line pt-1 text-xs text-fg-muted">

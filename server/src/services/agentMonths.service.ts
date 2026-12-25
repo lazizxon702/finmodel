@@ -57,6 +57,23 @@ export async function agentMonths(ag: Ag, period: string | null = null, db: Db =
   };
 }
 
+/** To'lov formasi: davr bo'yicha HAMMA agentlarga qarzimiz (egasi, 25.12.2026: Rebus blokidagi kabi ro'yxat va jami) */
+export async function agentsSummary(period: string, db: Db = prisma) {
+  const all = await Promise.all((await agentAgencies(db)).map((a) => agentMonths(a, period, db)));
+  const others = new Map<string, { ym: string; debt: number; advance: number }>();
+  for (const o of all.flatMap((m) => m.others)) {
+    const x = others.get(o.ym) || { ym: o.ym, debt: 0, advance: 0 };
+    others.set(o.ym, { ym: o.ym, debt: r2(x.debt + o.debt), advance: r2(x.advance + o.advance) });
+  }
+  return {
+    period,
+    agents: all
+      .map((m) => ({ id: m.agencyId, name: m.name, count: m.totals.count, debt: m.totals.debt, advance: m.totals.advance }))
+      .sort((a, b) => b.debt - a.debt || a.name.localeCompare(b.name)),
+    others: [...others.values()].sort((a, b) => a.ym.localeCompare(b.ym)),
+  };
+}
+
 /** Bitta davr: cheklari va shu davrga tegishli to'lovlari */
 export async function agentMonthDetail(ag: Ag, ymRaw: string, db: Db = prisma) {
   const ym = normalizePayPeriod(ymRaw);

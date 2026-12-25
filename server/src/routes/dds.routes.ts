@@ -1,6 +1,6 @@
 import { AGENT_PAYOUT_CATEGORY, agencyDeals, applyAgentLinksInTx, planAgentPayout } from '../services/agentPayout.service';
 import { carryAdvanceInTx, changePayPeriodInTx, providerMonthDetail, providerMonths } from '../services/providerMonths.service';
-import { agentAgencies, agentMonthDetail, agentMonths, carryAgentAdvanceInTx, refreshAgentLinks, refreshAgentLinksInTx } from '../services/agentMonths.service';
+import { agentAgencies, agentsSummary, agentMonthDetail, agentMonths, carryAgentAdvanceInTx, refreshAgentLinks, refreshAgentLinksInTx } from '../services/agentMonths.service';
 import { Router, Response, NextFunction } from 'express';
 import { AccountType, DdsSource, ExpenseCategoryType, Prisma, Role, TransactionType } from '@prisma/client';
 import { prisma } from '../lib/prisma';
@@ -1210,10 +1210,10 @@ async function agentPayState(agency: { id: string; name: string }, month: string
   return { debtLeft: totals.debt, advance: totals.debt > 0.5 ? 0 : totals.advance, payMonth: month };
 }
 
-// GET /api/dds/agent-months — agentliklar; ?agencyId= — oylar jadvali (&period=); &month= — shu davr cheklari va to'lovlari
+// GET /api/dds/agent-months — agentliklar; ?period= — hammasining shu davr qarzi; ?agencyId= — oylar jadvali (&period=); &month= — shu davr cheklari va to'lovlari
 router.get('/agent-months', authenticateToken, requireRoles(MONTH_READ_ROLES), async (req: AuthRequest, res: Response) => {
   try {
-    if (!req.query.agencyId) return res.json({ providers: await agentAgencies() });
+    if (!req.query.agencyId) return res.json(req.query.period ? await agentsSummary(payPeriodOf(req.query.period, new Date())) : { providers: await agentAgencies() });
     const ag = await agencyOf(req.query.agencyId);
     return res.json(req.query.month ? await agentMonthDetail(ag, String(req.query.month)) : await agentMonths(ag, req.query.period ? payPeriodOf(req.query.period, new Date()) : null));
   } catch (error: any) {

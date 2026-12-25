@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('../src/lib/prisma', () => ({ prisma: {} }));
-import { agentMonthDetail, agentMonths, carryAgentAdvanceInTx, changeAgentPeriodInTx, refreshAgentLinksInTx } from '../src/services/agentMonths.service';
+import { agentMonthDetail, agentMonths, agentsSummary, carryAgentAdvanceInTx, changeAgentPeriodInTx, refreshAgentLinksInTx } from '../src/services/agentMonths.service';
 
 const AG = { id: 'ag', name: 'Nafisa' };
 /** Bazasiz: jadvallar xotirada (faqat servis ishlatadigan so'rovlar) */
@@ -80,5 +80,13 @@ describe("agentlarga qarz oyma-oy (umumiy summa)", () => {
   it('ulush hisoblanmaydigan agentlik (Anvar) — qarz yo\'q', async () => {
     const { db } = fakeDb(D, []);
     expect((await agentMonths({ id: 'x', name: 'Anvar' }, null, db)).totals.expected).toBe(0);
+  });
+
+  it("to'lov formasi: agentlar ro'yxati va qarz to'lovdan keyin kamayadi", async () => {
+    const { db } = fakeDb(D, [tx('T1', '2026-12-10T07:00:00Z', 400, '2026-12')]);
+    db.agency = { findMany: async () => [AG, { id: 'x', name: 'Anvar' }] };
+    const m = await agentsSummary('2026-12', db);
+    expect(m.agents).toEqual([{ id: 'ag', name: 'Nafisa', count: 2, debt: 100, advance: 0 }]);
+    expect(m.others).toEqual([{ ym: '2026-11', debt: 500, advance: 0 }]);
   });
 });
