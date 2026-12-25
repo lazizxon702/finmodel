@@ -125,7 +125,7 @@ export async function moneyViewsFor(
   if (!ids.length) return out;
   const [inc, agent] = await Promise.all([
     db.ddsLink.groupBy({ by: ['dealId'], where: { kind: 'DEAL', dealId: { in: ids }, ddsTransaction: { stornedAt: null, stornoOfId: null } }, _sum: { amount: true } }),
-    db.ddsLink.groupBy({ by: ['dealId'], where: { kind: 'AGENT', dealId: { in: ids } }, _sum: { amount: true } }),
+    db.ddsLink.groupBy({ by: ['dealId'], where: { kind: 'AGENT', dealId: { in: ids }, ddsTransaction: { stornedAt: null, stornoOfId: null } }, _sum: { amount: true } }),
   ]);
   const incM = new Map(inc.map((r) => [r.dealId, Number(r._sum.amount) || 0]));
   const agM = new Map(agent.map((r) => [r.dealId, Number(r._sum.amount) || 0]));

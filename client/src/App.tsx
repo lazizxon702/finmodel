@@ -55,6 +55,12 @@ import { installPeriodReasonRetry } from './services/periods';
 import { AttendanceCard } from './components/attendance/AttendanceCard';
 import { StoreDetailPage } from './pages/StoreDetailPage';
 import { LoadingBlock } from './components/ui';
+import { LockScreen } from './components/LockScreen';
+import { NewYearSnow } from './components/NewYearSnow';
+import { readDeviceLock, watchDeviceLock } from './lib/deviceLock';
+
+// TV dashboardning o'z qori bor — ustiga ikkinchisi yog'masin
+const Snow: React.FC = () => (useLocation().pathname === '/tv' ? null : <NewYearSnow />);
 
 // Layout wrapper for authenticated pages
 const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -224,12 +230,25 @@ const ProtectedRoute: React.FC<{ children: React.ReactNode; bare?: boolean }> = 
 export const App: React.FC = () => {
   // O'tgan (tekshiruvdagi) oyga yozishda server sabab so'rasa — sabab oynasi va qayta yuborish
   useEffect(() => installPeriodReasonRetry(), []);
+  useEffect(() => watchDeviceLock(), []);
+  // Qurilma bloklangan: AuthProvider ham, sahifalar ham ishga tushmaydi (hech qanday so'rov ketmaydi)
+  if (readDeviceLock()) {
+    return (
+      <ThemeProvider>
+        <LanguageProvider>
+          <LockScreen />
+          <NewYearSnow />
+        </LanguageProvider>
+      </ThemeProvider>
+    );
+  }
   return (
     <BrowserRouter>
       <ThemeProvider>
         <LanguageProvider>
           <AuthProvider>
             <SocketProvider>
+              <Snow />
               <Routes>
                 <Route path="/login" element={<LoginPage />} />
 

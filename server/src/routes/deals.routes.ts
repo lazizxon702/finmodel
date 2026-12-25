@@ -1,3 +1,4 @@
+import { refreshAgentLinks } from '../services/agentMonths.service';
 import { listProductModels } from '../services/productModels.service';
 import { lockedSchemeOf, moneyViewsFor, shareFieldsOf } from '../services/profitRules.service';
 import { Router, Response } from 'express';
@@ -2224,7 +2225,7 @@ router.put('/:id', authenticateToken, denyViewer, async (req: AuthRequest, res: 
       if (next !== null && (!isFinite(next) || next < 0 || next > 100)) return res.status(400).json({ error: "Agent foizi 0–100 oralig'ida bo'lishi kerak" });
       const nextPct = next === null ? null : Math.round(next * 100) / 10000;
       if (nextPct !== putAgentPct) {
-        const paid = await prisma.ddsLink.count({ where: { dealId: id, kind: 'AGENT' } });
+        const paid = await prisma.ddsLink.count({ where: { dealId: id, kind: 'AGENT', ddsTransaction: { lump: false } } });
         if (paid) return res.status(409).json({ error: "Bu chek bo'yicha agentga to'lov qilingan — foizni o'zgartirib bo'lmaydi", code: 'AGENT_PAID' });
       }
       putAgentPct = nextPct;
@@ -2410,6 +2411,10 @@ router.put('/:id', authenticateToken, denyViewer, async (req: AuthRequest, res: 
       }
     }
     await linkDealToLead(id);
+    // Agent ulushi yoki agentlik o'zgardi — agentga umumiy summa bilan berilgan pul qayta taqsimlanadi (egasi, 25.12.2026)
+    if (putAgencyId !== existing.agencyId || Number(calcResult.agentAmount) !== Number(existing.agentAmount)) {
+      for (const a of new Set([existing.agencyId, putAgencyId])) await refreshAgentLinks(a);
+    }
 
     const updated = await prisma.deal.findUnique({ where: { id }, include: DEAL_INCLUDE });
     const view = serializeDeal(updated);

@@ -16,7 +16,6 @@ interface Sums {
   debt: number;
 }
 interface MonthsData {
-  counterpartyId: string;
   pool: string[];
   rows: (Sums & { ym: string })[];
   totals: Sums;
@@ -40,11 +39,17 @@ const storeCounts = (deals: DetailData['deals']) => {
 
 /**
  * Provayder qarzi oylar bo'yicha (TZ 24.12.2026): Oy | Cheklar | Berishi kerak | To'langan | Avans | Qarz.
+ * `kind="agent"` — agentlarga qarzimiz (ulushi).
  * Oy bosilsa — shu oy cheklari va to'lovlari; avans bo'lsa — "Qoldiqni keyingi oyga o'tkazish" (faqat admin / moliyachi).
  */
-export const ProviderMonths: React.FC = () => {
+export const ProviderMonths: React.FC<{ kind?: 'provider' | 'agent' }> = ({ kind = 'provider' }) => {
   const { t, language } = useTranslation();
   const { user } = useAuth();
+  // Agentlar (egasi, 25.12.2026): xuddi shu jadval, lekin pulni BIZ beramiz
+  const agent = kind === 'agent';
+  const url = agent ? '/api/dds/agent-months' : '/api/dds/provider-months';
+  const idKey = agent ? 'agencyId' : 'counterpartyId';
+  const own = (k: string) => t(agent ? `agentMonths.${k}` : `providerMonths.${k}`);
   const canCarry = user?.role === 'ADMIN' || user?.role === 'CFO';
   const [providers, setProviders] = useState<{ id: string; name: string }[]>([]);
   const [cpId, setCpId] = useState('');
@@ -65,7 +70,7 @@ export const ProviderMonths: React.FC = () => {
   useEffect(() => {
     let off = false;
     axios
-      .get('/api/dds/provider-months')
+      .get(url)
       .then((res) => {
         if (off) return;
         const list: { id: string; name: string }[] = res.data?.providers || [];
@@ -76,7 +81,7 @@ export const ProviderMonths: React.FC = () => {
     return () => {
       off = true;
     };
-  }, [fail]);
+  }, [fail, url]);
 
   useEffect(() => {
     setData(null);
@@ -86,26 +91,26 @@ export const ProviderMonths: React.FC = () => {
     if (!cpId) return;
     let off = false;
     axios
-      .get('/api/dds/provider-months', { params: { counterpartyId: cpId, ...(period === 'ALL' ? {} : { period }) } })
+      .get(url, { params: { [idKey]: cpId, ...(period === 'ALL' ? {} : { period }) } })
       .then((res) => !off && setData(res.data))
       .catch((e) => !off && fail(e));
     return () => {
       off = true;
     };
-  }, [cpId, period, reload, fail]);
+  }, [cpId, period, reload, fail, url, idKey]);
 
   useEffect(() => {
     setDetail(null);
     if (!openYm || !cpId) return;
     let off = false;
     axios
-      .get('/api/dds/provider-months', { params: { counterpartyId: cpId, month: openYm } })
+      .get(url, { params: { [idKey]: cpId, month: openYm } })
       .then((res) => !off && setDetail(res.data))
       .catch((e) => !off && fail(e));
     return () => {
       off = true;
     };
-  }, [openYm, cpId, fail]);
+  }, [openYm, cpId, fail, url, idKey]);
 
   const submitCarry = async () => {
     if (!carryYm) return;
@@ -113,7 +118,7 @@ export const ProviderMonths: React.FC = () => {
     setBusy(true);
     setError(null);
     try {
-      const res = await axios.post('/api/dds/provider-months/carry', { counterpartyId: cpId, month: carryYm, ...carry });
+      const res = await axios.post(`${url}/carry`, { [idKey]: cpId, month: carryYm, ...carry });
       setNotice(t('providerMonths.carried', { amount: formatMoney(res.data.amount), month: monthLabel(res.data.toYm, language) }));
       setCarry({ date: todayYmd(), note: '' });
       setReload((x) => x + 1);
@@ -137,7 +142,7 @@ export const ProviderMonths: React.FC = () => {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-start gap-3">
-        <Field label={t('providerMonths.provider')} htmlFor="pm-cp" className="w-full sm:w-60">
+        <Field label={own('provider')} htmlFor="pm-cp" className="w-full sm:w-60">
           <Select
             id="pm-cp"
             value={cpId}
@@ -169,7 +174,7 @@ export const ProviderMonths: React.FC = () => {
               <th className={th}>{t('providerMonths.month')}</th>
               {(['cheques', 'expected', 'paid', 'advance', 'debt'] as const).map((k) => (
                 <th key={k} className={cn(th, 'text-right')}>
-                  {t(`providerMonths.${k}`)}
+                  {k === 'expected' || k === 'paid' || k === 'debt' ? own(k) : t(`providerMonths.${k}`)}
                 </th>
               ))}
             </tr>
@@ -178,7 +183,7 @@ export const ProviderMonths: React.FC = () => {
             {(!data || data.rows.length === 0) && (
               <tr>
                 <td colSpan={6} className="px-3 py-6 text-center text-fg-muted">
-                  {data ? t('providerMonths.empty') : error ? '—' : t('common.loading')}
+                  {data ? own('empty') : error ? '—' : t('common.loading')}
                 </td>
               </tr>
             )}
@@ -306,7 +311,7 @@ export const ProviderMonths: React.FC = () => {
           </tbody>
         </table>
       </div>
-      <p className="text-xs text-fg-muted">{t('providerMonths.hint')}</p>
+      <p className="text-xs text-fg-muted">{own('hint')}</p>
     </div>
   );
 };

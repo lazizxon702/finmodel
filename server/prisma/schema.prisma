@@ -199,6 +199,7 @@ model Agency {
   users           User[]
   commissionRules CommissionRule[]
   agentRates      AgentRate[]
+  dds             DdsTransaction[]
 }
 
 model Agent {
@@ -456,6 +457,9 @@ model DdsTransaction {
   // va "umumiy summa" usulida kiritilganmi (taqsimotni tizim qiladi)
   payMonth       String?
   lump           Boolean         @default(false)
+  // Agentga to'lov (egasi, 25.12.2026): qaysi agentlikka; payMonth / lump — provayder to'lovidagi kabi
+  agencyId       String?
+  agency         Agency?         @relation(fields: [agencyId], references: [id], onDelete: SetNull)
   carries        AdvanceCarry[]
   // Qo'shimcha mezonlar (egasi, 15.12.2026): [{ id, name, value }] — DdsCriterion spravochnigidan
   extra          Json?
@@ -464,6 +468,7 @@ model DdsTransaction {
   @@unique([dealId, source])
   @@index([dateTime])
   @@index([transferPairId])
+  @@index([agencyId])
 }
 
 // Har bir kassa/karta/hisob raqamning joriy qoldig'i (DDS yozilganda avtomatik yangilanadi)
@@ -1148,8 +1153,9 @@ model CounterpartyRate {
 /// Oy avansini keyingi oyga qo'lda o'tkazish (TZ 24.12.2026) — pul harakati EMAS, faqat to'lov qaysi oyga tegishli ekani
 model AdvanceCarry {
   id               String         @id @default(uuid())
-  counterpartyId   String
-  counterparty     Counterparty   @relation(fields: [counterpartyId], references: [id], onDelete: Cascade)
+  // Agentga to'lov avansida bo'sh (agentlik — ddsTransaction.agencyId)
+  counterpartyId   String?
+  counterparty     Counterparty?  @relation(fields: [counterpartyId], references: [id], onDelete: Cascade)
   ddsTransactionId String
   ddsTransaction   DdsTransaction @relation(fields: [ddsTransactionId], references: [id], onDelete: Cascade)
   fromYm           String

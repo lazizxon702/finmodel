@@ -1,5 +1,6 @@
 import { AGENT_PAYOUT_CATEGORY, agencyDeals, applyAgentLinksInTx, planAgentPayout } from '../services/agentPayout.service';
 import { carryAdvanceInTx, changePayPeriodInTx, providerMonthDetail, providerMonths } from '../services/providerMonths.service';
+import { agentAgencies, agentMonthDetail, agentMonths, carryAgentAdvanceInTx, refreshAgentLinks, refreshAgentLinksInTx } from '../services/agentMonths.service';
 import { Router, Response, NextFunction } from 'express';
 import { AccountType, DdsSource, ExpenseCategoryType, Prisma, Role, TransactionType } from '@prisma/client';
 import { prisma } from '../lib/prisma';
@@ -43,6 +44,7 @@ import {
   incomeCategoryFor,
   isLumpPayer,
   incomeProblem,
+  isNoCommissionAgency,
   splitSubtypes,
   REBUS_STORES,
   tashkentMonthKey,
@@ -230,7 +232,7 @@ function serializeTx(tx: DdsRow | (Omit<DdsRow, 'deal'> & { deal?: DdsRow['deal'
     stornedAt: tx.stornedAt,
     transferPairId: tx.transferPairId,
     // Provayder qaytargan pul: qaysi davr uchun (yozilmagan eski yozuv — to'lov sanasining oyi)
-    payMonth: tx.incomeType === 'PROVIDER_RETURN' && !tx.stornoOfId ? tx.payMonth || tashkentMonthKey(tx.dateTime) : null,
+    payMonth: (tx.incomeType === 'PROVIDER_RETURN' || (tx.agencyId && tx.lump)) && !tx.stornoOfId ? tx.payMonth || tashkentMonthKey(tx.dateTime) : null,
     // Moliyachi tasdig'i va bog'lanishlar (ro'yxat so'rovida to'ldiriladi)
     needsReview: tx.needsReview,
     reviewReason: tx.reviewReason,
@@ -608,18 +610,39 @@ router.post('/', authenticateToken, requireRoles(WRITE_ROLES), async (req: AuthR
     const reviewReasons: string[] = [];
     // TZ 13.12.2026: agentga to'lov — cheklarni tanlab (kutilgan chiqimlar)
     let agentPlan: Awaited<ReturnType<typeof planAgentPayout>> | null = null;
+    /** Agentga to'lov: agentlik, davr va usul (umumiy summa — chek tanlanmaydi, egasi 25.12.2026) */
+    let agentPay: { agency: { id: string; name: string }; month: string; lump: boolean } | null = null;
     const agentPayoutIn = body.agentPayout && typeof body.agentPayout === 'object' ? (body.agentPayout as Record<string, unknown>) : null;
     if (type === TransactionType.EXPENSE && agentPayoutIn) {
       const agencyId = typeof agentPayoutIn.agencyId === 'string' ? agentPayoutIn.agencyId : '';
       if (!agencyId) throw new LedgerError('Agentlik tanlanmagan');
-      agentPlan = await planAgentPayout(prisma, {
+      const ag = await prisma.agency.findUnique({ where: { id: agencyId }, select: { id: true, name: true } });
+      if (!ag) throw new LedgerError('Agentlik topilmadi', 404);
+      const paidAt = resolveDateTime(body.dateTime) || new Date();
+      agentPay = { agency: ag, month: payPeriodOf(body.payMonth, paidAt), lump: agentPayoutIn.lump === true };
+      sourcePerson = ag.name;
+      if (agentPay.lump && isNoCommissionAgency(ag.name)) throw new LedgerError(`${ag.name}: bu agentlikka ulush hisoblanmaydi`);
+      if (body.confirmDuplicate !== true) {
+        const dup = await prisma.ddsTransaction.findFirst({
+          where: {
+            agencyId, type: TransactionType.EXPENSE, amount: Math.round(amount * 100) / 100, stornedAt: null, stornoOfId: null,
+            dateTime: { gte: new Date(paidAt.getTime() - 86400000), lte: new Date(paidAt.getTime() + 86400000) },
+          },
+          select: { txNumber: true, dateTime: true },
+        });
+        if (dup) {
+          return res.status(409).json({
+            error: `Takror bo'lishi mumkin: ${ag.name}ga shu summa ${formatTashkentDateTime(dup.dateTime)} da yozilgan (${dup.txNumber}). Baribir saqlansinmi?`,
+            code: 'POSSIBLE_DUPLICATE',
+          });
+        }
+      }
+      if (!agentPay.lump) agentPlan = await planAgentPayout(prisma, {
         agencyId,
         dealIds: Array.isArray(agentPayoutIn.dealIds) ? agentPayoutIn.dealIds.map((x) => String(x)) : [],
         amount: Math.round(amount * 100) / 100,
         dealAmounts: agentPayoutIn.dealAmounts && typeof agentPayoutIn.dealAmounts === 'object' ? (agentPayoutIn.dealAmounts as Record<string, number>) : null,
       });
-      const ag = await prisma.agency.findUnique({ where: { id: agencyId }, select: { name: true } });
-      if (ag) sourcePerson = ag.name;
     }
     const hasIncomeType =typeof body.incomeType === 'string' && body.incomeType.trim() !== '';
     if (type === TransactionType.INCOME && (hasIncomeType || incomeRulesOn())) {
@@ -775,9 +798,9 @@ router.post('/', authenticateToken, requireRoles(WRITE_ROLES), async (req: AuthR
           type,
           account,
           expenseType,
-          categoryName: agentPlan ? AGENT_PAYOUT_CATEGORY : finalCategory,
+          categoryName: agentPay ? AGENT_PAYOUT_CATEGORY : finalCategory,
           // Agent ulushi chek foydasidan allaqachon ayrilgan — to'lov P&L xarajati emas, majburiyatni yopadi
-          ...(agentPlan ? { expenseType: ExpenseCategoryType.INCOME_TRANSFER } : {}),
+          ...(agentPay ? { expenseType: ExpenseCategoryType.INCOME_TRANSFER } : {}),
           ...incomeFields,
           currency: keepCurrency ? 'USD' : 'UZS',
           amountCurrency: keepCurrency ? amountCurrency : null,
@@ -797,9 +820,12 @@ router.post('/', authenticateToken, requireRoles(WRITE_ROLES), async (req: AuthR
         if (linkPlan?.month) await tx.ddsTransaction.update({ where: { id: row.id }, data: { payMonth: linkPlan.month, lump: true } });
         else if (payPeriod) await tx.ddsTransaction.update({ where: { id: row.id }, data: { payMonth: payPeriod } });
         if (linkCtx) await applyLinksInTx(tx, row, { ...linkCtx, plan: linkPlan, dueDate });
+        if (agentPay) await tx.ddsTransaction.update({ where: { id: row.id }, data: { agencyId: agentPay.agency.id, lump: agentPay.lump, payMonth: agentPay.lump ? agentPay.month : null } });
         if (agentPlan) await applyAgentLinksInTx(tx, row.id, agentPlan.links);
+        // Umumiy summa: agentlikning hamma umumiy to'lovlari o'z davri cheklariga (eng eskisidan) qayta taqsimlanadi
+        if (agentPay) await refreshAgentLinksInTx(tx, agentPay.agency);
         return row;
-      });
+      }, { timeout: 30_000 });
       emitRealtime('dds:updated', { id: created.id });
       if (created.source === DdsSource.TRUST_PAYMENT) emitRealtime('trust:updated', {});
       if (created.source === DdsSource.STORE_PAYMENT || created.source === DdsSource.QODIR_PAYMENT) emitRealtime('stores:updated', {});
@@ -857,6 +883,7 @@ router.post('/', authenticateToken, requireRoles(WRITE_ROLES), async (req: AuthR
         debtLeft: linkPlan?.debtLeft ?? null,
         payMonth: linkPlan?.month ?? null,
         agentDeals: agentPlan?.links.length || 0,
+        ...(agentPay?.lump ? await agentPayState(agentPay.agency, agentPay.month) : {}),
       },
       balances,
       // Faqat Trust to'lovida: Trust hisob-kitobining yangi holati { totalDebt, totalPaid, balance }
@@ -1171,6 +1198,49 @@ router.post('/provider-months/carry', authenticateToken, requireRoles(STORNO_ROL
   }
 });
 
+// ── Agentlarga qarzimiz oyma-oy (egasi 25.12.2026: Rebus kabi, faqat pulni biz beramiz) ──
+const agencyOf = async (id: unknown) => {
+  const ag = await prisma.agency.findUnique({ where: { id: String(id || '') }, select: { id: true, name: true } });
+  if (!ag) throw new LedgerError('Agentlik topilmadi', 404);
+  return ag;
+};
+/** To'lovdan keyingi holat (saqlandi xabari uchun) */
+async function agentPayState(agency: { id: string; name: string }, month: string) {
+  const { totals } = await agentMonths(agency, month);
+  return { debtLeft: totals.debt, advance: totals.debt > 0.5 ? 0 : totals.advance, payMonth: month };
+}
+
+// GET /api/dds/agent-months — agentliklar; ?agencyId= — oylar jadvali (&period=); &month= — shu davr cheklari va to'lovlari
+router.get('/agent-months', authenticateToken, requireRoles(MONTH_READ_ROLES), async (req: AuthRequest, res: Response) => {
+  try {
+    if (!req.query.agencyId) return res.json({ providers: await agentAgencies() });
+    const ag = await agencyOf(req.query.agencyId);
+    return res.json(req.query.month ? await agentMonthDetail(ag, String(req.query.month)) : await agentMonths(ag, req.query.period ? payPeriodOf(req.query.period, new Date()) : null));
+  } catch (error: any) {
+    return sendError(res, error, "Agentlarga qarzni yuklashda xatolik");
+  }
+});
+
+// POST /api/dds/agent-months/carry { agencyId, month, date, note } — avansni keyingi oyga o'tkazish (pul harakati yaratilmaydi)
+router.post('/agent-months/carry', authenticateToken, requireRoles(STORNO_ROLES), async (req: AuthRequest, res: Response) => {
+  try {
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const ag = await agencyOf(body.agencyId);
+    const date = resolveDateTime(body.date) || new Date();
+    const result = await prisma.$transaction(
+      (tx) => carryAgentAdvanceInTx(tx, ag, { ym: String(body.month || ''), date, note: String(body.note || ''), userId: req.user!.id }),
+      { timeout: 30_000 }
+    );
+    await prisma.auditLog
+      .create({ data: { userId: req.user!.id, entity: 'Agency', entityId: ag.id, action: 'ADVANCE_CARRY', newValues: { ...result, date, note: String(body.note || '').trim() } as any } })
+      .catch(() => undefined);
+    emitRealtime('dds:updated', {});
+    return res.json(result);
+  } catch (error: any) {
+    return sendError(res, error, "Qoldiqni o'tkazishda xatolik");
+  }
+});
+
 // GET /api/dds/agent-deals?agencyId=&agentId=&onlyReceived=1 — agentga to'lov formasi uchun: to'lanmagan agent ulushlari
 router.get('/agent-deals', authenticateToken, requireRoles(WRITE_ROLES), async (req: AuthRequest, res: Response) => {
   try {
@@ -1374,6 +1444,7 @@ router.post('/:id/storno', authenticateToken, requireRoles(STORNO_ROLES), async 
       createdById: req.user!.id,
       actor: { role: req.user!.role, reason },
     });
+    await refreshAgentLinks(orig.agencyId);
     await prisma.auditLog
       .create({
         data: {
@@ -1423,6 +1494,7 @@ router.delete('/:id', authenticateToken, requireRoles(DELETE_ROLES), async (req:
     }
     const reason = periodReasonOf({ ...(req.query as Record<string, unknown>), ...((req.body as Record<string, unknown>) || {}) });
     const removed = await deleteDds(req.params.id, { role: req.user!.role, reason });
+    await refreshAgentLinks(removed.agencyId);
     await prisma.auditLog
       .create({
         data: {

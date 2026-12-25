@@ -35,7 +35,7 @@ interface Props {
   canEdit: boolean;
 }
 
-type Tab = 'cards' | 'months' | 'providers';
+type Tab = 'cards' | 'months' | 'agents' | 'providers';
 const KINDS: DebtCard['kind'][] = ['THEY_OWE', 'WE_OWE', 'CAPITAL'];
 const dmy = (s: string | null) => (s ? String(s).slice(0, 10).split('-').reverse().join('.') : '—');
 
@@ -113,6 +113,7 @@ export const IncomeDirectoryModal: React.FC<Props> = ({ open, onClose, canEdit }
           items={[
             { value: 'cards', label: t('incomeDirectory.tab_cards') },
             { value: 'months', label: t('incomeDirectory.tab_months') },
+            { value: 'agents', label: t('agentMonths.tab') },
             { value: 'providers', label: t('incomeDirectory.tab_providers') },
           ]}
         />
@@ -198,6 +199,7 @@ export const IncomeDirectoryModal: React.FC<Props> = ({ open, onClose, canEdit }
         )}
 
         {tab === 'months' && <ProviderMonths />}
+        {tab === 'agents' && <ProviderMonths kind="agent" />}
 
         {tab === 'providers' && (
           <>

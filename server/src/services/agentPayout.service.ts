@@ -19,7 +19,7 @@ const startDate = () => (process.env.VITEST ? undefined : new Date(`${INCOME_LIN
 export async function agentPaidByDeals(dealIds: string[], db: Db = prisma): Promise<Map<string, number>> {
   const out = new Map<string, number>();
   if (!dealIds.length) return out;
-  const rows = await db.ddsLink.groupBy({ by: ['dealId'], where: { kind: 'AGENT', dealId: { in: dealIds } }, _sum: { amount: true } });
+  const rows = await db.ddsLink.groupBy({ by: ['dealId'], where: { kind: 'AGENT', dealId: { in: dealIds }, ddsTransaction: { stornedAt: null, stornoOfId: null } }, _sum: { amount: true } });
   for (const r of rows) if (r.dealId) out.set(r.dealId, Number(r._sum.amount) || 0);
   return out;
 }

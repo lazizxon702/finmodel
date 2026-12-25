@@ -96,6 +96,16 @@ describe.skipIf(!LOCAL)('TZ прибыль по чекам — yo\'llar (faqat l
       const after = await call('GET', `/api/dds/agent-deals?agencyId=${agency.id}`, 'CASHIER');
       expect(after.json.deals.map((d: any) => [d.dealId, d.left])).toEqual([[d2.id, 200_000]]);
       expect((await call('POST', '/api/dds', 'CASHIER', pay(100_000, [d1.id]))).json.code).toBe('AGENT_PAID');
+      // Umumiy summa (egasi, 25.12.2026): chek tanlanmaydi, qoldiqdan ortig'i — shu oy avansi
+      const lump = (amount: number, extra = {}) => ({ ...pay(amount, []), payMonth: '2026-12', agentPayout: { agencyId: agency.id, lump: true }, ...extra });
+      const l1 = await call('POST', '/api/dds', 'CASHIER', lump(150_000));
+      expect(l1.status).toBe(201);
+      expect(l1.json).toMatchObject({ type: 'EXPENSE', expenseType: 'INCOME_TRANSFER', payMonth: '2026-12', linked: { debtLeft: 50_000, advance: 0 } });
+      expect((await call('POST', '/api/dds', 'CASHIER', lump(150_000))).json.code).toBe('POSSIBLE_DUPLICATE');
+      const l2 = await call('POST', '/api/dds', 'CASHIER', lump(150_000, { confirmDuplicate: true }));
+      expect(l2.json.linked).toMatchObject({ debtLeft: 0, advance: 100_000 });
+      const months = await call('GET', `/api/dds/agent-months?agencyId=${agency.id}`, 'CASHIER');
+      expect(months.json.totals).toMatchObject({ count: 2, expected: 800_000, paid: 800_000, advance: 100_000, debt: 0 });
     } finally {
       for (const id of made.splice(0)) await deleteDds(id).catch(() => undefined);
       await prisma.ddsLink.deleteMany({ where: { dealId: { in: [d1.id, d2.id] } } });

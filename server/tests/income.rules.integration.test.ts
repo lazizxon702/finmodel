@@ -366,15 +366,17 @@ describe.skipIf(!LOCAL)('Kirim TZ — yo\'llar (faqat lokal baza)', () => {
       const others = await call('GET', `${base0}&others=1`, 'CASHIER');
       expect(others.json.deals.find((d: any) => d.dealId === deal.id)).toMatchObject({ foreign: true });
       const body = (extra: Record<string, unknown>) => ({
-        type: 'INCOME', account: 'CASH', dateTime: '2001-06-23', incomeType: 'PROVIDER_RETURN', incomeSubtype: `Rebus, ${TAG} RB`, counterpartyId: cp.id, dealIds: [deal.id], ...extra,
+        type: 'INCOME', account: 'CASH', dateTime: '2001-06-23', incomeType: 'PROVIDER_RETURN', incomeSubtype: `Iman, ${TAG} RB`, counterpartyId: cp.id, dealIds: [deal.id], ...extra,
       });
       expect((await call('POST', '/api/dds', 'CASHIER', body({ amount: 8_400_000, returnPct: 'abc' }))).status).toBe(400);
       expect((await call('POST', '/api/dds', 'CASHIER', body({ amount: 8_400_000, incomeSubtype: 'Rebus, Yoq RB' }))).json.code).toBe('INCOME_RULE');
+      // Rebus bilan faqat uning o'z do'konlari (REBUS_STORES) — egasi, 24.12.2026
+      expect((await call('POST', '/api/dds', 'CASHIER', body({ amount: 8_400_000, returnPct: 84, incomeSubtype: `Rebus, ${TAG} RB` }))).json.code).toBe('INCOME_RULE');
       // 84% — chek to'liq yopiladi (10 000 000 × 84% = 8 400 000), ulush chekka yoziladi
       const ok = await call('POST', '/api/dds', 'CASHIER', body({ amount: 8_400_000, returnPct: 84 }));
       expect(ok.status).toBe(201);
       expect(ok.json.needsReview).toBe(false);
-      expect(ok.json.incomeSubtype).toBe(`Rebus, ${TAG} RB`);
+      expect(ok.json.incomeSubtype).toBe(`Iman, ${TAG} RB`);
       const d = await prisma.deal.findUnique({ where: { id: deal.id } });
       expect(Number(d?.shareValue)).toBe(0.84);
       expect(Number(d?.shareAmount)).toBe(8_400_000);

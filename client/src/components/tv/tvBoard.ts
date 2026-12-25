@@ -16,6 +16,8 @@ export interface TvData {
 interface Options {
   demo: boolean;
   load: () => Promise<TvData>;
+  /** Qurilmani bloklash; xato bo'lsa (aloqa yo'q) qurilma ochiq qoladi va tugmada aytiladi */
+  onLock: () => Promise<void>;
   exitLabel: string;
   onExit: () => void;
 }
@@ -23,7 +25,7 @@ interface Options {
 const COL = ['#ffcf5c', '#7cc8ff', '#ff8f70', '#b79cff', '#5fe0b0', '#ffa3c7', '#9fe870', '#ffd59a', '#8ab4ff', '#ff9a5a', '#7ee0e0', '#e6c6ff', '#c8d36a', '#ffb4a8'];
 const MONTHS = ['yanvar', 'fevral', 'mart', 'aprel', 'may', 'iyun', 'iyul', 'avgust', 'sentabr', 'oktabr', 'noyabr', 'dekabr'];
 const WEEKDAYS = ['Yakshanba', 'Dushanba', 'Seshanba', 'Chorshanba', 'Payshanba', 'Juma', 'Shanba'];
-const REFRESH_MS = 30_000;
+const REFRESH_MS = 10_000;
 const CELEBRATE_MS = 14_000;
 const FONTS = 'https://fonts.googleapis.com/css2?family=Unbounded:wght@600;700;800&family=Manrope:wght@500;600;700;800&display=swap';
 
@@ -389,6 +391,19 @@ export function mountTvBoard(host: HTMLElement, opts: Options): () => void {
   $('sample').hidden = !opts.demo;
   $('test').hidden = !opts.demo;
   $('test').onclick = () => { const a = last && rank(last.agents, 'month')[0]; if (a && last) celebrate({ ...a, month: Math.max(a.month, 501_245_000) }, last.ym); };
+  $('lock').onclick = async () => {
+    const b = $<HTMLButtonElement>('lock'), label = b.querySelector('span')!;
+    b.disabled = true;
+    label.textContent = 'Bloklanmoqda…';
+    try {
+      await opts.onLock();
+    } catch {
+      if (stopped) return;
+      b.disabled = false;
+      label.textContent = "Bloklanmadi — aloqa yo'q";
+      window.setTimeout(() => { if (!stopped) label.textContent = 'Bloklash'; }, 5000);
+    }
+  };
   $('exit').textContent = opts.exitLabel;
   $('exit').onclick = opts.onExit;
   fit();
@@ -396,6 +411,11 @@ export function mountTvBoard(host: HTMLElement, opts: Options): () => void {
   refresh();
   every(clock, 1000);
   every(refresh, opts.demo ? 6000 : REFRESH_MS);
+  // Internet qaytganda yoki sahifa yana ko'ringanda navbatdagi 10 soniya kutilmaydi
+  const wake = () => { if (!document.hidden) refresh(); };
+  addEventListener('online', wake);
+  document.addEventListener('visibilitychange', wake);
+  stops.push(() => { removeEventListener('online', wake); document.removeEventListener('visibilitychange', wake); });
   return () => { stopped = true; stops.forEach((f) => f()); };
 }
 

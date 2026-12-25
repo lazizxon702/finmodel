@@ -18,6 +18,10 @@ export default defineModule({
     'auth.submit': 'Kirish',
     'auth.submitting': 'Kirilmoqda...',
     'auth.error': "Kirib bo'lmadi. Login yoki parolni tekshiring.",
+    'auth.lock_title': 'Qurilma bloklangan',
+    'auth.lock_hint': 'Ochish uchun admin login va parolini kiriting',
+    'auth.lock_open': 'Blokdan chiqarish',
+    'auth.lock_offline': "Aloqa yo'q. Internetni tekshirib, qayta urining.",
   },
   ru: {
     'auth.title': 'Вход в систему',
@@ -35,6 +39,10 @@ export default defineModule({
     'auth.submit': 'Войти',
     'auth.submitting': 'Вход...',
     'auth.error': 'Не удалось войти. Проверьте логин или пароль.',
+    'auth.lock_title': 'Устройство заблокировано',
+    'auth.lock_hint': 'Чтобы открыть, введите логин и пароль администратора',
+    'auth.lock_open': 'Разблокировать',
+    'auth.lock_offline': 'Нет связи. Проверьте интернет и попробуйте снова.',
   },
   en: {
     'auth.title': 'Sign in',
@@ -52,5 +60,9 @@ export default defineModule({
     'auth.submit': 'Sign in',
     'auth.submitting': 'Signing in...',
     'auth.error': 'Could not sign in. Check your username or password.',
+    'auth.lock_title': 'Device locked',
+    'auth.lock_hint': 'Enter an administrator username and password to unlock',
+    'auth.lock_open': 'Unlock',
+    'auth.lock_offline': 'No connection. Check the internet and try again.',
   },
 });

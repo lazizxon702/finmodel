@@ -242,7 +242,8 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
   }, [open]);
 
   // Davr sukut bo'yicha — to'lov sanasining oyi
-  const payMonth = payMonthChoice || (form.date || todayYmd()).slice(0, 7);
+  const payMonthOfDate = (form.date || todayYmd()).slice(0, 7);
+  const payMonth = payMonthChoice || payMonthOfDate;
   // Kontragent yoki tur o'zgarsa — bog'lash variantlari qayta olinadi
   useEffect(() => {
     setDealIds([]);
@@ -471,15 +472,15 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
   };
 
   // Agentga to'lov: tanlangan cheklar qoldig'idan oshmasin; qo'lda taqsimlashda yig'indi = summa
-  const submitAgentPayout = async () => {
+  const submitAgentPayout = async (dup = false) => {
     const amount = Number(form.amount) || 0;
     if (amount <= 0) return setErrors({ amount: t('ddsPage.form_amount_required') });
     setErrors({});
     if (!agentPay.agencyId) return setAgentError(t('ddsPage.ap_agency_required'));
-    if (!agentPay.dealIds.length) return setAgentError(t('ddsPage.ap_deals_required'));
+    if (!agentPay.lump && !agentPay.dealIds.length) return setAgentError(t('ddsPage.ap_deals_required'));
     const left = agentSelectedLeft(agentDeals, agentPay.dealIds);
-    if (amount > left + 0.5) return setAgentError(t('ddsPage.ap_over', { left: formatMoney(left) }));
-    if (agentPay.manual) {
+    if (!agentPay.lump && amount > left + 0.5) return setAgentError(t('ddsPage.ap_over', { left: formatMoney(left) }));
+    if (!agentPay.lump && agentPay.manual) {
       const over = agentDeals.find((d) => agentPay.dealIds.includes(d.dealId) && (Number(agentPay.amounts[d.dealId]) || 0) > d.left + 0.5);
       if (over) return setAgentError(t('ddsPage.chk_over_left', { number: over.dealNumber, left: formatMoney(over.left) }));
       const sum = manualTotal(agentPay.dealIds, agentPay.amounts);
@@ -487,6 +488,7 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
     }
     setAgentError(undefined);
     setServerError(null);
+    setDupWarning(null);
     if (extraMissing('EXPENSE')) return;
     setSaving(true);
     try {
@@ -501,10 +503,12 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
         amount,
         description: form.description.trim(),
         ...(form.correctsTxNumber.trim() ? { correctsTxNumber: form.correctsTxNumber.trim() } : {}),
+        ...(dup ? { confirmDuplicate: true } : {}),
+        ...(agentPay.lump ? { payMonth: agentPay.period || payMonthOfDate } : {}),
         agentPayout: {
           agencyId: agentPay.agencyId,
-          dealIds: agentPay.dealIds,
-          ...(agentPay.manual
+          ...(agentPay.lump ? { lump: true } : { dealIds: agentPay.dealIds }),
+          ...(!agentPay.lump && agentPay.manual
             ? { dealAmounts: Object.fromEntries(agentPay.dealIds.map((id) => [id, Number(agentPay.amounts[id]) || 0])) }
             : {}),
         },
@@ -512,7 +516,8 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
       onSaved(res.data);
     } catch (err: any) {
       const code = err?.response?.data?.code;
-      if (code === 'OVER_LEFT' || code === 'AGENT_PAID' || code === 'AGENT_DEALS') setAgentError(apiErrorMessage(err, t('common.save_error')));
+      if (code === 'POSSIBLE_DUPLICATE') setDupWarning(apiErrorMessage(err, t('common.save_error')));
+      else if (code === 'OVER_LEFT' || code === 'AGENT_PAID' || code === 'AGENT_DEALS') setAgentError(apiErrorMessage(err, t('common.save_error')));
       else setServerError(apiErrorMessage(err, t('common.save_error')));
     } finally {
       setSaving(false);
@@ -715,10 +720,12 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
                 onChange={(p) => {
                   setAgentPay((prev) => ({ ...prev, ...p }));
                   setAgentError(undefined);
+                  setDupWarning(null);
                 }}
                 deals={agentDeals}
                 onDeals={setAgentDeals}
                 amount={Number(form.amount) || 0}
+                defaultPeriod={payMonthOfDate}
                 disabled={saving}
                 error={agentError}
               />
@@ -765,7 +772,7 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
               <Button size="sm" variant="secondary" onClick={() => setDupWarning(null)} disabled={saving}>
                 {t('common.cancel')}
               </Button>
-              <Button size="sm" onClick={() => submitIncome({ dup: true })} loading={saving}>
+              <Button size="sm" onClick={() => (form.type === 'EXPENSE' ? submitAgentPayout(true) : submitIncome({ dup: true }))} loading={saving}>
                 {t('ddsPage.inc_dup_confirm')}
               </Button>
             </div>

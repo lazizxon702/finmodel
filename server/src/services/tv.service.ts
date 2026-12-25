@@ -29,8 +29,10 @@ export function tvAgentOf(
   if (agent) return agent;
   if (!creator || !['OPERATOR', 'AGENT'].includes(creator.role)) return null;
   if (creator.agent) return creator.agent;
+  // AGENT o'zi kiritgan chek: agentlik nomidagi yozuv — uning o'zi (login ismi "Shax", yozuvi "Shaxzod" bo'lsa ham ikki qatorga bo'linmaydi)
+  const names = [creator.fullName, ...(creator.role === 'AGENT' ? [creator.agency] : [])].map(personNameKey);
   const same = creator.agency
-    ? known.find((a) => a.agency === creator.agency && personNameKey(a.name) === personNameKey(creator.fullName))
+    ? names.map((n) => known.find((a) => a.agency === creator.agency && personNameKey(a.name) === n)).find(Boolean)
     : undefined;
   return same || { id: `user:${creator.id}`, name: creator.fullName, agency: creator.agency };
 }

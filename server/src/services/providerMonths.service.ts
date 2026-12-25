@@ -7,6 +7,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { LedgerError } from './ledgerError';
 import { distributeMonth, inPayPeriod, isMonthKey, isQodirStore, nextMonthKey, normalizePayPeriod, paymentBuckets, payPeriodRange, providerMonthRows, settleAdvances, subtypeDealFilter, tashkentMonthKey } from './calculation.service';
+import { changeAgentPeriodInTx } from './agentMonths.service';
 import { linkPoolFor, linkStartDate, poolParts, providerDeals, providerDebt } from './incomeLink.service';
 
 type Db = Prisma.TransactionClient | typeof prisma;
@@ -138,9 +139,10 @@ export async function redistributeLumpMonth(db: Db, cp: Cp, ym: string, opts: { 
 export async function changePayPeriodInTx(tx: Prisma.TransactionClient, id: string, key: string): Promise<boolean> {
   const t = await tx.ddsTransaction.findUniqueOrThrow({
     where: { id },
-    select: { ...LUMP_SELECT, lump: true, incomeType: true, stornedAt: true, stornoOfId: true, counterparty: true },
+    select: { ...LUMP_SELECT, lump: true, incomeType: true, stornedAt: true, stornoOfId: true, counterparty: true, agencyId: true },
   });
-  if (t.incomeType !== 'PROVIDER_RETURN' || !t.counterparty || t.stornedAt || t.stornoOfId) throw new LedgerError("Davr faqat provayder qaytargan pulda o'zgartiriladi");
+  if (t.agencyId && !t.stornedAt && !t.stornoOfId) return changeAgentPeriodInTx(tx, id, key);
+  if (t.incomeType !== 'PROVIDER_RETURN' || !t.counterparty || t.stornedAt || t.stornoOfId) throw new LedgerError("Davr faqat provayder qaytargan pulda va agentga to'lovda o'zgartiriladi");
   const old = t.payMonth || tashkentMonthKey(t.dateTime);
   if (old === key) return false;
   if (t.carries.length) throw new LedgerError("Bu to'lov qoldig'i keyingi oyga o'tkazilgan — davri o'zgarmaydi", 409);

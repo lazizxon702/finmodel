@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import axios from 'axios';
-import { Badge, Field, Select, cn } from '../ui';
+import { Badge, Field, SegmentedControl, Select, cn } from '../ui';
 import { useTranslation } from '../../context/LanguageContext';
 import { formatMoney } from '../../utils/format';
+import { PayPeriodPicker, usePeriodLabel } from './PayPeriod';
 import { DealChecklist, manualTotal, type ChecklistItem } from './DealChecklist';
 
 export interface AgentDeal {
@@ -28,9 +29,18 @@ export interface AgentPayoutState {
   manual: boolean;
   amounts: Record<string, number>;
   onlyReceived: boolean;
+  /** Umumiy summa (sukut): chek tanlanmaydi, eng eski chekdan yopiladi (egasi, 25.12.2026) */
+  lump: boolean;
+  /** Davr; null — to'lov sanasining oyi */
+  period: string | null;
 }
 
-export const emptyAgentPayout = (): AgentPayoutState => ({ agencyId: '', dealIds: [], manual: false, amounts: {}, onlyReceived: false });
+interface AgentDebt {
+  totals: { count: number; expected: number; paid: number; advance: number; debt: number };
+  others: { ym: string; debt: number; advance: number }[];
+}
+
+export const emptyAgentPayout = (): AgentPayoutState => ({ agencyId: '', dealIds: [], manual: false, amounts: {}, onlyReceived: false, lump: true, period: null });
 
 interface Props {
   value: AgentPayoutState;
@@ -39,6 +49,8 @@ interface Props {
   onDeals: (deals: AgentDeal[]) => void;
   deals: AgentDeal[];
   amount: number;
+  /** To'lov sanasining oyi */
+  defaultPeriod: string;
   disabled?: boolean;
   error?: string;
 }
@@ -50,18 +62,21 @@ export const agentSelectedLeft = (deals: AgentDeal[], ids: string[]) => deals.fi
  * "Agent ulushini to'lash" (kutilgan chiqimlar): agentlik → to'lanmagan agent ulushi bor cheklar.
  * Summa tanlangan cheklar qoldig'idan oshmaydi; qo'lda taqsimlashda yig'indi summaga teng bo'lishi kerak.
  */
-export const AgentPayoutPicker: React.FC<Props> = ({ value, onChange, onDeals, deals, amount, disabled, error }) => {
+export const AgentPayoutPicker: React.FC<Props> = ({ value, onChange, onDeals, deals, amount, defaultPeriod, disabled, error }) => {
   const { t } = useTranslation();
   const [agencies, setAgencies] = useState<{ id: string; name: string }[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState(false);
+  const [debt, setDebt] = useState<AgentDebt | null>(null);
+  const periodLabel = usePeriodLabel();
+  const period = value.period || defaultPeriod;
 
   useEffect(() => {
     axios
-      .get('/api/references/agencies')
+      .get('/api/dds/agent-months')
       .then((res) =>
         setAgencies(
-          (Array.isArray(res.data) ? res.data : [])
+          (Array.isArray(res.data?.providers) ? res.data.providers : [])
             .filter((a: any) => a && a.id)
             .map((a: any) => ({ id: String(a.id), name: String(a.name || '') }))
             .sort((a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name))
@@ -72,7 +87,7 @@ export const AgentPayoutPicker: React.FC<Props> = ({ value, onChange, onDeals, d
 
   useEffect(() => {
     onDeals([]);
-    if (!value.agencyId) return;
+    if (!value.agencyId || value.lump) return;
     let cancelled = false;
     setLoading(true);
     setLoadError(false);
@@ -85,7 +100,22 @@ export const AgentPayoutPicker: React.FC<Props> = ({ value, onChange, onDeals, d
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [value.agencyId, value.onlyReceived]);
+  }, [value.agencyId, value.onlyReceived, value.lump]);
+
+  // Umumiy summa: tanlangan davr bo'yicha agentga qarzimiz
+  useEffect(() => {
+    setDebt(null);
+    if (!value.agencyId || !value.lump) return;
+    let cancelled = false;
+    setLoadError(false);
+    axios
+      .get('/api/dds/agent-months', { params: { agencyId: value.agencyId, period } })
+      .then((res) => !cancelled && setDebt(res.data))
+      .catch(() => !cancelled && setLoadError(true));
+    return () => {
+      cancelled = true;
+    };
+  }, [value.agencyId, value.lump, period]);
 
   const items: ChecklistItem[] = useMemo(
     () =>
@@ -115,6 +145,9 @@ export const AgentPayoutPicker: React.FC<Props> = ({ value, onChange, onDeals, d
   const selectedLeft = agentSelectedLeft(deals, value.dealIds);
   const manualSum = manualTotal(value.dealIds, value.amounts);
   const over = amount > selectedLeft + 0.5;
+  const agencyName = agencies.find((a) => a.id === value.agencyId)?.name || '';
+  const net = debt ? Math.round(debt.totals.debt > 0.5 ? debt.totals.debt : -debt.totals.advance) : 0;
+  const after = net - amount;
 
   return (
     <div className="space-y-3 rounded-control border border-line bg-surface-2/50 p-3">
@@ -123,7 +156,7 @@ export const AgentPayoutPicker: React.FC<Props> = ({ value, onChange, onDeals, d
           id="dds-ap-agency"
           value={value.agencyId}
           disabled={disabled}
-          onChange={(e) => onChange({ agencyId: e.target.value, dealIds: [], amounts: {} })}
+          onChange={(e) => onChange({ agencyId: e.target.value, dealIds: [], amounts: {}, period: null })}
         >
           <option value="">{t('ddsPage.inc_choose')}</option>
           {agencies.map((a) => (
@@ -134,6 +167,61 @@ export const AgentPayoutPicker: React.FC<Props> = ({ value, onChange, onDeals, d
         </Select>
       </Field>
       {value.agencyId && (
+        <SegmentedControl<'LUMP' | 'DEALS'>
+          ariaLabel={t('ddsPage.lump_mode')}
+          fullWidth
+          value={value.lump ? 'LUMP' : 'DEALS'}
+          onChange={(v) => onChange({ lump: v === 'LUMP', dealIds: [], amounts: {} })}
+          items={[
+            { value: 'LUMP', label: t('ddsPage.lump_on'), disabled },
+            { value: 'DEALS', label: t('ddsPage.lump_off'), disabled },
+          ]}
+        />
+      )}
+      {value.agencyId && value.lump && (
+        <>
+          <PayPeriodPicker key={value.agencyId} id="dds-ap-period" required value={period} disabled={disabled} onChange={(p) => onChange({ period: p })} />
+          {!debt ? (
+            !loadError && <p className="text-xs text-fg-muted">{t('common.loading')}</p>
+          ) : (
+            <div className="space-y-1 rounded-control border border-line bg-surface px-3 py-2 text-sm">
+              <p className="flex justify-between gap-3">
+                <span className="text-fg-secondary">
+                  {t('agentMonths.accrued')} <span className="text-xs text-fg-muted">· {t('payPeriod.cheques', { count: debt.totals.count })}</span>
+                </span>
+                <span className="tabular-nums">{formatMoney(debt.totals.expected)}</span>
+              </p>
+              <p className="flex justify-between gap-3">
+                <span className="text-fg-secondary">{t('agentMonths.paid')}</span>
+                <span className="tabular-nums">{formatMoney(debt.totals.paid)}</span>
+              </p>
+              <p className="flex justify-between gap-3 border-t border-line pt-1">
+                <span className="font-medium">{t(net >= 0 ? 'agentMonths.total' : 'agentMonths.total_advance', { name: agencyName })}</span>
+                <b className="tabular-nums">{formatMoney(Math.abs(net))}</b>
+              </p>
+              {amount > 0 && (
+                <p className="flex justify-between gap-3">
+                  <span className="text-fg-secondary">{t(after >= 0 ? 'ddsPage.lump_left' : 'ddsPage.lump_prepaid_after')}</span>
+                  <b className={cn('tabular-nums', after < 0 && 'text-info')}>{formatMoney(Math.abs(after))}</b>
+                </p>
+              )}
+              {debt.others.length > 0 && (
+                <details className="border-t border-line pt-1 text-xs text-fg-muted">
+                  <summary className="cursor-pointer">{t('payPeriod.others', { amount: formatMoney(debt.others.reduce((s, m) => s + m.debt, 0)) })}</summary>
+                  {debt.others.map((m) => (
+                    <p key={m.ym} className="flex justify-between gap-3 pl-4 pt-1">
+                      <span>{periodLabel(m.ym)}</span>
+                      <span className="tabular-nums">{m.debt > 0.5 ? formatMoney(m.debt) : `${t('providerMonths.advance')} ${formatMoney(m.advance)}`}</span>
+                    </p>
+                  ))}
+                </details>
+              )}
+              <p className="text-xs text-fg-muted">{t('ddsPage.lump_hint')}</p>
+            </div>
+          )}
+        </>
+      )}
+      {value.agencyId && !value.lump && (
         <>
           <div className="flex flex-wrap items-center gap-4 text-xs text-fg-secondary">
             <label className="flex items-center gap-2">
