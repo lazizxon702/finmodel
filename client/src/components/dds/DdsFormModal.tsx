@@ -44,6 +44,8 @@ interface DdsFormModalProps {
   onSaved: (created: any) => void;
 }
 
+const isAgentPayout = (c: string) => c.trim().toLowerCase().replace(/[‘’ʻʼ`]/g, "'") === AGENT_PAYOUT_CATEGORY.toLowerCase();
+
 interface FormState {
   date: string;
   type: TxType;
@@ -125,7 +127,7 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
   const minDate = minWritableYmd(usePeriods());
 
   // Oddiy (hisob-kitobga ta'sir qilmaydigan) kategoriya — standart tanlov; qarz tasodifan kamayib ketmasin
-  const neutralCategory = () => categories.find((c) => !isSettlementCategory(c)) || CHECK_EXPENSE_CATEGORY;
+  const neutralCategory = () => categories.find((c) => !isSettlementCategory(c) && !isAgentPayout(c)) || CHECK_EXPENSE_CATEGORY;
 
   const initial = (): FormState => ({
     date: todayYmd(),
@@ -395,7 +397,17 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
     }
   };
 
+  /** "Agentlarga to'lov" oddiy chiqim bo'lib yozilmaydi (qarz kamaymaydi) — agentlar ro'yxati ochiladi (egasi, 25.12.2026) */
+  const openAgentMode = () => {
+    setAgentMode(true);
+    setIsNewCategory(false);
+    setNewCategoryName('');
+    setAgentError(undefined);
+    window.setTimeout(() => document.getElementById('dds-ap-agency')?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 50);
+  };
+
   const changeCategory = (categoryName: string) => {
+    if (form.type === 'EXPENSE' && isAgentPayout(categoryName)) return openAgentMode();
     // Tizim kategoriyasi tanlansa operatsiya turi avtomatik mos keladi: Trust / do'kon tushumi / Qodir aka to'lovi — kirim
     if (isTrustIncomeCategory(categoryName) || isStoreIncomeCategory(categoryName) || isQodirPaymentCategory(categoryName)) {
       patch({ categoryName, type: 'INCOME' });
@@ -432,6 +444,7 @@ export const DdsFormModal: React.FC<DdsFormModalProps> = ({ open, onClose, categ
 
     if (typedIncome) return submitIncome();
     if (form.type === 'EXPENSE' && agentMode) return submitAgentPayout();
+    if (form.type === 'EXPENSE' && isAgentPayout(effectiveCategory)) return openAgentMode();
 
     const nextErrors: typeof errors = {};
     if (!form.amount || form.amount <= 0) nextErrors.amount = t('ddsPage.form_amount_required');
